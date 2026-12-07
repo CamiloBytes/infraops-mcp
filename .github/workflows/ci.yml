@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  push:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/infraops_ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build and test
+        run: pnpm test
+
+  promote:
+    name: Promotion / develop to main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: verify
+    runs-on: ubuntu-latest
+    concurrency:
+      group: promotion-develop-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Create or reuse the develop to main PR and enable squash auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          current_sha="$(gh api "repos/${GH_REPO}/commits/develop" --jq '.sha')"
+          if [[ "$current_sha" != "$EXPECTED_SHA" ]]; then
+            echo "::error::develop avanzó desde el commit validado por CI; espera a que pase CI para el nuevo commit."
+            exit 1
+          fi
+
+          find_open_pr() {
+            gh pr list \
+              --repo "$GH_REPO" \
+              --head develop \
+              --base main \
+              --state open \
+              --json number \
+              --jq '.[0].number // empty'
+          }
+
+          pr_number="$(find_open_pr)"
+          if [[ -z "$pr_number" ]]; then
+            comparison="$(gh api "repos/${GH_REPO}/compare/main...develop" --jq '.status')"
+            case "$comparison" in
+              identical|behind)
+                echo "::notice::No hay commits nuevos de develop para promover a main."
+                exit 0
+                ;;
+              ahead|diverged)
+                ;;
+              *)
+                echo "::error::No se pudo determinar si develop tiene cambios para promover (estado: $comparison)."
+                exit 1
+                ;;
+            esac
+
+            if ! gh pr create \
+              --repo "$GH_REPO" \
+              --head develop \
+              --base main \
+              --title "chore: promote develop to main" \
+              --body "Promoción automática de develop a main tras superar CI / verify en el push a develop. Auto-merge squash queda sujeto a las reglas y checks requeridos de main."; then
+              pr_number="$(find_open_pr)"
+              if [[ -z "$pr_number" ]]; then
+                echo "::error::No se pudo crear el PR develop -> main. Comprueba que GitHub Actions tenga permitido crear PR y que el token tenga permisos."
+                exit 1
+              fi
+            fi
+            pr_number="$(find_open_pr)"
+          fi
+
+          if [[ -z "$pr_number" ]]; then
+            echo "::error::No se encontró el PR abierto develop -> main después de crearlo o reutilizarlo."
+            exit 1
+          fi
+
+          if ! gh pr merge "$pr_number" \
+            --repo "$GH_REPO" \
+            --squash \
+            --auto; then
+            echo "::error::No se pudo habilitar auto-merge squash para el PR #$pr_number. Comprueba que Auto-merge esté habilitado y que las reglas requeridas de main permitan la fusión."
+            exit 1
+          fi

@@ -240,3 +240,9 @@ Para repetir las comprobaciones adicionales de migración y React sin navegador,
 El runner de PostgreSQL crea su propio clúster en loopback y descarta sus bases de prueba al terminar. Verifica despliegue desde cero, actualización con alcances anteriores y carreras de aprobación con un conector simulado. El runner de React usa Happy DOM con respuestas controladas para comprobar retorno, acceso denegado, reintento, enlaces, historial y cancelación al cambiar de host.
 
 Para verificar la instalación con servicios reales, aplica las migraciones en PostgreSQL y prueba OIDC con el proveedor de la instalación. Registra hosts de prueba SSH y WinRM para verificar las credenciales, huella o certificado y la cuenta remota.
+
+## CI y promoción de ramas
+
+GitHub Actions ejecuta `pnpm install --frozen-lockfile`, `pnpm typecheck` y `pnpm test` en pull requests hacia `develop` o `main`, y en pushes a ambas ramas. La promoción solo se inicia tras el éxito del job `CI / verify` para un push a `develop`: crea o reutiliza un pull request de `develop` a `main` y solicita squash auto-merge. No despliega la aplicación.
+
+Antes de habilitar la promoción en GitHub, activa **Allow auto-merge** y **Allow squash merging**, permite a GitHub Actions crear pull requests y protege `main` exigiendo el status check `CI / verify` para la fusión. Configura también la regla para impedir que una fusión sin el check requerido pueda omitir esa protección. Sin estas opciones el workflow informa el error o, si no hay una regla de protección, GitHub podría fusionar el PR sin esperar un check requerido. La configuración de Settings y las reglas de ramas deben hacerse en el repositorio remoto; no se modifican desde este workspace.

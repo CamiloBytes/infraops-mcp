@@ -356,3 +356,38 @@ Host, solo según reporte de fase 2: `/var/www/infraops-demo/index.html`, `/etc/
 - No se ha operado el servidor con las herramientas nuevas. Sigue pendiente resolver con autorización explícita la diferencia entre el perfil DB `3.133.88.36` y el host publicado `18.223.131.86`. La cuenta SSH del destino deberá poder escribir en la raíz y el SFTP debe admitir `posix-rename@openssh.com`; los comandos nginx requieren permisos exactos `sudo -n`.
 
 **Estado:** fase 2 completada según reporte del usuario; implementación local de fases 3 y 4 entregada. No se inició fase 3 remota.
+
+## CI y promoción automática develop → main — 2026-12-06
+
+### Objetivo
+
+Ejecutar validaciones en pull requests y pushes a `develop` y `main`, y solicitar la promoción automática `develop` → `main` únicamente después de que pase el CI de ese push, sin desplegar producción.
+
+### Archivos involucrados
+
+- `.github/workflows/ci.yml` — CI de monorepo y job de promoción condicionado al éxito del CI en push a `develop`.
+- `.gitignore` — excluye la regla local.
+- `REGLAS_GIT_LOCAL.md` — reglas locales de ramas y commits; ignorado por Git.
+- `README.md` — instrucciones públicas de CI y ajustes manuales de GitHub requeridos.
+- `CONTEXTO.md` — este registro.
+
+### Resultado y validación
+
+CI configura Node 22 y pnpm 9.15.9, instala con lockfile congelado, proporciona una URL PostgreSQL ficticia solo al job y ejecuta `pnpm typecheck` y `pnpm test`. Las acciones de promoción quedan acotadas a `develop` → `main`, comprueban que la rama no avanzó desde el commit validado, reutilizan un PR existente y solicitan squash auto-merge con permisos de escritura concedidos solo al job correspondiente.
+
+Validación: `pnpm typecheck` pasó; `pnpm test` pasó con 21 pruebas aprobadas y 2 opcionales omitidas al indicar el OpenSSL ya disponible en Git for Windows (sin instalar paquetes). `git check-ignore -v REGLAS_GIT_LOCAL.md` confirmó la exclusión exacta. `actionlint`, PyYAML y parsers YAML locales no están disponibles; se revisó estáticamente la estructura y sintaxis YAML del workflow. No se configuró CD/despliegue, Settings remoto, reglas de ramas, tokens ni secretos. La promoción efectiva depende de habilitar Auto-merge y squash, permitir a Actions crear PR y requerir `CI / verify` para `main`.
+
+## Ajuste del nombre del check CI — 2026-12-06
+
+### Objetivo
+
+Corregir el nombre visible del check para que coincida con el requerido `CI / verify`.
+
+### Archivos involucrados
+
+- `.github/workflows/ci.yml` — el workflow mantiene `name: CI`; el job `verify` ahora usa `name: verify`.
+- `CONTEXTO.md` — este registro.
+
+### Resultado y validación
+
+La combinación workflow/job produce el check `CI / verify`, que coincide con README y la instrucción de protección de `main`. Revisión estática YAML: estructura `jobs.verify.name` y separación de indentación verificadas; no se instalaron paquetes. No se repitieron `pnpm typecheck` ni `pnpm test`, porque el cambio afecta solo el YAML.
