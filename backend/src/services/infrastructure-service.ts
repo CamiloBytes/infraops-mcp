@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
-import { adminCommandIds, type AdminCommandId, type ConnectorRegistry, type RemoteFileSummary, type ServerAdminConnector } from "../interfaces/server-connector.js";
+import { adminCommandIds, type AdminCommandId, type ConnectorRegistry, type RemoteFileSummary, type ServerAdminConnector, type ServerTerminalConnector, type TerminalHandle } from "../interfaces/server-connector.js";
 import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
 import type { ActionRequest, ConnectionCheck, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
@@ -174,6 +174,45 @@ export class InfrastructureService {
     }
     await this.repository.addAudit(user.id, "server.connection.checked", "server", server.id, { connected: result.connected });
     return result;
+  }
+
+  async openTerminal(user: User, serverId: string, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
+    const startedAt = Date.now();
+    const sessionId = randomUUID();
+    let authorized = false;
+    let openedTerminal: TerminalHandle | undefined;
+    try {
+      this.require(user, "servers:read");
+      this.require(user, "servers:connect");
+      const { server, connector, credentials } = await this.adminConnector(user, serverId, "servers:terminal", true);
+      authorized = true;
+      const terminalConnector = connector as ServerAdminConnector & Partial<ServerTerminalConnector>;
+      if (!terminalConnector.openTerminal) throw new ConnectorError("La terminal SSH no está disponible");
+      let ended = false;
+      const endSession = () => {
+        if (ended) return;
+        ended = true;
+        this.repository.addAudit(user.id, "server.terminal.closed", "server", server.id, {
+          sessionId, durationMs: Date.now() - startedAt,
+        }).catch(() => undefined);
+        onClose();
+      };
+      const terminal = await terminalConnector.openTerminal(server, credentials, onData, endSession);
+      openedTerminal = terminal;
+      await this.repository.addAudit(user.id, "server.terminal.opened", "server", server.id, { sessionId });
+      return {
+        write: (data) => terminal.write(data),
+        resize: (cols, rows) => terminal.resize(cols, rows),
+        close: () => { terminal.close(); endSession(); },
+      };
+    } catch (error) {
+      openedTerminal?.close();
+      await this.repository.addAudit(user.id, authorized ? "server.terminal.failed" : "server.terminal.denied", "server", serverId.slice(0, 128), {
+        sessionId, durationMs: Date.now() - startedAt,
+      });
+      if (error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError || error instanceof ConnectorError) throw error;
+      throw new ConnectorError("No se pudo abrir la terminal SSH");
+    }
   }
 
   async serverHealth(user: User, serverId: string) {

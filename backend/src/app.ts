@@ -29,6 +29,17 @@ const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const publicDirectory = path.resolve(currentDirectory, "../../frontend/dist");
 const PgSession = connectPgSimple(session);
 
+export function createSessionMiddleware(sessionStore: session.Store) {
+  return session({
+    name: "infraops.sid",
+    secret: config.sessionSecret,
+    store: sessionStore,
+    resave: false,
+    saveUninitialized: false,
+    cookie: { httpOnly: true, secure: config.isHttps, sameSite: "lax", maxAge: 8 * 60 * 60 * 1000, path: "/" },
+  });
+}
+
 export function createApp({ repository, registry, sessionStore, cloudService }: {
   repository: InfrastructureRepository;
   registry: ConnectorRegistry;
@@ -54,19 +65,14 @@ export function createApp({ repository, registry, sessionStore, cloudService }: 
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("X-Frame-Options", "DENY");
-    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    const terminalOrigin = new URL(config.publicUrl);
+    terminalOrigin.protocol = terminalOrigin.protocol === "https:" ? "wss:" : "ws:";
+    response.setHeader("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ${terminalOrigin.origin}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
     next();
   });
   app.use("/mcp", rateLimit(300, 60_000), express.json({ limit: "2mb" }));
 
-  app.use(session({
-    name: "infraops.sid",
-    secret: config.sessionSecret,
-    store: sessionStore,
-    resave: false,
-    saveUninitialized: false,
-    cookie: { httpOnly: true, secure: config.isHttps, sameSite: "lax", maxAge: 8 * 60 * 60 * 1000, path: "/" },
-  }));
+  app.use(createSessionMiddleware(sessionStore));
 
   app.use((request, response, next) => {
     const mutating = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
@@ -110,8 +116,10 @@ export function createApp({ repository, registry, sessionStore, cloudService }: 
   return app;
 }
 
+export const defaultSessionStore = new PgSession({ pool: sessionPool, tableName: "user_sessions", createTableIfMissing: true });
+
 export const app = createApp({
   repository: infrastructureRepository,
   registry: connectors,
-  sessionStore: new PgSession({ pool: sessionPool, tableName: "user_sessions", createTableIfMissing: true }),
+  sessionStore: defaultSessionStore,
 });

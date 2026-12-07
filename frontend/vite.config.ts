@@ -15,7 +15,7 @@ export default defineConfig(({ command, mode }) => {
       host: "127.0.0.1",
       port: Number(env.VITE_PORT || 5173),
       strictPort: true,
-      proxy: Object.fromEntries(proxiedRoutes.map((route) => [route, { target: backend }])),
+      proxy: Object.fromEntries(proxiedRoutes.map((route) => [route, { target: backend, ws: route === "/api" }])),
     },
   };
 });

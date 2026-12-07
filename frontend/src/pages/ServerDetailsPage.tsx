@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ConnectionCheck, HealthSnapshot, PublicServer, PublicUser, ServiceAction, ServiceInfo } from "@infraops/contracts";
 import { ApiError, gql } from "../api";
@@ -12,6 +12,7 @@ import { serverLocationLabels } from "../format";
 const healthQuery = `query($id: ID!) { serverHealth(id: $id) { hostname os uptime cpuLoad memory disk } }`;
 const servicesQuery = `query($id: ID!) { services(serverId: $id) { name state description } }`;
 const connectionQuery = `query($id: ID!) { checkServerConnection(serverId: $id) { connected message } }`;
+const ServerTerminal = lazy(() => import("../organisms/ServerTerminal").then((module) => ({ default: module.ServerTerminal })));
 
 export function ServerDetailsPage({ server, user, onExpired, onEdit, onDelete, onRequest }: {
   server: PublicServer;
@@ -26,10 +27,20 @@ export function ServerDetailsPage({ server, user, onExpired, onEdit, onDelete, o
   const [checking, setChecking] = useState(false);
   const [connection, setConnection] = useState<ConnectionCheck>();
   const [connectionError, setConnectionError] = useState<ApiError>();
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    controller.current?.abort();
+    setChecking(false);
+    setConnection(undefined);
+    setConnectionError(undefined);
+    setTerminalOpen(false);
+    return () => controller.current?.abort();
+  }, [server.id]);
   const canReadHealth = can(user, "servers:health");
   const canReadServices = can(user, "services:read");
+  const canOpenTerminal = server.connector === "ssh" && (user.role === "root" || user.role === "admin")
+    && can(user, "servers:terminal") && can(user, "servers:read") && can(user, "servers:connect");
   const health = useQuery<{ serverHealth: HealthSnapshot }>(healthQuery, canReadHealth, healthRevision, onExpired, server.id);
   const services = useQuery<{ services: ServiceInfo[] }>(servicesQuery, canReadServices, servicesRevision, onExpired, server.id);
   const refreshHealth = () => setHealthRevision((value) => value + 1);
@@ -42,6 +53,7 @@ export function ServerDetailsPage({ server, user, onExpired, onEdit, onDelete, o
     setChecking(true);
     setConnection(undefined);
     setConnectionError(undefined);
+    setTerminalOpen(false);
     try {
       const result = await gql<{ checkServerConnection: ConnectionCheck }>(connectionQuery, { id: server.id }, operation.signal);
       if (!operation.signal.aborted) setConnection(result.checkServerConnection);
@@ -67,6 +79,16 @@ export function ServerDetailsPage({ server, user, onExpired, onEdit, onDelete, o
       </button>
       {connection && <p role="status">{connection.message}</p>}
       {connectionError && <RequestError error={connectionError} retry={checkConnection} />}
+    </section>}
+    {canOpenTerminal && <section className="server-detail-panel terminal-panel">
+      <div className="terminal-panel-heading flex flex-wrap items-center justify-between gap-4">
+        <div><h2>Terminal del servidor</h2><p>Accede por SSH con el usuario remoto configurado. La apertura y el cierre quedan auditados.</p></div>
+        {!terminalOpen && <button className="button primary" type="button" disabled={!connection?.connected} onClick={() => setTerminalOpen(true)}>Abrir terminal</button>}
+      </div>
+      {!connection?.connected && <p className="terminal-hint">Comprueba la conexión del host para habilitar la terminal.</p>}
+      {terminalOpen && <Suspense fallback={<p role="status">Preparando terminal…</p>}>
+        <ServerTerminal serverId={server.id} onClose={() => setTerminalOpen(false)} />
+      </Suspense>}
     </section>}
     {canReadHealth && <section className="server-detail-panel detail-content">
       <h2>Salud del servidor</h2>

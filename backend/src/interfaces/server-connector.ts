@@ -34,4 +34,19 @@ export interface ServerAdminConnector {
   runAdminCommand(server: ServerRecord, credentials: ServerCredentials, command: AdminCommandId): Promise<string>;
 }
 
+export interface TerminalHandle {
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  close(): void;
+}
+
+export interface ServerTerminalConnector {
+  openTerminal(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    onData: (data: string) => void,
+    onClose: () => void,
+  ): Promise<TerminalHandle>;
+}
+
 export type ConnectorRegistry = Record<ServerRecord["connector"], ServerConnector>;

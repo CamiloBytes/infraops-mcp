@@ -131,7 +131,7 @@ export type AuditEvent = {
 
 const defaultPermissions: Record<Role, readonly string[]> = {
   root: ["*"],
-  admin: ["servers:read", "servers:write", "servers:health", "servers:exec", "services:read", "servers:connect", "users:read", "users:write", "actions:request", "actions:approve", "audit:read", "cloud:read", "cloud:discover", "cloud:import", "cloud:request", "cloud:approve", "cloud:configure"],
+  admin: ["servers:read", "servers:write", "servers:health", "servers:exec", "servers:terminal", "services:read", "servers:connect", "users:read", "users:write", "actions:request", "actions:approve", "audit:read", "cloud:read", "cloud:discover", "cloud:import", "cloud:request", "cloud:approve", "cloud:configure"],
   operator: ["servers:read", "servers:health", "services:read", "servers:connect", "actions:request", "cloud:read", "cloud:request"],
   reader: ["servers:read", "servers:health", "services:read", "servers:connect", "cloud:read"],
 };

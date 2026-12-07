@@ -19,6 +19,7 @@ La integración de nube usa [`CloudDiscovery`](frontend/src/organisms/CloudDisco
 | Molécula | [`ServiceRow`](frontend/src/molecules/ServiceRow.tsx) | Mostrar el estado de un servicio y ofrecer una solicitud de cambio cuando el usuario puede solicitarla. | Detalle de servidor |
 | Organismo | [`ActivityList`](frontend/src/organisms/ActivityList.tsx) | Mostrar un conjunto de solicitudes recientes con el átomo `Status`. | Resumen |
 | Organismo | [`ServerFormModal`](frontend/src/organisms/ServerFormModal.tsx) | Reutilizar el formulario de alta y edición con campos para SSH o WinRM y callbacks de guardado y cierre. | Resumen, inventario y detalle |
+| Organismo | [`ServerTerminal`](frontend/src/organisms/ServerTerminal.tsx) | Presentar una sesión SSH interactiva con xterm.js, WebSocket y estados de conexión; desmontar el canal al cerrar o cambiar de servidor. Se carga bajo demanda. | Detalle de servidor |
 | Organismo | [`RoleGuide`](frontend/src/organisms/UserPolicyTable.tsx) | Mostrar la guía de los cuatro roles en la gestión de usuarios. | Usuarios |
 | Organismo | [`UserPolicyRow`](frontend/src/organisms/UserPolicyTable.tsx) | Mostrar o editar rol y alcance de un usuario. El componente recibe la identidad editora y delega el guardado al hook. | Usuarios |
 | Plantilla | [`DashboardLayout`](frontend/src/templates/DashboardLayout.tsx) | Componer navegación, cabecera, perfil y área de contenido del panel autenticado. | Rutas privadas del panel |
@@ -30,7 +31,7 @@ La integración de nube usa [`CloudDiscovery`](frontend/src/organisms/CloudDisco
 | `/login` | [`Login`](frontend/src/pages/Login.tsx), [`LoginRoute`](frontend/src/routes/session.tsx) | Mostrar proveedores disponibles. La ruta valida el retorno y gestiona el formulario con `useSession`. |
 | `/` | [`OverviewPage`](frontend/src/pages/DashboardPages.tsx) | Resumir inventario, solicitudes pendientes y operaciones; presentar tendencia semanal y distribución con PrimeReact Chart, e inventario ordenable y paginado con PrimeReact DataTable, siempre con los datos permitidos. |
 | `/servidores` | [`ServersPage`](frontend/src/pages/DashboardPages.tsx) | Mostrar inventario con apertura de detalle y alta según permiso y alcance. |
-| `/servidores/:id` | [`ServerDetailsPage`](frontend/src/pages/ServerDetailsPage.tsx) | Mostrar conexión, salud y servicios en paneles separados del host activo, con estados y reintentos independientes. |
+| `/servidores/:id` | [`ServerDetailsPage`](frontend/src/pages/ServerDetailsPage.tsx) | Mostrar conexión, salud y servicios en paneles separados del host activo, con estados y reintentos independientes; ofrecer la terminal SSH tras confirmar conexión y permiso. |
 | `/aprobaciones` | [`ActionsPage`](frontend/src/pages/DashboardPages.tsx) | Mostrar solicitudes y delegar sus decisiones al hook de aprobaciones. |
 | `/usuarios` | [`UsersPage`](frontend/src/pages/DashboardPages.tsx) | Componer la guía de roles y la tabla de políticas. |
 | `/auditoria` | [`AuditPage`](frontend/src/pages/DashboardPages.tsx) | Mostrar los eventos devueltos por la consulta de auditoría. |
@@ -63,6 +64,7 @@ Reutiliza [`useCloudInventory`](frontend/src/hooks/useCloudInventory.ts) para in
 
 - Mantén cada función a cargo de una tarea. Las páginas componen, los componentes de presentación reciben datos y callbacks, los hooks coordinan consultas y mutaciones, y los servicios aplican la política.
 - Comprueba permiso y alcance del servidor antes de leer credenciales o abrir una conexión. `null` representa todos los servidores y `[]` representa ninguno. El backend decide sobre acceso y aprobación, incluida la comprobación de que la persona sea distinta de quien solicitó el cambio.
+- La terminal interactiva usa [`attachTerminalGateway`](backend/src/controllers/terminal-controller.ts) con la sesión humana, origen exacto y permiso `servers:terminal`; [`InfrastructureService.openTerminal`](backend/src/services/infrastructure-service.ts) vuelve a exigir rol Root/Admin, lectura, conexión y alcance antes de descifrar credenciales. [`SshConnector.openTerminal`](backend/src/connectors/ssh-connector.ts) conserva la verificación de huella SSH. Limita tamaño de mensajes, sesiones concurrentes y duración; audita apertura, cierre y denegación sin registrar entrada ni salida. No expongas este canal mediante GraphQL ni tokens MCP.
 - Usa la sesión humana para GraphQL y el token personal para MCP. Mantén las credenciales y el material de autenticación fuera del catálogo, las respuestas de error y los registros de auditoría.
 - Declara las migraciones y el seed en la configuración de Prisma. Ejecuta el seed de cuentas locales de forma explícita y conserva las políticas ya guardadas al rotar su contraseña.
 - Cancela consultas al salir de la página o cambiar de host. Descarta los resultados anteriores al cambiar de servidor o actualizar su configuración. Prueba salud, servicios y conexión con permisos y estados independientes.

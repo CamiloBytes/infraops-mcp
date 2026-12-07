@@ -6,3 +6,4 @@ certs/
 backend/src/generated/prisma/
 *.log
 .DS_Store
+PLAN_*.md

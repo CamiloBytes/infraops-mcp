@@ -114,6 +114,23 @@ td, .infra-datatable .p-datatable-tbody > tr > td { padding: 16px 18px; font-siz
 .service-row strong, .service-row span { font-size: 11px; }
 .service-panel > .button { margin-top: 16px; }
 .server-detail-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 20px; border-top: 1px solid #dce7e3; }
+.terminal-panel-heading { margin-bottom: 14px; }
+.terminal-panel-heading h2 { margin-bottom: 5px; }
+.terminal-panel-heading p, .terminal-hint { margin: 0; color: #607780; font-size: 13px; line-height: 1.5; }
+.terminal-hint { padding: 12px 15px; border-radius: 9px; background: #f1f7f5; }
+.terminal-shell { overflow: hidden; border: 1px solid #29464b; border-radius: 12px; background: #10242b; box-shadow: 0 12px 28px rgba(12, 37, 42, .12); }
+.terminal-toolbar { min-height: 48px; padding: 10px 15px; border-bottom: 1px solid #315058; color: #dceae6; font-size: 12px; }
+.terminal-toolbar > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.terminal-toolbar strong { font-size: 12px; font-weight: 700; }
+.terminal-toolbar [role="status"] { color: #a5c1ba; }
+.terminal-indicator { width: 8px; height: 8px; border-radius: 50%; background: #cfa66c; }
+.terminal-indicator.ready { background: #70d3a8; }
+.terminal-indicator.error { background: #de8a78; }
+.terminal-indicator.closed { background: #879da0; }
+.terminal-close { padding: 5px 9px; border: 1px solid #46626a; border-radius: 6px; color: #dceae6; background: transparent; font-size: 11px; cursor: pointer; }
+.terminal-close:hover { background: #25434b; }
+.terminal-screen { height: min(430px, 52vh); min-height: 240px; padding: 12px 14px; }
+.terminal-screen .xterm { height: 100%; }
 .cloud-panel { margin-top: 16px; }
 .cloud-panel p { color: #657c80; font-size: 13px; }
 .cloud-selector { margin-bottom: 16px; font-size: 12px; font-weight: 600; }

@@ -115,6 +115,12 @@ Las credenciales se guardan cifradas. Registrar el equipo lo incorpora al invent
 
 Las consultas se realizan al entrar o actualizar. La pantalla representa los datos obtenidos en esas consultas. Si una sección falla, puedes reintentar sin perder los resultados de las otras.
 
+### Abrir la terminal SSH
+
+Si tienes rol Root o Admin, permiso de terminal y acceso al servidor Linux, abre su detalle y pulsa **Comprobar conexión**. Cuando la comprobación sea correcta, pulsa **Abrir terminal**. La sesión utiliza el usuario remoto configurado en el inventario. Pulsa **Cerrar terminal** al terminar o sal de la página para desconectarte. La sesión también se cierra por inactividad o al llegar al límite de duración.
+
+La terminal permite ejecutar comandos con los privilegios que tenga esa cuenta en el servidor remoto. InfraOps registra la apertura, el cierre y las denegaciones, sin guardar los comandos ni la salida. No está disponible para servidores Windows/WinRM ni para tokens MCP.
+
 ### Editar o eliminar un equipo
 
 Con permiso de escritura, abre su detalle y pulsa **Editar servidor**. Vuelve a introducir las credenciales necesarias, porque el formulario de edición no recupera el secreto guardado. Guarda y comprueba la conexión.

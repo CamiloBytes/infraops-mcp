@@ -1,5 +1,11 @@
 # Contexto del proyecto
 
+## Avance — Terminal web SSH
+
+- Se añadió una terminal interactiva para servidores Linux registrados: WebSocket con sesión humana y origen validado, SSH con huella verificada, permiso específico, límites de sesión y auditoría sin contenido. La vista del servidor habilita su apertura tras confirmar la conexión.
+- La compilación completa y la prueba del canal simulado pasaron. El usuario pidió no continuar probando; queda pendiente la revisión visual y la conexión con un host real.
+- Plan: `PLAN_TERMINAL_WEB.md`. No se registraron datos sensibles.
+
 ## Avance — 2026-12-06 — Corrección de Git
 
 - Se detectó un repositorio Git sin commits en la raíz y otro repositorio vacío dentro de `main/`. El remoto configurado en el anidado no tiene ramas publicadas.

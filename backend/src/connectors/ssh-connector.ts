@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Client, type ConnectConfig, type FileEntryWithStats, type SFTPWrapper, type Stats } from "ssh2";
+import { StringDecoder } from "node:string_decoder";
 import type { HealthSnapshot, ServerCredentials, ServerRecord, ServiceAction, ServiceInfo } from "../types/domain.js";
-import type { AdminCommandId, RemoteFileSummary, ServerAdminConnector, ServerConnector } from "../interfaces/server-connector.js";
+import type { AdminCommandId, RemoteFileSummary, ServerAdminConnector, ServerConnector, ServerTerminalConnector, TerminalHandle } from "../interfaces/server-connector.js";
 
 const FILE_ROOT = "/var/www/infraops-demo";
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -199,7 +200,48 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector {
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector {
+  openTerminal(server: ServerRecord, credentials: ServerCredentials, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
+    return new Promise((resolve, reject) => {
+      const client = new Client();
+      const decoder = new StringDecoder("utf8");
+      let keyboardInteractiveRequired = false;
+      let settled = false;
+      let closed = false;
+      const finish = (error?: Error) => {
+        if (closed) return;
+        closed = true;
+        clearTimeout(timer);
+        client.end();
+        if (!settled) reject(error ?? new Error("La sesión SSH se cerró antes de iniciar"));
+        else onClose();
+      };
+      const timer = setTimeout(() => finish(new Error("La conexión SSH excedió el tiempo límite")), 15_000);
+      client.on("ready", () => {
+        client.shell({ term: "xterm-256color", rows: 24, cols: 80 }, (error, stream) => {
+          if (error) { finish(error); return; }
+          if (closed) { stream.close(); return; }
+          clearTimeout(timer);
+          stream.on("data", (chunk: Buffer) => onData(decoder.write(chunk)));
+          stream.stderr.on("data", (chunk: Buffer) => onData(decoder.write(chunk)));
+          stream.on("close", () => finish());
+          settled = true;
+          resolve({
+            write: (data) => { if (!closed) stream.write(data); },
+            resize: (cols, rows) => { if (!closed) stream.setWindow(rows, cols, 0, 0); },
+            close: () => finish(),
+          });
+        });
+      }).on("error", (error) => finish(sshError(error, keyboardInteractiveRequired)))
+        .on("close", () => finish());
+      try {
+        client.connect(connectConfig(server, credentials, () => { keyboardInteractiveRequired = true; }));
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error("No se pudo iniciar SSH"));
+      }
+    });
+  }
+
   async checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void> {
     await runSsh(server, credentials, "hostname");
   }
