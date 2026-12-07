@@ -1,0 +1,157 @@
+export const roles = ["root", "admin", "operator", "reader"] as const;
+export type Role = (typeof roles)[number];
+export type OsType = "linux" | "windows";
+export type ConnectorType = "ssh" | "winrm";
+export type ServerLocation = "on_premise" | "aws" | "azure";
+
+export interface User {
+  id: string;
+  email: string;
+  displayName: string;
+  role: Role;
+  provider: "local" | "oidc";
+  allowedServerIds: string[] | null;
+  permissionOverrides: Record<string, boolean>;
+}
+
+export interface PublicServer {
+  id: string;
+  name: string;
+  host: string;
+  os: OsType;
+  connector: ConnectorType;
+  location: ServerLocation;
+  port: number;
+  tags: string[];
+  createdAt: string;
+  credentialConfigured: boolean;
+}
+
+export type ServiceAction = "start" | "stop" | "restart";
+export type ActionStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed";
+
+export type CloudProvider = "aws" | "azure";
+export type CloudAction = "start" | "stop" | "restart";
+export type CloudActionStatus = "pending" | "executing" | "submitted" | "rejected" | "succeeded" | "failed" | "unknown";
+export interface CloudConnection {
+  id: string;
+  name: string;
+  provider: CloudProvider;
+  scopeId: string;
+  regions: string[];
+}
+
+export interface CloudConnectionInput {
+  name: string;
+  provider: CloudProvider;
+  scopeId: string;
+  regions: string[];
+  authMode: "runtime" | "profile" | "keys" | "managed" | "workload" | "secret" | "cli";
+  profile?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  sessionToken?: string;
+  tenantId?: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+export interface DiscoveredInstance {
+  resourceId: string;
+  name: string;
+  region: string;
+  state: string;
+  os: string;
+}
+export interface CloudInstance extends DiscoveredInstance {
+  id: string;
+  connectionId: string;
+  provider: CloudProvider;
+  scopeId: string;
+  syncedAt: string;
+}
+export interface CloudActionRequest {
+  id: string;
+  instanceId: string;
+  instanceName: string;
+  provider: CloudProvider;
+  action: CloudAction;
+  status: CloudActionStatus;
+  requestedBy: string;
+  requestedByName: string;
+  approvedBy: string | null;
+  createdAt: string;
+  approvedAt: string | null;
+  finishedAt: string | null;
+  result: string | null;
+}
+
+export interface ActionRequest {
+  id: string;
+  serverId: string;
+  serverName: string;
+  serviceName: string;
+  action: ServiceAction;
+  requestedBy: string;
+  requestedByName: string;
+  approvedBy: string | null;
+  status: ActionStatus;
+  createdAt: string;
+  finishedAt: string | null;
+  result: string | null;
+}
+
+export interface HealthSnapshot {
+  hostname: string;
+  os: string;
+  uptime: string;
+  cpuLoad: string;
+  memory: string;
+  disk: string;
+}
+
+export interface ServiceInfo {
+  name: string;
+  state: string;
+  description?: string;
+}
+
+export type PublicUser = Omit<User, "permissionOverrides"> & { permissionOverridesJson: string };
+export type ConnectionCheck = { connected: boolean; message: string };
+export type ApiToken = { id: string; label: string; createdAt: string; lastUsedAt: string | null };
+export type AuditEvent = {
+  id: string;
+  eventType: string;
+  targetType: string | null;
+  targetId: string | null;
+  detailsJson: string;
+  createdAt: string;
+  email: string | null;
+  displayName: string | null;
+};
+
+const defaultPermissions: Record<Role, readonly string[]> = {
+  root: ["*"],
+  admin: ["servers:read", "servers:write", "servers:health", "servers:exec", "services:read", "servers:connect", "users:read", "users:write", "actions:request", "actions:approve", "audit:read", "cloud:read", "cloud:discover", "cloud:import", "cloud:request", "cloud:approve", "cloud:configure"],
+  operator: ["servers:read", "servers:health", "services:read", "servers:connect", "actions:request", "cloud:read", "cloud:request"],
+  reader: ["servers:read", "servers:health", "services:read", "servers:connect", "cloud:read"],
+};
+
+export function hasPermission(
+  role: Role,
+  overrides: Record<string, boolean>,
+  permission: string,
+): boolean {
+  if (Object.hasOwn(overrides, permission)) return overrides[permission];
+  if (["servers:health", "services:read", "servers:connect"].includes(permission)
+    && Object.hasOwn(overrides, "servers:read")) return overrides["servers:read"];
+  const permissions = defaultPermissions[role];
+  return permissions.includes("*") || permissions.includes(permission);
+}
+
+export function safeReturnPath(value: unknown): string {
+  if (typeof value !== "string" || !/^\/(?!\/)[^\\\s]*$/.test(value)) return "/";
+  const path = new URL(value, "https://infraops.invalid");
+  if (path.pathname.startsWith("//")) return "/";
+  if (!/^\/(?:servidores(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|nube|aprobaciones|usuarios|auditoria|acceso-mcp)?\/?$/i.test(path.pathname)) return "/";
+  return path.pathname + path.search + path.hash;
+}

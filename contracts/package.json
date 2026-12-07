@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "name": "@infraops/contracts",
+  "types": "./dist/index.d.ts",
+  "scripts": { "build": "tsc -p tsconfig.json" },
+  "devDependencies": { "typescript": "^5.9.3" },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

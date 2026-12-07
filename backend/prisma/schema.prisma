@@ -1,0 +1,196 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AuthProvider {
+  local
+  oidc
+}
+
+enum UserRole {
+  root
+  admin
+  operator
+  reader
+}
+
+enum OperatingSystem {
+  linux
+  windows
+}
+
+enum ServerConnector {
+  ssh
+  winrm
+}
+
+enum ServerLocation {
+  on_premise
+  aws
+  azure
+}
+
+enum ServiceAction {
+  start
+  stop
+  restart
+}
+
+enum ActionStatus {
+  pending
+  approved
+  rejected
+  succeeded
+  failed
+}
+
+model User {
+  id                  String          @id @default(uuid()) @db.Uuid
+  provider            AuthProvider
+  subject             String
+  email               String          @unique
+  displayName         String          @map("display_name")
+  role                UserRole        @default(reader)
+  passwordHash        String?         @map("password_hash")
+  allowedServerIds    String[]        @default([]) @map("allowed_server_ids") @db.Uuid
+  allServersAllowed   Boolean         @default(true) @map("all_servers_allowed")
+  permissionOverrides Json            @default("{}") @map("permission_overrides")
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  requestedActions    ActionRequest[] @relation("ActionRequester")
+  approvedActions     ActionRequest[] @relation("ActionApprover")
+  apiTokens           ApiToken[]
+  auditEvents         AuditEvent[]
+  cloudRequests       CloudActionRequest[] @relation("CloudRequester")
+  cloudApprovals      CloudActionRequest[] @relation("CloudApprover")
+
+  @@unique([provider, subject])
+  @@map("users")
+}
+
+model Server {
+  id                  String          @id @default(uuid()) @db.Uuid
+  name                String
+  host                String
+  os                  OperatingSystem
+  connector           ServerConnector
+  location            ServerLocation @default(on_premise)
+  port                Int
+  credentialCiphertext String         @map("credential_ciphertext") @db.Text
+  tags                String[]        @default([])
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  actionRequests      ActionRequest[]
+
+  @@map("servers")
+}
+
+model ActionRequest {
+  id          String        @id @default(uuid()) @db.Uuid
+  serverId    String        @map("server_id") @db.Uuid
+  serviceName String        @map("service_name")
+  action      ServiceAction
+  requestedBy String        @map("requested_by") @db.Uuid
+  approvedBy  String?       @map("approved_by") @db.Uuid
+  status      ActionStatus  @default(pending)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt  DateTime?     @map("finished_at") @db.Timestamptz(6)
+  result      String?       @db.Text
+  server      Server        @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  requester   User          @relation("ActionRequester", fields: [requestedBy], references: [id])
+  approver    User?         @relation("ActionApprover", fields: [approvedBy], references: [id])
+
+  @@index([status, createdAt])
+  @@map("action_requests")
+}
+
+model AuditEvent {
+  id         String    @id @default(uuid()) @db.Uuid
+  actorId    String?   @map("actor_id") @db.Uuid
+  eventType  String    @map("event_type")
+  targetType String?   @map("target_type")
+  targetId   String?   @map("target_id")
+  details    Json      @default("{}")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor      User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@map("audit_events")
+}
+
+model ApiToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  label      String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(6)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("api_tokens")
+}
+
+enum CloudProvider {
+  aws
+  azure
+}
+
+model CloudConnection {
+  id                String @id
+  profileCiphertext String @map("profile_ciphertext") @db.Text
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("cloud_connections")
+}
+
+enum CloudActionStatus {
+  pending
+  executing
+  submitted
+  rejected
+  succeeded
+  failed
+  unknown
+}
+
+model CloudInstance {
+  id           String @id @default(uuid()) @db.Uuid
+  connectionId String @map("connection_id")
+  provider     CloudProvider
+  scopeId      String @map("scope_id")
+  resourceId   String @map("resource_id")
+  name         String
+  region       String
+  state        String
+  os           String
+  syncedAt     DateTime @default(now()) @map("synced_at") @db.Timestamptz(6)
+  requests     CloudActionRequest[]
+
+  @@unique([provider, scopeId, region, resourceId])
+  @@map("cloud_instances")
+}
+
+model CloudActionRequest {
+  id          String @id @default(uuid()) @db.Uuid
+  instanceId  String @map("instance_id") @db.Uuid
+  action      ServiceAction
+  status      CloudActionStatus @default(pending)
+  requestedBy String @map("requested_by") @db.Uuid
+  approvedBy  String? @map("approved_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedAt  DateTime? @map("approved_at") @db.Timestamptz(6)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz(6)
+  result      String?
+  instance    CloudInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
+  requester   User @relation("CloudRequester", fields: [requestedBy], references: [id])
+  approver    User? @relation("CloudApprover", fields: [approvedBy], references: [id])
+
+  @@index([status, createdAt])
+  @@map("cloud_action_requests")
+}

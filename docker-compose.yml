@@ -1,0 +1,122 @@
+name: infraops-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: infraops
+      POSTGRES_USER: infraops
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - infraops_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infraops -d infraops"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  runtime-init:
+    image: alpine:3.22
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        apk add --no-cache openssl >/dev/null
+        if [ ! -s /run/infraops-runtime/server.crt ] || [ ! -s /run/infraops-runtime/server.key ]; then
+          openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+            -keyout /run/infraops-runtime/server.key \
+            -out /run/infraops-runtime/server.crt \
+            -subj /CN=localhost \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+        fi
+        [ -s /run/infraops-runtime/session-secret ] || openssl rand -hex 32 > /run/infraops-runtime/session-secret
+        [ -s /run/infraops-runtime/credential-key ] || openssl rand -base64 32 > /run/infraops-runtime/credential-key
+        [ -s /run/infraops-runtime/local-test-password ] || openssl rand -base64 18 > /run/infraops-runtime/local-test-password
+        chown -R 1000:1000 /run/infraops-runtime
+        chmod 644 /run/infraops-runtime/server.crt
+        chmod 600 /run/infraops-runtime/server.key /run/infraops-runtime/session-secret /run/infraops-runtime/credential-key /run/infraops-runtime/local-test-password
+    volumes:
+      - infraops_runtime:/run/infraops-runtime
+    restart: "no"
+
+  migrate:
+    build:
+      context: .
+    command: ["pnpm", "db:deploy"]
+    environment:
+      DATABASE_URL: postgresql://infraops@postgres:5432/infraops
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  seed:
+    build:
+      context: .
+    command: ["sh", "backend/scripts/seed-compose.sh"]
+    environment:
+      NODE_ENV: development
+      LOCAL_AUTH_ENABLED: "true"
+      DATABASE_URL: postgresql://infraops@postgres:5432/infraops
+    volumes:
+      - infraops_runtime:/run/infraops-runtime
+    depends_on:
+      runtime-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  app:
+    build:
+      context: .
+    environment:
+      NODE_ENV: development
+      PORT: 8443
+      BIND_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://infraops@postgres:5432/infraops
+      PUBLIC_URL: https://localhost:${INFRAOPS_PORT:-8444}
+      LOCAL_AUTH_ENABLED: "true"
+      TLS_CERT_FILE: /run/infraops-runtime/server.crt
+      TLS_KEY_FILE: /run/infraops-runtime/server.key
+      INFRAOPS_CLOUD_CONNECTIONS: ${INFRAOPS_CLOUD_CONNECTIONS:-[]}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET:-}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        export SESSION_SECRET="$$(cat /run/infraops-runtime/session-secret)"
+        export CREDENTIAL_ENCRYPTION_KEY="$$(cat /run/infraops-runtime/credential-key)"
+        exec node backend/dist/index.js
+    ports:
+      - "127.0.0.1:${INFRAOPS_PORT:-8444}:8443"
+    volumes:
+      - infraops_runtime:/run/infraops-runtime:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      runtime-init:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('node:https').get({hostname:'127.0.0.1',port:8443,path:'/healthz',ca:require('node:fs').readFileSync('/run/infraops-runtime/server.crt')},r=>{r.resume();process.exitCode=r.statusCode===200?0:1}).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  infraops_pg:
+  infraops_runtime:

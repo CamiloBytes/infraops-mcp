@@ -1,0 +1,15 @@
+.git
+.local
+.env
+.env.*
+compose.env
+**/.env
+**/.env.*
+certs
+**/certs
+node_modules
+**/node_modules
+dist
+**/dist
+backend/src/generated/prisma
+*.log

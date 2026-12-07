@@ -1,0 +1,23 @@
+{
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "name": "infraops-mcp",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": "^22.12 || >=24"
+  },
+  "description": "Self-hosted MCP server for controlled infrastructure operations",
+  "scripts": {
+    "dev": "pnpm --filter @infraops/contracts build && pnpm -r --parallel --filter @infraops/backend --filter @infraops/frontend dev",
+    "build": "pnpm --filter @infraops/contracts build && pnpm --filter @infraops/backend build && pnpm --filter @infraops/frontend build",
+    "start": "node backend/dist/index.js",
+    "test": "pnpm run build && node --test backend/test/*.test.mjs frontend/test/*.test.mjs",
+    "typecheck": "pnpm --filter @infraops/contracts build && pnpm db:generate && pnpm -r typecheck",
+    "db:generate": "pnpm --filter @infraops/backend db:generate",
+    "db:migrate": "pnpm --filter @infraops/backend db:migrate",
+    "db:deploy": "pnpm --filter @infraops/backend db:deploy",
+    "db:seed": "pnpm --filter @infraops/contracts build && pnpm --filter @infraops/backend build && pnpm --filter @infraops/backend db:seed",
+    "db:validate": "pnpm --filter @infraops/backend db:validate"
+  }
+}
