@@ -1,11 +1,7 @@
 import { createSchema } from "graphql-yoga";
-import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { AuthenticationService } from "../services/authentication-service.js";
-import type { InfrastructureService } from "../services/infrastructure-service.js";
+import type { AuthenticationService, CloudService, InfrastructureService } from "../services/index.js";
 import type { GraphqlContext } from "./context.js";
-import { createGraphqlResolvers } from "../controllers/graphql-controller.js";
-import { createCloudResolvers } from "../controllers/cloud-controller.js";
-import type { CloudService } from "../services/cloud-service.js";
+import { createCloudResolvers, createGraphqlResolvers } from "../controllers/index.js";
 
 export const infraTypeDefs = /* GraphQL */ `
   enum Role { root admin operator reader }
@@ -76,8 +72,8 @@ export const infraTypeDefs = /* GraphQL */ `
   }
 `;
 
-export function createInfraGraphqlSchema(repository: InfrastructureRepository, infrastructure: InfrastructureService, authentication: AuthenticationService, cloud: CloudService) {
-  const base = createGraphqlResolvers(repository, infrastructure, authentication);
+export function createInfraGraphqlSchema(infrastructure: InfrastructureService, authentication: AuthenticationService, cloud: CloudService) {
+  const base = createGraphqlResolvers(infrastructure, authentication);
   const cloudResolvers = createCloudResolvers(cloud);
   return createSchema<GraphqlContext>({
     typeDefs: infraTypeDefs,

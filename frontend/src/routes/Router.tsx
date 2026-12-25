@@ -1,8 +1,7 @@
 import { Route, Routes } from "react-router-dom";
-import { Dashboard, type NavigationItem } from "../pages/Dashboard";
+import { CloudPage, Dashboard, type NavigationItem } from "../pages";
 import { AccessRoute, ApprovalsRoute, AuditRoute, InventoryLayout, InventoryRoute, NotFoundRoute, OverviewRoute, ServerRoute, UsersRoute } from "./panel";
 import { LoginRoute, RequireSession, SessionGate } from "./session";
-import { CloudPage } from "../pages/CloudPage";
 
 const navigation: NavigationItem[] = [
   { name: "Resumen", icon: "◫", to: "/" },

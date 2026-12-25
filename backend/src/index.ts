@@ -3,17 +3,15 @@ import http from "node:http";
 import https from "node:https";
 import { app, defaultSessionStore } from "./app.js";
 import { config, readTlsMaterial } from "./config.js";
-import { prisma } from "./models/prisma.js";
-import { sessionPool } from "./models/session-pool.js";
 import { validateCredentialEncryptionKey } from "./crypto.js";
-import { attachTerminalGateway } from "./controllers/terminal-controller.js";
-import { infrastructureRepository } from "./models/prisma-infrastructure-repository.js";
-import { InfrastructureService } from "./services/infrastructure-service.js";
+import { prisma, infrastructureRepository, sessionPool } from "./models/index.js";
+import { InfrastructureService } from "./services/index.js";
 import { connectors } from "./connectors/index.js";
+import { attachTerminalGateway } from "./controllers/index.js";
 
 validateCredentialEncryptionKey();
 const server = config.isHttps ? https.createServer(readTlsMaterial(), app) : http.createServer(app);
-const terminalGateway = attachTerminalGateway(server, infrastructureRepository, new InfrastructureService(infrastructureRepository, connectors), defaultSessionStore);
+const terminalGateway = attachTerminalGateway(server, new InfrastructureService(infrastructureRepository, connectors), defaultSessionStore);
 sessionPool.on("error", () => console.error("PostgreSQL interrumpió una conexión inactiva del pool de sesiones."));
 
 async function closeDatabase() {

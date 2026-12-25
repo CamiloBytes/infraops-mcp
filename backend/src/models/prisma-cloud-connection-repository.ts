@@ -1,3 +1,4 @@
+import type { CloudAuditSpec } from "../interfaces/cloud-repository.js";
 import type { CloudConnectionRepository, StoredCloudConnection } from "../interfaces/cloud-connection-repository.js";
 import { prisma } from "./prisma.js";
 
@@ -10,11 +11,12 @@ export class PrismaCloudConnectionRepository implements CloudConnectionRepositor
     return prisma.cloudConnection.findUnique({ where: { id } });
   }
 
-  async create(input: StoredCloudConnection, actorId: string) {
+  async create(input: StoredCloudConnection, actorId: string, audit: CloudAuditSpec) {
     await prisma.$transaction(async (tx) => {
       await tx.cloudConnection.create({ data: input });
       await tx.auditEvent.create({ data: {
-        actorId, eventType: "cloud.connection.created", targetType: "cloud-connection", targetId: input.id,
+        actorId, eventType: audit.eventType, targetType: audit.targetType, targetId: input.id,
+        ...(audit.details ? { details: audit.details } : {}),
       } });
     });
   }

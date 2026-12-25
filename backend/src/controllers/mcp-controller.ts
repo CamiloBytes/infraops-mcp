@@ -2,12 +2,11 @@ import type { NextFunction, Request, Response, Router } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { AuthenticationService } from "../services/authentication-service.js";
-import { AccessError, ConnectorError, MissingEntityError, ValidationError, type InfrastructureService } from "../services/infrastructure-service.js";
-import { requireMcpAuthentication, requireUser } from "../middleware/authentication.js";
-import type { CloudService } from "../services/cloud-service.js";
-import { adminCommandIds } from "../interfaces/server-connector.js";
+import type { AuthenticationService } from "../services/index.js";
+import { AccessError, ConnectorError, MissingEntityError, ValidationError, type InfrastructureService } from "../services/index.js";
+import { requireMcpAuthentication, requireUser } from "../middleware/index.js";
+import type { CloudService } from "../services/index.js";
+import { adminCommandIds } from "../interfaces/index.js";
 
 function textResult(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
@@ -21,7 +20,6 @@ function toolError(error: unknown, fallback: string) {
 
 export function registerMcpController(
   router: Router,
-  repository: InfrastructureRepository,
   authentication: AuthenticationService,
   infrastructure: InfrastructureService,
   cloud: CloudService,
@@ -60,7 +58,10 @@ export function registerMcpController(
     server.registerTool("servers.list", {
       description: "Lista los servidores a los que tu usuario tiene acceso.",
       inputSchema: {},
-    }, async () => textResult(await infrastructure.listServers(user)));
+    }, async () => {
+      try { return textResult(await infrastructure.listServers(user)); }
+      catch (error) { return toolError(error, "No se pudieron listar los servidores"); }
+    });
 
     server.registerTool("servers.health", {
       description: "Consulta estado, uso de CPU, memoria, disco y tiempo activo de un servidor autorizado.",
@@ -125,8 +126,7 @@ export function registerMcpController(
       inputSchema: { serverId: z.string().uuid(), serviceName: z.string().min(1).max(128), action: z.enum(["start", "stop", "restart"]) },
     }, async ({ serverId, serviceName, action }) => {
       try {
-        const pending = await infrastructure.requestServiceAction(user, serverId, serviceName, action);
-        await repository.addAudit(user.id, "action.requested.via-mcp", "action", pending.id, { serverId, serviceName, action });
+        const pending = await infrastructure.requestServiceAction(user, serverId, serviceName, action, "action.requested.via-mcp");
         return textResult({ ...pending, message: "Pendiente de aprobación en el panel InfraOps." });
       } catch (error) {
         return toolError(error, "No se pudo crear la solicitud");
@@ -136,13 +136,16 @@ export function registerMcpController(
     server.registerTool("actions.list", {
       description: "Consulta las solicitudes de cambio que puedes revisar.",
       inputSchema: {},
-    }, async () => textResult(await repository.listActions(user)));
+    }, async () => {
+      try { return textResult(await infrastructure.listActions(user)); }
+      catch (error) { return toolError(error, "No se pudieron consultar las solicitudes"); }
+    });
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
-    response.on("close", () => { void transport.close(); });
+    response.on("close", () => { transport.close().catch(() => undefined); });
     try {
       await server.connect(transport);
       await transport.handleRequest(request, response, request.body);

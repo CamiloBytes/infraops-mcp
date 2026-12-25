@@ -27,6 +27,12 @@ export const serverSchema = z.object({
   if (form.connector === "winrm" && !form.password) context.addIssue({ code: "custom", path: ["password"], message: "WinRM requiere contraseña." });
 });
 
+export type ServerForm = z.infer<typeof serverSchema>;
+export const emptyForm: ServerForm = {
+  name: "", host: "", location: "on_premise", os: "linux", connector: "ssh", port: 22,
+  username: "", password: "", privateKey: "", passphrase: "", hostFingerprint: "", tags: "",
+};
+
 export const cloudConnectionSchema = z.object({
   name: z.string().trim().min(1, "Escribe un nombre.").max(100),
   provider: z.enum(["aws", "azure"]),
@@ -46,3 +52,10 @@ export const cloudConnectionSchema = z.object({
   if (form.authMode === "profile" && !form.profile) context.addIssue({ code: "custom", path: ["profile"], message: "Escribe el perfil AWS." });
   if (form.authMode === "secret" && (!form.tenantId || !form.clientId || !form.clientSecret)) context.addIssue({ code: "custom", path: ["tenantId"], message: "Completa la aplicación Azure." });
 });
+
+export type CloudConnectionFormValues = z.input<typeof cloudConnectionSchema>;
+export type CloudConnectionFormField = Exclude<keyof CloudConnectionFormValues, "provider" | "authMode">;
+
+export const emptyCloudConnectionForm: CloudConnectionFormValues = {
+  name: "", provider: "aws", scopeId: "", regionsText: "", authMode: "keys",
+};

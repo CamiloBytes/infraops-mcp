@@ -1,5 +1,319 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-25 — UI modular: Lote 6 (validación y cierre)
+
+### Objetivo
+
+Ejecutar la validación completa y cerrar el plan de UI modular.
+
+### Archivos involucrados
+
+- Validación: `pnpm lint`, `pnpm typecheck`, `pnpm test` y `git diff --check`.
+- `docs/reglas/REGLAS_DESARROLLO.md`: inventario de átomos (`Button`, `ButtonLink`, `Field`, `Input`, `Select`, `TextArea`, `Panel`, `Badge`, `Status`) y `TextField` en la tabla de niveles; se retiró la nota «Pendiente» de inputs.
+- `docs/planes/PLAN_UI_MODULAR.md`: estado final y checklist.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: 0 problemas. `pnpm typecheck`: correcto (contracts, backend y frontend). `pnpm test`: 22 pruebas aprobadas, 0 fallidas y 2 omitidas opcionales por diseño.
+- `git diff --check`: sin errores de whitespace.
+- Revisión visual del navegador a 1265 y 1920 px queda pendiente de confirmación del usuario.
+- Estado: plan de UI modular completado. No se registraron secretos.
+
+## Avance — 2026-12-25 — UI modular: Lote 5 (limpieza de ui.ts)
+
+### Objetivo
+
+Retirar de `ui.ts` las variantes que ya no se usan y confirmar que ningún componente repite utilidades que ya están en un átomo.
+
+### Archivos involucrados
+
+- `frontend/src/ui.ts`: eliminadas `button.small` y `button.wide` (sin uso) y la propiedad `button.base`; quedan `button.primary/dark/outline/danger/text/mini`, `panel` y `table`.
+- `frontend/src/pages/Login.tsx`: el enlace SSO usa `cx(button.primary, "w-full")` en lugar de `button.wide`.
+
+### Resultado y validación
+
+- Los únicos `<input>`/`<select>`/`<textarea>` restantes en componentes son excepciones: el checkbox y el input JSON de excepciones en `UserPolicyTable`, y el enlace SSO (`<a>`); el resto usa `Input`/`Select`/`TextArea`.
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 5 completado; Lote 6 (validación final) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 4 (plantillas y páginas)
+
+### Objetivo
+
+Migrar plantillas, páginas y el modal de token a los átomos (`Panel`, `Button`, `ButtonLink`, `Badge`, `Select`, `Field`, `Input`).
+
+### Archivos involucrados
+
+- `frontend/src/pages/Login.tsx`: email/contraseña con `Field`+`Input` (React Hook Form) y submit con `Button`.
+- `frontend/src/pages/DashboardPages.tsx`: botones/enlaces a `Button`/`ButtonLink`, indicador de pendientes a `Badge`, paneles a `Panel`.
+- `frontend/src/pages/CloudPage.tsx` y `ServerDetailsPage.tsx`: botones a `Button`, selects a `Select`, secciones a `Panel`.
+- `frontend/src/routes/panel.tsx` (modal de token) y `routes/session.tsx`: botones a `Button`.
+- `frontend/src/atoms/Input.tsx`: acepta `ref` (React 19) para funcionar con React Hook Form.
+- Barrido de restos de lotes 2–3: `RequestError` usa `Button`; `CloudDiscovery` y `CloudRequests` usan `Panel`.
+- `DashboardLayout` (cromo de barra lateral) y `ServerTerminal` quedan sin cambios.
+
+### Resultado y validación
+
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Única excepción: el enlace SSO de `Login` sigue como `<a>` con clases de `ui.ts` (no es un `Link` interno).
+- Estado: Lote 4 completado; Lote 5 (limpieza de `ui.ts`) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 3 (organismos)
+
+### Objetivo
+
+Migrar los organismos a los átomos (`Field`, `Input`, `Select`, `TextArea`, `Button`).
+
+### Archivos involucrados
+
+- `frontend/src/organisms/CloudConnectionForm.tsx` y `ServerFormModal.tsx`: los `<select>`/`<textarea>`/botones pasan a `Field`+`Select`/`TextArea` y `Button`; los inputs de texto siguen con `TextField` (que ya compone `Field`+`Input`).
+- `frontend/src/organisms/CloudDiscovery.tsx`, `CloudRequests.tsx` y `UserPolicyTable.tsx`: `Select`/`Button` reemplazan selects y botones repetidos.
+- `frontend/src/atoms/Select.tsx`: se quitó `w-full` de la base (además de `min-h`) para que cada uso fije ancho y alto sin conflictos.
+- `ActivityList.tsx` (ya usa `Status`) y `ServerTerminal.tsx` (cromo propio de terminal) se dejan sin cambios.
+
+### Resultado y validación
+
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 3 completado; Lote 4 (plantillas y páginas) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 2 (moléculas)
+
+### Objetivo
+
+Migrar las moléculas que componen inputs y acciones para consumir los átomos.
+
+### Archivos involucrados
+
+- `frontend/src/molecules/TextField.tsx`: ahora compone `Field + Input`.
+- `frontend/src/molecules/ServiceRow.tsx`: ahora usa `Select + Button`.
+- `frontend/src/atoms/Select.tsx`: se quitó `min-h-[44px]` de la base para que cada uso fije su altura (evita conflictos de utilidades).
+
+### Resultado y validación
+
+- `EmptyState`, `Headings`, `QueryPage` y `RequestError` no necesitan `Panel`/`Badge` (son mensajes/encabezados centrados); se dejan igual.
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 2 completado; Lote 3 (organismos) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 1 (átomos)
+
+### Objetivo
+
+Crear los átomos base del sistema de UI modular.
+
+### Archivos involucrados
+
+- `frontend/src/atoms/{Button,ButtonLink,Field,Input,Select,TextArea,Panel,Badge}.tsx` (nuevos) y `frontend/src/atoms/index.ts` (reexporta los 8 + `Status`).
+
+### Resultado y validación
+
+- Átomos creados reutilizando las variantes de `ui.ts` (`button`, `panel`, `cx`); sin migrar aún las moléculas/organismos.
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 1 completado; Lote 2 (moléculas) pendiente.
+
+## Avance — 2026-12-25 — Plan de UI modular
+
+### Objetivo
+
+Crear el plan para modularizar la interfaz en un sistema atómico reutilizable, incorporando el átomo de inputs que estaba pendiente.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_UI_MODULAR.md` (nuevo): inventario de átomos (`Button`, `ButtonLink`, `Field`, `Input`, `Select`, `TextArea`, `Panel`, `Badge`), pasos por lotes atómicos, archivos, riesgos y validación.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado
+
+- El plan define los 8 átomos a crear además de `Status`, la migración de moléculas/organismos/páginas para consumirlos y la limpieza de variantes duplicadas en `ui.ts`.
+- Estado: plan **propuesto**, pendiente de confirmación para empezar. No se registraron secretos.
+
+## Avance — 2026-12-25 — Convención de componentes y utilidades
+
+### Objetivo
+
+Fijar en el catálogo cómo se crean los componentes, qué funciones se reutilizan y dónde van las utilidades compartidas, y registrar el átomo de inputs como pendiente.
+
+### Archivos involucrados
+
+- `docs/reglas/REGLAS_DESARROLLO.md`: nuevas secciones «Cómo crear un componente», «Reutilizar y crear utilidades» y «Pendiente».
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado
+
+- La convención queda explícita: orden atómico (`atoms → molecules → organisms → templates → pages → routes`), estilo solo con utilidades Tailwind, presentación por props y lógica en hooks/servicios.
+- Se documenta reutilizar `ui.ts` (`button`, `panel`, `table`, `cx`) y crear ahí las variantes nuevas; y reutilizar `api.ts`, `validation.ts`, `format.ts`, `permissions.ts`, `@infraops/contracts`, los hooks y los barriles.
+- Pendiente (para después): falta el átomo de inputs (`Input`/`Select`/`TextArea`); hoy los campos se estilizan con utilidades repetidas en `TextField`, `Login`, `CloudConnectionForm`, `ServerFormModal` y `UserPolicyTable`.
+- No se registraron secretos.
+
+## Avance — 2026-12-25 — Fase 7: validación y cierre
+
+### Objetivo
+
+Cerrar el plan de buenas prácticas ejecutando la validación completa, actualizando el catálogo de desarrollo con los archivos nuevos y dejando el registro final.
+
+### Archivos involucrados
+
+- Validación: `pnpm lint`, `pnpm typecheck`, `pnpm test` y `git diff --check`.
+- `docs/reglas/REGLAS_DESARROLLO.md`: actualizado con middlewares (`middleware/index.ts`), barrels (`index.ts` de frontend/backend), `ui.ts`, PrimeReact sin tema y `motion`.
+- `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`: estado final y checklist.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: 0 problemas. `pnpm typecheck`: correcto en contracts, backend y frontend. `pnpm test`: compila el workspace y aprueba 22 pruebas, 0 fallidas y 2 omitidas opcionales por diseño.
+- `git diff --check`: sin errores de whitespace.
+- Revisión visual del navegador a 1265 y 1920 px queda pendiente de confirmación del usuario (no hay navegador autorizado en este entorno).
+- Estado: Fases 1–7 completadas. No se registraron secretos.
+
+## Avance — 2026-12-25 — Fase 6 (revisión): migración completa a Tailwind + Motion, sin CSS propio
+
+### Objetivo
+
+Reescribir toda la interfaz con utilidades Tailwind, eliminar el CSS propio (componentes y hojas), estilizar PrimeReact sin tema y usar Motion para las animaciones, según lo pedido por el usuario.
+
+### Archivos involucrados
+
+- `frontend/src/styles.css`: reducido a `@import "tailwindcss"`, tokens `@theme` (colores y fuentes) y `@layer base` mínima (fuente, fondo, antialiasing).
+- `frontend/src/visual-refresh.css`: eliminado.
+- `frontend/src/main.tsx`: retirados `primereact/resources/themes/lara-light-teal/theme.css`, `primereact/resources/primereact.min.css` y `primeicons/primeicons.css`; `PrimeReactProvider` con `unstyled: true`.
+- `frontend/src/ui.ts` (nuevo): variantes de botón, panel y tabla como cadenas de clases Tailwind.
+- Reescritos con utilidades Tailwind: `atoms/Status.tsx`, `molecules/*`, `organisms/*` (salvo la terminal que conserva `@xterm/xterm/css/xterm.css`), `templates/DashboardLayout.tsx`, `pages/{Login,Dashboard,DashboardPages,CloudPage,ServerDetailsPage}.tsx`, `routes/{panel,session}.tsx`.
+- `frontend/src/pages/Dashboard.tsx`: toast con `motion` (`AnimatePresence`, `MotionConfig reducedMotion="user"`).
+- `frontend/package.json` y `pnpm-lock.yaml`: añadida `motion`; retirada `primeicons`.
+
+### Resultado y validación
+
+- El bundle CSS de Vite pasó de ~240 kB a ~34 kB (más la hoja de xterm de 3.6 kB); el código de componente ya no tiene reglas CSS propias.
+- PrimeReact (`Chart`, `DataTable`/`Column`) se estiliza con `pt` en modo `unstyled`; xterm conserva su hoja.
+- `corepack pnpm lint` sin errores; `corepack pnpm typecheck` correcto; `corepack pnpm test` compiló y aprobó 22 pruebas, 0 fallidas y 2 omitidas opcionales.
+- Revisión visual a 1265 y 1920 px pendiente de confirmación del usuario (sin navegador autorizado en este entorno).
+- Estado: Fase 6 completada (migración completa); Fase 7 (cierre/validación) pendiente. No se registraron secretos.
+
+## Avance — 2026-12-24 — Fase 5: archivos barril (`index.ts`)
+
+### Objetivo
+
+Crear barriles (`index.ts`) en los directorios de backend y frontend reexportando solo los símbolos públicos, migrar las importaciones entre capas para consumirlos y evitar imports circulares y pérdida de code-splitting.
+
+### Archivos involucrados
+
+- Backend (barriles nuevos): `middleware/index.ts`, `interfaces/index.ts`, `services/index.ts`, `models/index.ts`, `controllers/index.ts`.
+- Backend (imports migrados): `app.ts`, `index.ts`, `graphql/schema.ts`, `controllers/auth-controller.ts`, `controllers/graphql-controller.ts`, `controllers/mcp-controller.ts`, `controllers/terminal-controller.ts`, `controllers/cloud-controller.ts`.
+- Frontend (barriles nuevos): `atoms/index.ts`, `molecules/index.ts`, `organisms/index.ts`, `hooks/index.ts`, `pages/index.ts`, `routes/index.ts`, `templates/index.ts`.
+- Frontend (imports migrados): `App.tsx`, `routes/Router.tsx`, `routes/panel.tsx`, `routes/session.tsx`, `pages/{CloudPage,Dashboard,DashboardPages,ServerDetailsPage}.tsx`, `organisms/{ActivityList,CloudConnectionForm,CloudDiscovery,CloudRequests,ServerFormModal}.tsx`.
+- Documentación: `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- Barriles creados en los 12 directorios previstos y consumidos por las importaciones entre capas; se conservan los existentes (`contracts/src/index.ts`, `connectors/index.ts`, `cloud/index.ts`).
+- `ServerTerminal` queda fuera del barril de organismos y sigue con `import()` dinámico; el build de Vite mantiene el chunk separado de xterm.js.
+- Imports directos conservados donde un barril crearía ciclos (servicios entre sí, `cloud-controller` → `graphql-controller`, `pages` ↔ `routes`).
+- `corepack pnpm lint` sin errores; `corepack pnpm typecheck` correcto en contracts, backend y frontend.
+- `corepack pnpm test` (con OpenSSL de Git en `PATH`): 22 pruebas aprobadas, 0 fallidas y 2 omitidas opcionales por diseño.
+- Estado: Fase 5 completada; Fases 6–7 pendientes de confirmación explícita. No se registraron secretos.
+
+## Avance — 2026-12-24 — Fase 4: ESLint con reglas esenciales
+
+### Objetivo
+
+Instalar ESLint en el workspace con flat config y reglas esenciales para TypeScript y React, corregir los hallazgos iniciales y ejecutar el lint en CI.
+
+### Archivos involucrados
+
+- `eslint.config.mjs` (nuevo): flat config con `typescript-eslint` recomendado, `no-unused-vars`, `no-floating-promises`, `consistent-type-imports`, `react-hooks/rules-of-hooks` y `react-hooks/exhaustive-deps`; ignora `dist`, `node_modules` y `backend/src/generated`.
+- `package.json` y `pnpm-lock.yaml`: devDependencies `eslint`, `typescript-eslint` y `eslint-plugin-react-hooks`; script `lint`.
+- `.github/workflows/ci.yml`: paso `Lint` antes de `Typecheck` y `Build and test`.
+- Correcciones de lint:
+  - `backend/src/controllers/auth-controller.ts`, `graphql-controller.ts`, `terminal-controller.ts`: imports solo de tipo con `import type`.
+  - `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/models/prisma-infrastructure-repository.ts`: retirados `ConnectorType` y `OsType` sin uso.
+  - `frontend/src/organisms/ActivityList.tsx`: retirado `EmptyState` sin uso.
+  - `frontend/src/hooks/useReadiness.ts`: llamadas a `check()` con `.catch(() => undefined)` en montaje e intervalo.
+- Documentación: `README.md`, `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `corepack pnpm lint` finalizó sin errores (0 problemas).
+- `corepack pnpm typecheck` finalizó correctamente en contracts, backend y frontend.
+- `corepack pnpm test` (con OpenSSL de Git en `PATH`) compiló el workspace y aprobó 22 pruebas, 0 fallidas y 2 omitidas opcionales por diseño.
+- Reglas React limitadas a las esenciales acordadas (`rules-of-hooks`, `exhaustive-deps`); las reglas adicionales de React Compiler no se activaron en esta fase.
+- Estado: Fase 4 completada; Fases 5–7 pendientes de confirmación explícita. No se registraron secretos.
+
+## Avance — 2026-12-24 — Fase 3: aplicación de skills de buenas prácticas backend/frontend
+
+### Objetivo
+
+Cargar y aplicar `nodejs-backend-patterns` al backend y `vercel-react-best-practices` al frontend sin cambiar contratos, permisos ni planes de fases posteriores.
+
+### Archivos involucrados
+
+- Backend:
+  - `backend/src/middleware/error-handler.ts` (nuevo): `notFound` (404 JSON) y `errorHandler` (400 para `ZodError`, 500 con mensaje saneado) extraídos de `app.ts`.
+  - `backend/src/app.ts`: usa `notFound` y `errorHandler` importados; conserva orden de middlewares y respuestas.
+  - `backend/src/controllers/mcp-controller.ts`: `servers.list` y `actions.list` capturan errores con `toolError`; `transport.close()` captura rechazos al cerrar la respuesta.
+- Frontend:
+  - `frontend/src/pages/Dashboard.tsx`: `PanelShell` memoiza `showToast`, `handleError`, `feedback`, `logout` y el valor de contexto del `Outlet` con `useCallback`/`useMemo`.
+  - `frontend/src/pages/DashboardPages.tsx`: `OverviewPage` agrega estados, tasa de éxito y tendencia de siete días en una sola pasada con `useMemo`; `statusLabels`, `statuses`, opciones de Chart y renderizadores de columnas viven a nivel de módulo.
+- Documentación: `docs/reglas/REGLAS_DESARROLLO.md` y `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`.
+
+### Resultado y validación
+
+- `corepack pnpm typecheck` finalizó correctamente en contracts, backend y frontend.
+- `corepack pnpm test` (con OpenSSL de Git en `PATH`) compiló el workspace y aprobó 22 pruebas, 0 fallidas y 2 omitidas opcionales por diseño; Vite mantiene el aviso de tamaño del bundle principal.
+- Estado: Fase 3 completada; Fases 4–7 pendientes de confirmación explícita. No se registraron secretos.
+
+## Avance — 2026-12-23 — Cierre de Fase 2: límites de responsabilidad backend/frontend
+
+### Objetivo
+
+Completar la auditoría de responsabilidades de la Fase 2 corrigiendo los 7 desvíos detectados y centralizando auth, alcance y auditoría en servicios sin romper contratos, atomicidad ni pruebas.
+
+### Archivos involucrados
+
+- Backend:
+  - `backend/src/middleware/session.ts` (nuevo): `createSessionMiddleware` compartido por `app.ts` y la terminal.
+  - `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/interfaces/cloud-repository.ts`, `backend/src/interfaces/cloud-connection-repository.ts`: contratos de persistencia con `ServerScope`, `ActionFilter`, `ActionActor`, `CloudAuditSpec` y primitivas de usuario/token; la política queda en servicios.
+  - `backend/src/models/prisma-infrastructure-repository.ts`, `prisma-cloud-repository.ts`, `prisma-cloud-connection-repository.ts`: persistencia y auditoría transaccional con la especificación recibida del servicio.
+  - `backend/src/services/authentication-service.ts`, `infrastructure-service.ts`, `cloud-service.ts`, `cloud-connection-service.ts`: concentran política de auth, alcance, permisos y definición de eventos de auditoría.
+  - `backend/src/controllers/graphql-controller.ts`, `mcp-controller.ts`, `auth-controller.ts`, `terminal-controller.ts`, `backend/src/graphql/schema.ts`, `backend/src/app.ts`, `backend/src/index.ts`: adaptación HTTP/GraphQL/MCP y delegación en servicios.
+  - `backend/test/terminal.test.mjs`: import de `createSessionMiddleware` y nueva firma de `attachTerminalGateway`.
+- Frontend:
+  - `frontend/src/hooks/useServerDetails.ts` (nuevo) y `frontend/src/pages/ServerDetailsPage.tsx`: el hook coordina consultas, comprobación de conexión, cancelación y terminal; la página solo compone.
+  - `frontend/src/validation.ts`, `frontend/src/hooks/useInventory.ts`, `frontend/src/organisms/ServerFormModal.tsx`: `ServerForm` y `emptyForm` compartidos desde validación.
+  - `frontend/src/hooks/useAuthProviders.ts` (nuevo) y `frontend/src/routes/session.tsx`: carga, error y reintento de proveedores fuera de la ruta.
+  - `frontend/src/hooks/useCloudConnectionForm.ts`, `frontend/src/organisms/CloudConnectionForm.tsx`, `frontend/src/pages/CloudPage.tsx`: formulario cloud controlado por el hook, validación Zod y transformación `regionsText`→`regions` centralizadas.
+- Documentación: `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `mcp-controller.ts` ya no depende de `InfrastructureRepository`; `auth-controller.ts` audita sesiones mediante `AuthenticationService`; `terminal-controller.ts` autoriza con `InfrastructureService.authorizeTerminalConnection`.
+- La auditoría cloud conserva sus nombres de evento y se escribe en la misma transacción Prisma mediante `CloudAuditSpec` definido en los servicios.
+- Validación: `pnpm typecheck` pasado (contracts, backend y frontend); `pnpm test` con OpenSSL de Git en `PATH` aprobó 22 pruebas, omitió 2 por diseño y no tuvo fallos; `git diff --check` sin errores de whitespace.
+- **Estado:** Fase 2 completada; Fases 3–7 pendientes de confirmación explícita del usuario. No se registraron secretos.
+
+## Avance — 2026-12-23 — Auditoría de responsabilidades (Fase 2)
+
+- Se auditó la totalidad de `backend/src` (41 `.ts`, sin `generated/`) y `frontend/src` (40 `.ts`/`.tsx`) frente a `docs/reglas/REGLAS_DESARROLLO.md`.
+- Se extrajeron de `backend/src/app.ts` los middlewares `backend/src/middleware/security-headers.ts`, `backend/src/middleware/origin-check.ts` y `backend/src/middleware/cache-control.ts`, conservando orden de registro, cabeceras de seguridad, validación de origen y `Cache-Control: no-store` en rutas API, `/readyz` y fallback HTML.
+- Se corrigió un import tardío en `frontend/src/organisms/CloudRequests.tsx`; no se detectaron otros desvíos que exigieran mover código o reordenar archivos.
+- Validación: `pnpm typecheck` terminó correctamente; `pnpm test` aprobó 22 pruebas, omitió 2 por diseño y no tuvo fallos (la suite requirió OpenSSL de Git en el `PATH`). La compilación de Vite mantiene el aviso de tamaño del bundle principal.
+- Estado: Fases 1 y 2 completadas; Fase 3 pendiente de confirmación. Plan: `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`. No se registraron datos sensibles.
+
+## Avance — 2026-12-23 — Reorganización documental y buenas prácticas
+
+- Se creó la rama `chore/buenas-practicas-estructura` con el plan `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`.
+- Fase 1: la documentación pasó a `docs/planes/` (`PLAN_*.md`), `docs/guias/` (`GUIA_NUBE.md`, `MANUAL_USUARIO.md`), `docs/reglas/` (`REGLAS_DESARROLLO.md`, `REGLAS_GIT_LOCAL.md`) y `docs/registros/` (`CONTEXTO.md`); `README.md` y `AGENTS.md` permanecen en la raíz. Se conservó la versión actualizada de `PLAN_MCP_DISPONIBILIDAD.md` y se retiró la copia anterior de `docs/`.
+- `AGENTS.md` exige leer la skill de buenas prácticas según el paquete antes de modificar código y registra que toda la documentación vive en `docs/`.
+- Estado: Fase 1 completada; Fase 2 (auditoría de responsabilidades) pendiente. No se registraron datos sensibles.
+- Validación Fase 1: comprobación automática de enlaces relativos en `AGENTS.md`, `README.md` y `docs/**/*.md` sin destinos rotos; `git check-ignore` confirmó que `REGLAS_GIT_LOCAL.md` sigue excluido en su nueva ruta.
+
+## Avance — Disponibilidad MCP
+
+- Se implementó `GET /readyz` con comprobación PostgreSQL, respuestas públicas estables 200/503 y errores internos ocultos; `/healthz` conserva su respuesta. La pantalla Acceso MCP consulta readiness al entrar y cada 30 segundos, permite reintento, muestra la última comprobación y cancela el ciclo al desmontar.
+- Se añadieron pruebas in-process que inyectan éxito/fallo y cubren el proxy local; no requieren PostgreSQL ni servicios externos.
+- Validación: `corepack pnpm run build` y `corepack pnpm --filter @infraops/frontend run build` finalizaron correctamente; `node --test backend/test/readiness.test.mjs frontend/test/dev-proxy.test.mjs` aprobó las 2 pruebas; `git diff --check` finalizó sin errores de whitespace. La suite de panel existente no pudo arrancar porque este entorno no tiene `openssl`; readiness se aisló en una prueba HTTP local sin TLS ni DB.
+- Estado: implementación completa.
+- Plan: `PLAN_MCP_DISPONIBILIDAD.md`. No se registraron datos sensibles.
+
 ## Avance — Terminal web SSH
 
 - Se añadió una terminal interactiva para servidores Linux registrados: WebSocket con sesión humana y origen validado, SSH con huella verificada, permiso específico, límites de sesión y auditoría sin contenido. La vista del servidor habilita su apertura tras confirmar la conexión.
@@ -50,20 +364,20 @@ El 2026-12-06 el usuario autorizó implementar directamente con el modelo activo
 
 Separar backend, frontend y contratos en paquetes pnpm. El desarrollo local puede ejecutar backend y frontend de forma independiente por HTTP; Compose y producción conservan HTTPS. Mantener los flujos de inventario, operación, aprobaciones y auditoría con permisos coherentes para las sesiones humanas y acceso independiente para los tokens MCP.
 
-Documentar el diseño atómico, las responsabilidades de las funciones y los recursos que se deben reutilizar en [REGLAS_DESARROLLO.md](REGLAS_DESARROLLO.md).
+Documentar el diseño atómico, las responsabilidades de las funciones y los recursos que se deben reutilizar en [REGLAS_DESARROLLO.md](../reglas/REGLAS_DESARROLLO.md).
 
 ## Implementado
 
-- [MANUAL_USUARIO.md](MANUAL_USUARIO.md) documenta el acceso, los perfiles, las contraseñas locales y SSO, el inventario, las aprobaciones y los tokens.
+- [MANUAL_USUARIO.md](../guias/MANUAL_USUARIO.md) documenta el acceso, los perfiles, las contraseñas locales y SSO, el inventario, las aprobaciones y los tokens.
 
-- [AGENTS.md](AGENTS.md) registra las responsabilidades de Astra, Sol y Luna.
+- [AGENTS.md](../../AGENTS.md) registra las responsabilidades de Astra, Sol y Luna.
 - El espacio de trabajo usa `backend/`, `frontend/` y `contracts/` con un solo lockfile pnpm. Express sirve el panel compilado, GraphQL y MCP en Compose/producción HTTPS. En desarrollo, Vite sirve el panel por HTTP y proxifica las rutas de API al backend HTTP.
 - React Router usa un único árbol con layouts anidados para sesión, panel e inventario. El guard valida el destino de retorno y distingue sesión ausente, prohibición e indisponibilidad. Las pantallas montan sus propios hooks y usan enlaces navegables. La rama de inventario comparte los datos entre lista y detalle. El detalle cancela consultas cuando cambia el host o la revisión del inventario.
 - El backend aplica permisos y alcance. GraphQL exige sesión humana, MCP exige token personal y la aprobación requiere a otra persona. Los cuatro perfiles locales siguen disponibles en desarrollo y pruebas. Producción exige OIDC y rechaza las sesiones y los tokens que pertenecen a identidades locales.
 - `checkServerConnection` exige un servidor registrado, permiso de inventario y conexión, y alcance sobre ese servidor. SSH verifica la huella y ejecuta solo `hostname` con tamaño y tiempo acotados. WinRM valida el certificado TLS y pasa el modo y los argumentos al comando remoto. La auditoría registra si se confirmó la conexión.
 - OIDC comprueba la firma del token de identidad con el JWKS del proveedor. Una falla transitoria de descubrimiento permite un nuevo intento.
 - La migración de Prisma conserva el alcance de datos existentes con un indicador de alcance general y una lista no nula de servidores.
-- [README.md](README.md) describe instalación, rutas, permisos y pruebas. [REGLAS_DESARROLLO.md](REGLAS_DESARROLLO.md) enlaza los componentes, hooks y contratos del panel y documenta cómo mantenerlos.
+- [README.md](../../README.md) describe instalación, rutas, permisos y pruebas. [REGLAS_DESARROLLO.md](../reglas/REGLAS_DESARROLLO.md) enlaza los componentes, hooks y contratos del panel y documenta cómo mantenerlos.
 
 ## Verificado
 
@@ -112,7 +426,7 @@ Documentar el diseño atómico, las responsabilidades de las funciones y los rec
 - Prisma modela instancias importadas y solicitudes de ciclo de vida en tablas nuevas, conservando los servidores y las solicitudes de servicios anteriores. La importación usa identidad única por proveedor, ámbito, región y recurso. El alcance de usuarios admite también los UUID de instancias cloud.
 - La ruta `/nube` permite descubrir, importar, consultar estado y solicitar start/stop/restart. En Azure stop detiene y desasigna. Los servicios internos siguen usando el inventario SSH/WinRM. Las importaciones cloud no requieren inventar credenciales del sistema operativo.
 - La aprobación humana se realiza en GraphQL desde el panel, con otra persona y revalidación del solicitante. Una transición atómica y un índice parcial impiden envíos o solicitudes activas duplicadas. La aceptación de la API produce `submitted`; la conciliación confirma el resultado observado. Los errores de envío dejan `unknown` y no provocan reintentos automáticos de mutaciones. MCP expone listado, estado y solicitudes, sin herramientas de aprobación.
-- [GUIA_NUBE.md](GUIA_NUBE.md) explica identidades, permisos, configuración Linux, comportamiento de apagado y conciliación. El catálogo de componentes incluye los hooks y organismos cloud.
+- [GUIA_NUBE.md](../guias/GUIA_NUBE.md) explica identidades, permisos, configuración Linux, comportamiento de apagado y conciliación. El catálogo de componentes incluye los hooks y organismos cloud.
 
 ### Verificación de la integración cloud
 

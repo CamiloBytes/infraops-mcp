@@ -1,11 +1,8 @@
-import bcrypt from "bcryptjs";
 import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/prisma/client.js";
-import type { AuditDetails, AuditEntry, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, ActionStatus, ConnectorType, OsType, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
+import type { ActionRequest, ActionStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 import { prisma } from "./prisma.js";
-import { config } from "../config.js";
-import { can } from "../services/authorization-service.js";
 
 function mapUser(row: UserRow): User {
   const overrides = row.permissionOverrides;
@@ -62,26 +59,21 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return row ? mapUser(row) : null;
   }
 
-  async verifyLocalUser(email: string, password: string): Promise<User | null> {
+  async getLocalUserCredentials(email: string): Promise<LocalUserCredentials | null> {
     const row = await prisma.user.findFirst({ where: { provider: "local", email: { equals: email, mode: "insensitive" } } });
-    if (!row?.passwordHash || !(await bcrypt.compare(password, row.passwordHash))) return null;
-    return mapUser(row);
+    return row ? { user: mapUser(row), passwordHash: row.passwordHash } : null;
   }
 
-  async findOrCreateOidcUser(input: { sub: string; email: string; name: string; groups: string[] }): Promise<User> {
-    const email = input.email.trim().toLowerCase();
-    if (!email) throw new Error("El proveedor OIDC no entregó un correo electrónico");
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing && existing.provider !== "oidc") throw new Error("El correo del proveedor SSO ya pertenece a una cuenta local");
-    const groupSet = new Set(input.groups);
-    let role: Role = "reader";
-    if (groupSet.has(config.oidcRootGroup) || config.bootstrapAdminEmails.includes(email)) role = "root";
-    else if (groupSet.has(config.oidcAdminGroup)) role = "admin";
-    else if (groupSet.has(config.oidcOperatorGroup)) role = "operator";
+  async findUserByEmail(email: string): Promise<User | null> {
+    const row = await prisma.user.findUnique({ where: { email } });
+    return row ? mapUser(row) : null;
+  }
+
+  async upsertOidcUser(input: { sub: string; email: string; name: string; role: Role }): Promise<User> {
     const row = await prisma.user.upsert({
       where: { provider_subject: { provider: "oidc", subject: input.sub } },
-      create: { provider: "oidc", subject: input.sub, email, displayName: input.name || email, role },
-      update: { email, displayName: input.name || email, role },
+      create: { provider: "oidc", subject: input.sub, email: input.email, displayName: input.name || input.email, role: input.role },
+      update: { email: input.email, displayName: input.name || input.email, role: input.role },
     });
     return mapUser(row);
   }
@@ -118,9 +110,9 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return row ? mapServer(row) : null;
   }
 
-  async listServers(user: User): Promise<PublicServer[]> {
+  async listServers(scope: ServerScope): Promise<PublicServer[]> {
     const rows = await prisma.server.findMany({
-      where: user.allowedServerIds === null ? undefined : { id: { in: user.allowedServerIds } },
+      where: scope.allowedServerIds === null ? undefined : { id: { in: scope.allowedServerIds } },
       orderBy: { createdAt: "desc" },
     });
     return rows.map(mapPublicServer);
@@ -139,38 +131,38 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return mapAction(row);
   }
 
-  async listActions(user: User): Promise<ActionRequest[]> {
-    const isElevated = can(user, "actions:approve");
+  async listActions(filter: ActionFilter): Promise<ActionRequest[]> {
     const rows = await prisma.actionRequest.findMany({
-      where: isElevated
-        ? user.allowedServerIds === null ? undefined : { serverId: { in: user.allowedServerIds } }
-        : { requestedBy: user.id, ...(user.allowedServerIds === null ? {} : { serverId: { in: user.allowedServerIds } }) },
+      where: {
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
       include: actionRelations,
       orderBy: { createdAt: "desc" }, take: 100,
     });
     return rows.map(mapAction);
   }
 
-  async getAction(id: string, user: User): Promise<ActionRequest | null> {
+  async getAction(id: string, filter: ActionFilter): Promise<ActionRequest | null> {
     const row = await prisma.actionRequest.findFirst({
       where: {
         id,
-        ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
-        ...(user.allowedServerIds !== null ? { serverId: { in: user.allowedServerIds } } : {}),
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
       },
       include: actionRelations,
     });
     return row ? mapAction(row) : null;
   }
 
-  async decideAction(id: string, approver: User, decision: "approved" | "rejected"): Promise<ActionRequest | null> {
+  async decideAction(id: string, actor: ActionActor, decision: "approved" | "rejected"): Promise<ActionRequest | null> {
     return prisma.$transaction(async (transaction) => {
       const result = await transaction.actionRequest.updateMany({
         where: {
-          id, status: "pending", requestedBy: { not: approver.id },
-          ...(approver.allowedServerIds === null ? {} : { serverId: { in: approver.allowedServerIds } }),
+          id, status: "pending", requestedBy: { not: actor.id },
+          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
         },
-        data: { status: decision, approvedBy: approver.id, ...(decision === "rejected" ? { finishedAt: new Date() } : {}) },
+        data: { status: decision, approvedBy: actor.id, ...(decision === "rejected" ? { finishedAt: new Date() } : {}) },
       });
       if (!result.count) return null;
       const row = await transaction.actionRequest.findUnique({ where: { id }, include: actionRelations });
@@ -198,14 +190,14 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return { id: row.id, label: row.label, createdAt: row.createdAt.toISOString() };
   }
 
-  async verifyApiToken(tokenHash: string): Promise<User | null> {
-    const row = await prisma.apiToken.findFirst({
-      where: { tokenHash, ...(config.env === "production" ? { user: { provider: "oidc" } } : {}) },
-      include: { user: true },
-    });
-    if (!row) return null;
-    const result = await prisma.apiToken.updateMany({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
-    return result.count ? mapUser(row.user) : null;
+  async findApiToken(tokenHash: string): Promise<ApiTokenOwner | null> {
+    const row = await prisma.apiToken.findFirst({ where: { tokenHash }, include: { user: true } });
+    return row ? { id: row.id, user: mapUser(row.user) } : null;
+  }
+
+  async touchApiToken(id: string): Promise<boolean> {
+    const result = await prisma.apiToken.updateMany({ where: { id }, data: { lastUsedAt: new Date() } });
+    return result.count > 0;
   }
 
   async listApiTokens(userId: string) {

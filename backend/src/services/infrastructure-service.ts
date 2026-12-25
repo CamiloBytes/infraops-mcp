@@ -5,6 +5,7 @@ import { adminCommandIds, type AdminCommandId, type ConnectorRegistry, type Remo
 import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
 import type { ActionRequest, ConnectionCheck, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
+import { config } from "../config.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -126,9 +127,33 @@ export class InfrastructureService {
     }
   }
 
+  private actionFilter(user: User) {
+    return {
+      allowedServerIds: user.allowedServerIds,
+      ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
+    };
+  }
+
+  private actionActor(user: User) {
+    return { id: user.id, allowedServerIds: user.allowedServerIds };
+  }
+
   async listServers(user: User) {
     this.require(user, "servers:read");
-    return this.repository.listServers(user);
+    return this.repository.listServers({ allowedServerIds: user.allowedServerIds });
+  }
+
+  async listActions(user: User) {
+    return this.repository.listActions(this.actionFilter(user));
+  }
+
+  async getAction(user: User, id: string) {
+    return this.repository.getAction(id, this.actionFilter(user));
+  }
+
+  async listAudit(user: User, limit = 100) {
+    this.require(user, "audit:read");
+    return this.repository.listAudit(Math.min(Math.max(limit, 1), 200));
   }
 
   async registerServer(user: User, input: ServerRegistrationInput) {
@@ -136,20 +161,25 @@ export class InfrastructureService {
     if (user.allowedServerIds !== null) throw new AccessError("El registro de nuevos servidores requiere alcance general");
     const server = normalizeServerInput(input);
     const credentialCiphertext = encryptSecret(JSON.stringify(server.credentials));
-    return this.repository.insertServer({
+    const inserted = await this.repository.insertServer({
       name: server.name, host: server.host, os: server.os, connector: server.connector,
       port: server.port, credentialCiphertext, tags: server.tags ?? [], location: server.location ?? "on_premise",
     });
+    await this.repository.addAudit(user.id, "server.created", "server", inserted.id, { name: inserted.name, host: inserted.host, os: inserted.os });
+    return inserted;
   }
 
   async updateServer(user: User, id: string, input: ServerRegistrationInput) {
     const current = await this.authorizedServer(user, id, "servers:write");
     const server = normalizeServerInput(input);
     const credentialCiphertext = encryptSecret(JSON.stringify(server.credentials));
-    return this.repository.updateServer(id, {
+    const updated = await this.repository.updateServer(id, {
       name: server.name, host: server.host, os: server.os, connector: server.connector,
       port: server.port, credentialCiphertext, tags: server.tags ?? [], location: server.location ?? current.location,
     });
+    if (!updated) throw new MissingEntityError("Servidor no encontrado");
+    await this.repository.addAudit(user.id, "server.updated", "server", updated.id, { name: updated.name, host: updated.host });
+    return updated;
   }
 
   async deleteServer(user: User, id: string): Promise<boolean> {
@@ -159,7 +189,9 @@ export class InfrastructureService {
       if (error instanceof MissingEntityError) return false;
       throw error;
     }
-    return this.repository.deleteServer(id);
+    const removed = await this.repository.deleteServer(id);
+    if (removed) await this.repository.addAudit(user.id, "server.deleted", "server", id);
+    return removed;
   }
 
   async checkServerConnection(user: User, id: string): Promise<ConnectionCheck> {
@@ -174,6 +206,16 @@ export class InfrastructureService {
     }
     await this.repository.addAudit(user.id, "server.connection.checked", "server", server.id, { connected: result.connected });
     return result;
+  }
+
+  async authorizeTerminalConnection(userId: string, serverId: string): Promise<{ allowed: true; user: User } | { allowed: false; status: 401 | 403 }> {
+    const user = await this.repository.getUserById(userId);
+    if (!user || (config.env === "production" && user.provider !== "oidc")) return { allowed: false, status: 401 };
+    if ((user.role !== "root" && user.role !== "admin") || !can(user, "servers:terminal") || !can(user, "servers:read") || !can(user, "servers:connect") || !canAccessServer(user, serverId)) {
+      await this.repository.addAudit(user.id, "server.terminal.denied", "server", serverId, { reason: "permission" });
+      return { allowed: false, status: 403 };
+    }
+    return { allowed: true, user };
   }
 
   async openTerminal(user: User, serverId: string, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
@@ -299,22 +341,26 @@ export class InfrastructureService {
     }, correlationId);
   }
 
-  async requestServiceAction(user: User, serverId: string, serviceName: string, action: ServiceAction) {
+  async requestServiceAction(user: User, serverId: string, serviceName: string, action: ServiceAction, auditEventType = "action.requested") {
     await this.authorizedServer(user, serverId, "actions:request");
     if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new ValidationError("El nombre del servicio no es válido");
     if (!["start", "stop", "restart"].includes(action)) throw new ValidationError("La acción no está permitida");
-    return this.repository.createAction({ serverId, serviceName, action, requestedBy: user });
+    const pending = await this.repository.createAction({ serverId, serviceName, action, requestedBy: user });
+    await this.repository.addAudit(user.id, auditEventType, "action", pending.id, { serverId, serviceName, action });
+    return pending;
   }
 
   async approveAction(user: User, actionId: string) {
     this.require(user, "actions:approve");
-    const action = await this.repository.getAction(actionId, user);
+    const action = await this.repository.getAction(actionId, this.actionFilter(user));
     if (!action || action.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (!canApproveOwnAction(user, action.requestedBy)) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    const decided = await this.repository.decideAction(actionId, user, "approved");
+    const decided = await this.repository.decideAction(actionId, this.actionActor(user), "approved");
     if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
     await this.executeApprovedAction(decided);
-    return this.repository.getAction(actionId, user);
+    const result = await this.repository.getAction(actionId, this.actionFilter(user));
+    await this.repository.addAudit(user.id, "action.approved", "action", actionId, { status: result?.status ?? null });
+    return result;
   }
 
   private async executeApprovedAction(action: ActionRequest): Promise<void> {
@@ -331,11 +377,12 @@ export class InfrastructureService {
 
   async rejectAction(user: User, actionId: string) {
     this.require(user, "actions:approve");
-    const action = await this.repository.getAction(actionId, user);
+    const action = await this.repository.getAction(actionId, this.actionFilter(user));
     if (!action || action.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (!canApproveOwnAction(user, action.requestedBy)) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    const rejected = await this.repository.decideAction(actionId, user, "rejected");
+    const rejected = await this.repository.decideAction(actionId, this.actionActor(user), "rejected");
     if (!rejected) throw new MissingEntityError("La solicitud ya fue revisada");
+    await this.repository.addAudit(user.id, "action.rejected", "action", actionId);
     return rejected;
   }
 }
