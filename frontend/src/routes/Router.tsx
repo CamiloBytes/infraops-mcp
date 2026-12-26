@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import { CloudPage, Dashboard, type NavigationItem } from "../pages";
 import { AccessRoute, ApprovalsRoute, AuditRoute, InventoryLayout, InventoryRoute, NotFoundRoute, OverviewRoute, ServerRoute, UsersRoute } from "./panel";
+import { CertificatesRoute, PermissionsRoute, SettingsRoute } from "./settings";
 import { LoginRoute, RequireSession, SessionGate } from "./session";
 
 const navigation: NavigationItem[] = [
@@ -10,6 +11,7 @@ const navigation: NavigationItem[] = [
   { name: "AWS y Azure", icon: "☁", to: "/nube", permission: "cloud:read" },
   { name: "Usuarios y roles", icon: "♙", to: "/usuarios", permission: "users:read" },
   { name: "Auditoría", icon: "≡", to: "/auditoria", permission: "audit:read" },
+  { name: "Configuración", icon: "⚙", to: "/configuracion", permission: "settings:manage" },
   { name: "Acceso MCP", icon: "⌘", to: "/acceso-mcp" },
 ];
 
@@ -28,6 +30,11 @@ export function AppRouter() {
           <Route path="nube" element={<CloudPage />} />
           <Route path="usuarios" element={<UsersRoute />} />
           <Route path="auditoria" element={<AuditRoute />} />
+          <Route path="configuracion" element={<SettingsRoute />}>
+            <Route index element={<CertificatesRoute />} />
+            <Route path="certificados" element={<CertificatesRoute />} />
+            <Route path="permisos" element={<PermissionsRoute />} />
+          </Route>
           <Route path="acceso-mcp" element={<AccessRoute />} />
           <Route path="*" element={<NotFoundRoute />} />
         </Route>

@@ -9,7 +9,7 @@ import { PrismaCloudConnectionRepository, PrismaCloudRepository, infrastructureR
 import { createSessionMiddleware, errorHandler, noStore, notFound, originCheck, rateLimit, requireAuthentication, securityHeaders } from "./middleware/index.js";
 import { AuthenticationService, CloudConnectionService, CloudService, InfrastructureService } from "./services/index.js";
 import { connectors } from "./connectors/index.js";
-import { registerAuthController, registerMcpController } from "./controllers/index.js";
+import { registerAuthController, registerMcpController, registerSettingsController } from "./controllers/index.js";
 import { createInfraGraphqlSchema } from "./graphql/schema.js";
 import { graphqlUserContext } from "./graphql/context.js";
 import type { ConnectorRegistry, InfrastructureRepository } from "./interfaces/index.js";
@@ -68,6 +68,7 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   const router = express.Router();
   registerAuthController(router, repository, authentication);
   registerMcpController(router, authentication, infrastructure, cloud);
+  registerSettingsController(router, repository, authentication);
   app.use(router);
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
   app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/acceso-mcp"], noStore, (request, response, next) => {

@@ -1,22 +1,23 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { workspaceRoot } from "./load-env.js";
+import { loadRuntimeConfig } from "./runtime/index.js";
 
-function required(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`Falta configurar ${name}`);
-  return value;
-}
+const runtimeConfig = loadRuntimeConfig();
+const publicUrl = process.env.PUBLIC_URL ?? runtimeConfig.publicUrl ?? "http://localhost:5173";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
+  installed: runtimeConfig.installed,
   port: Number(process.env.PORT ?? 3000),
   bindHost: process.env.BIND_HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1"),
-  databaseUrl: required("DATABASE_URL"),
-  sessionSecret: required("SESSION_SECRET"),
-  credentialKey: process.env.CREDENTIAL_ENCRYPTION_KEY ?? "",
-  publicUrl: process.env.PUBLIC_URL ?? "http://localhost:5173",
-  isHttps: new URL(process.env.PUBLIC_URL ?? "http://localhost:5173").protocol === "https:",
+  get databaseUrl(): string {
+    return process.env.DATABASE_URL ?? runtimeConfig.database.url ?? "";
+  },
+  sessionSecret: runtimeConfig.secrets.sessionSecret,
+  credentialKey: runtimeConfig.secrets.credentialKey,
+  publicUrl,
+  isHttps: new URL(publicUrl).protocol === "https:",
   localAuthEnabled: process.env.LOCAL_AUTH_ENABLED === "true",
   localTestPassword: process.env.LOCAL_TEST_PASSWORD ?? "",
   oidcIssuerUrl: process.env.OIDC_ISSUER_URL ?? "",
@@ -30,8 +31,8 @@ export const config = {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
   powershellBin: process.env.POWERSHELL_BIN ?? "pwsh",
-  tlsCertFile: process.env.TLS_CERT_FILE ?? "",
-  tlsKeyFile: process.env.TLS_KEY_FILE ?? "",
+  tlsCertFile: process.env.TLS_CERT_FILE ?? runtimeConfig.tls.certFile ?? "",
+  tlsKeyFile: process.env.TLS_KEY_FILE ?? runtimeConfig.tls.keyFile ?? "",
 };
 
 if (!["http:", "https:"].includes(new URL(config.publicUrl).protocol)) {
@@ -55,6 +56,10 @@ if (!config.isHttps && (!loopback.includes(config.bindHost) || !loopback.include
 
 if (config.sessionSecret.length < 32 || /^replace-(?:with|this)-/.test(config.sessionSecret)) {
   throw new Error("SESSION_SECRET debe ser un secreto propio de al menos 32 caracteres");
+}
+
+if (config.installed && !config.databaseUrl) {
+  throw new Error("La base de datos no está configurada. Completa la instalación.");
 }
 
 if (config.env === "production") {

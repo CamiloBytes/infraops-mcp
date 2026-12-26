@@ -1,5 +1,93 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-25 — Instalador "sin código": Fase 4 (certificados + permisos por rol + control de vistas)
+
+### Objetivo
+
+Implementar la página de gestión de certificados, la página de gestión de permisos por rol y el control de vistas basado en permisos, todo accesible solo por el admin de la aplicación.
+
+### Archivos involucrados
+
+- `backend/src/middleware/permission.ts` (nuevo): `requirePermission(permission)` middleware, falla cerrado con 403.
+- `backend/src/controllers/settings-controller.ts` (nuevo): endpoints `GET/POST /api/settings/certificates` y `GET/POST /api/settings/permissions`. Validación criptográfica del par cert+clave (firma/verificación SHA256), almacenamiento con permisos 0600, auditoría, rate limiting, protección contra auto-bloqueo de permisos críticos.
+- `backend/src/controllers/index.ts`: exporta `registerSettingsController`.
+- `backend/src/app.ts`: registra `registerSettingsController`.
+- `contracts/src/index.ts`: agrega `settings:manage` y `permissions:manage` a permisos por defecto de `admin`.
+- `frontend/src/routes/Router.tsx`: agrega ítem "Configuración" y rutas `/configuracion`, `/configuracion/certificados`, `/configuracion/permisos`.
+- `frontend/src/routes/settings.tsx` (nuevo): rutas de configuración.
+- `frontend/src/pages/CertificatesPage.tsx` (nuevo): estado del cert + formulario cert/clave con react-hook-form + Zod.
+- `frontend/src/pages/PermissionsPage.tsx` (nuevo): tabla de usuarios con checkboxes por permiso.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm test`: 33 pruebas aprobadas, 0 fallidas, 3 omitidas por diseño.
+- Solo admin con `settings:manage` accede a certificados; solo usuarios con `permissions:manage` acceden a permisos.
+- Las vistas y menús se ocultan por defecto; solo se muestran si el rol tiene el permiso asociado.
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Instalador "sin código": ubicaciones de instalación (investigación y decisión)
+
+### Objetivo
+
+Investigar y decidir dónde se instala InfraOps y dónde guarda sus datos en cada sistema operativo, para dos modelos (global y por usuario), garantizando independencia del idioma del sistema.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_INSTALACION.md` (nuevo): matriz de ubicaciones (global/por usuario × Linux/Windows/macOS), elevación (sudo/UAC) e independencia del idioma.
+- `backend/src/runtime/runtime-dir.ts`: resuelve el directorio de datos por usuario según XDG (`~/.local/share/infraops`), `~/Library/Application Support/InfraOps` (macOS) y `%LOCALAPPDATA%\InfraOps` (Windows); `INFRAOPS_RUNTIME_DIR` sigue teniendo prioridad (lo fija el instalador en instalaciones globales).
+- `backend/test/runtime-dir.test.mjs` (nuevo): prueba la resolución por plataforma y `XDG_DATA_HOME`.
+
+### Resultado y decisión
+
+- Instalación global: binarios en `/opt/infraops` (Linux), `%ProgramFiles%\InfraOps` (Windows), `/Applications/InfraOps.app` (macOS); datos en `/var/opt/infraops`, `%ProgramData%\InfraOps` y `/Library/Application Support/InfraOps`.
+- Instalación por usuario: sin permisos, siguiendo XDG / `%LOCALAPPDATA%` / `~/Library/Application Support`.
+- Las rutas salen de variables de entorno y convenciones (FHS, XDG, Known Folders), no de nombres traducidos: independientes del idioma.
+- El instalador (Fase 6) fijará `INFRAOPS_RUNTIME_DIR` en instalaciones globales. Sin secretos registrados.
+- Validación: `pnpm lint` sin errores; `pnpm test` aprueba 33 pruebas, 0 fallidas y 4 omitidas por diseño.
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 3 (asistente de instalación web)
+
+### Objetivo
+
+Añadir el modo instalación: cuando la app no está configurada arranca un asistente web en `http://127.0.0.1` que recoge tipo de instalación (Docker/sin Docker), base de datos (local/externa + URL), URL pública y administrador inicial; genera un certificado autofirmado y persiste la configuración marcando `installed`.
+
+### Archivos involucrados
+
+- `backend/src/runtime/runtime-config.ts`: esquema ampliado (`deployment`, `database`, `publicUrl`, `tls`, `admin`) y `updateRuntimeConfig`.
+- `backend/src/runtime/tls.ts` (nuevo): certificado autofirmado con `selfsigned` (sin OpenSSL) y guardado en el directorio runtime (clave 0600).
+- `backend/src/setup/` (nuevo): `setup-app.ts` (asistente + `/api/setup`), `wizard-page.ts` (página HTML autocontenida), `index.ts`.
+- `backend/src/config.ts`: `databaseUrl`, `publicUrl` y rutas de certificado se resuelven desde la configuración de runtime; `installed`.
+- `backend/src/index.ts`: despacha a modo instalación (`setup`) o modo normal (`start.ts`); `backend/src/start.ts` (nuevo) conserva el arranque normal.
+- `backend/package.json` y `pnpm-lock.yaml`: dependencias `selfsigned` y `@types/selfsigned`.
+- `backend/test/setup.test.mjs` (nuevo): 5 pruebas del asistente.
+
+### Resultado y validación
+
+- `pnpm lint` sin errores; `pnpm test` aprueba 32 pruebas, 0 fallidas y 3 omitidas por diseño (con `OPENSSL_BIN` apuntando al OpenSSL de Git, igual que en CI).
+- El asistente valida con Zod, verifica la URL externa, hashea la contraseña con bcrypt (sin guardar texto plano) y persiste con permisos restrictivos. Sin secretos registrados.
+- Estado: Fase 3 completada; Fase 4 (página «Configuración → Certificados») pendiente. La creación real del admin y las migraciones quedan para la fase 5 (arranque normal tras reinicio).
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 2 (configuración de ejecución + secretos)
+
+### Objetivo
+
+Crear la capa de configuración de ejecución del instalador: un `config.json` persistente en el directorio runtime con secretos autogenerados en el primer arranque, sin depender de `.env` ni de Docker.
+
+### Archivos involucrados
+
+- `backend/src/runtime/runtime-dir.ts` (nuevo): resuelve el directorio runtime (`~/.infraops`, `%APPDATA%\InfraOps` o `INFRAOPS_RUNTIME_DIR`).
+- `backend/src/runtime/runtime-config.ts` (nuevo): carga/valida `config.json` (Zod), genera y persiste `SESSION_SECRET` y `CREDENTIAL_ENCRYPTION_KEY` cuando faltan (prioridad: entorno → archivo → generación).
+- `backend/src/runtime/index.ts` (nuevo): barril del módulo.
+- `backend/src/config.ts`: `SESSION_SECRET` y `CREDENTIAL_ENCRYPTION_KEY` ahora se resuelven desde `loadRuntimeConfig()` en lugar de `required()` / `?? ""`.
+- `backend/test/runtime-config.test.mjs` (nuevo): 6 pruebas (generación, persistencia, idempotencia, prioridad de entorno, permisos POSIX, archivos inválidos).
+
+### Resultado y validación
+
+- `pnpm lint` sin errores; `pnpm test` aprueba 27 pruebas, 0 fallidas y 3 omitidas por diseño (con `OPENSSL_BIN` apuntando al OpenSSL de Git, igual que en CI).
+- El arranque es idempotente: no regenera secretos existentes y no escribe si provienen del entorno. Sin secretos registrados.
+- Estado: Fase 2 completada; Fase 3 (asistente de instalación web) pendiente.
+
 ## Avance — 2026-12-25 — UI modular: Lote 6 (validación y cierre)
 
 ### Objetivo
