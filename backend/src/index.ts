@@ -1,6 +1,5 @@
 import { config } from "./config.js";
 import { loadRuntimeConfig, startEmbeddedPostgres, runMigrations } from "./runtime/index.js";
-import bcrypt from "bcryptjs";
 
 async function createInitialAdmin(admin: { email: string; passwordHash: string }): Promise<void> {
   const { prisma } = await import("./models/prisma.js");

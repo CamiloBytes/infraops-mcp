@@ -2,6 +2,7 @@ import type { Request, Response, Router } from "express";
 import { z } from "zod";
 import type { InfrastructureRepository } from "../interfaces/index.js";
 import type { AuthenticationService } from "../services/index.js";
+import { getRolePermissionOverrides } from "../services/index.js";
 import { requireAuthentication, rateLimit } from "../middleware/index.js";
 import { config } from "../config.js";
 import type { PublicUser, User } from "../types/domain.js";
@@ -10,7 +11,11 @@ import { safeReturnPath } from "@infraops/contracts";
 const localLoginSchema = z.object({ email: z.string().email(), password: z.string().min(1).max(256) });
 
 function publicUser({ permissionOverrides, ...user }: User): PublicUser {
-  return { ...user, permissionOverridesJson: JSON.stringify(permissionOverrides) };
+  return {
+    ...user,
+    permissionOverridesJson: JSON.stringify(permissionOverrides),
+    rolePermissions: getRolePermissionOverrides(user.role),
+  };
 }
 
 export function registerAuthController(router: Router, repository: InfrastructureRepository, auth: AuthenticationService): void {

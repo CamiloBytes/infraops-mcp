@@ -4,11 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { request, ApiError } from "../api";
 import { can } from "../permissions";
-import { Button, ButtonLink, Input } from "../atoms";
+import { Button, ButtonLink } from "../atoms";
 import { cx } from "../ui";
 import type { PublicUser } from "@infraops/contracts";
 import type { SessionFeedback } from "../hooks";
-import { usePanelSession } from "../routes/session";
 
 const certificateFormSchema = z.object({
   cert: z.string().min(1, "El certificado es obligatorio."),
@@ -28,17 +27,7 @@ type CertificateStatus = {
 };
 
 export function CertificatesPage({ user, feedback }: { user: PublicUser; feedback: SessionFeedback }) {
-  if (!can(user, "settings:manage")) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-center">
-        <h2 className="text-xl font-bold text-ink mb-2">Acceso denegado</h2>
-        <p className="text-muted max-w-xs">
-          Tu cuenta no tiene el permiso <code className="font-mono">settings:manage</code> para gestionar certificados.
-        </p>
-      </div>
-    );
-  }
-
+  const allowed = can(user, "settings:manage");
   const [status, setStatus] = useState<CertificateStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
@@ -71,8 +60,20 @@ export function CertificatesPage({ user, feedback }: { user: PublicUser; feedbac
   }, [feedback]);
 
   useEffect(() => {
-    loadStatus();
-  }, [loadStatus]);
+    if (!allowed) return;
+    loadStatus().catch(() => undefined);
+  }, [allowed, loadStatus]);
+
+  if (!allowed) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 text-center">
+        <h2 className="text-xl font-bold text-ink mb-2">Acceso denegado</h2>
+        <p className="text-muted max-w-xs">
+          Tu cuenta no tiene el permiso <code className="font-mono">settings:manage</code> para gestionar certificados.
+        </p>
+      </div>
+    );
+  }
 
   const onSubmit = async (values: CertificateFormValues) => {
     setSaveLoading(true);

@@ -33,6 +33,9 @@ export interface InfrastructureRepository {
   getUserById(id: string): Promise<User | null>;
   listUsers(): Promise<User[]>;
   updateUserPolicy(id: string, role: Role, allowedServerIds: string[] | null, permissionOverrides: Record<string, boolean>): Promise<User | null>;
+  listRolePermissions(): Promise<Array<{ role: Role; overrides: Record<string, boolean> }>>;
+  getRolePermission(role: Role): Promise<Record<string, boolean> | null>;
+  upsertRolePermission(role: Role, overrides: Record<string, boolean>): Promise<Record<string, boolean>>;
   insertServer(input: ServerStorageInput): Promise<PublicServer>;
   updateServer(id: string, input: ServerStorageInput): Promise<PublicServer | null>;
   getServer(id: string): Promise<ServerRecord | null>;

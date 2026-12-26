@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import { AccessError } from "../services/index.js";
+import { can } from "../services/authorization-service.js";
+import { AccessError } from "../services/infrastructure-service.js";
 import { requireUser } from "./authentication.js";
 
 /**
@@ -10,7 +11,6 @@ export function requirePermission(permission: string) {
   return (request: Request, response: Response, next: NextFunction) => {
     try {
       const user = requireUser(request);
-      const { can } = require("../services/authorization-service.js");
       if (!can(user, permission)) {
         response.status(403).json({ error: `No tienes el permiso "${permission}" para esta acción.` });
         return;

@@ -1,7 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import { CloudPage, Dashboard, type NavigationItem } from "../pages";
 import { AccessRoute, ApprovalsRoute, AuditRoute, InventoryLayout, InventoryRoute, NotFoundRoute, OverviewRoute, ServerRoute, UsersRoute } from "./panel";
-import { CertificatesRoute, PermissionsRoute, SettingsRoute } from "./settings";
+import { CertificatesRoute, PermissionsRoute, RolePermissionsRoute, SettingsRoute } from "./settings";
 import { LoginRoute, RequireSession, SessionGate } from "./session";
 
 const navigation: NavigationItem[] = [
@@ -33,6 +33,7 @@ export function AppRouter() {
           <Route path="configuracion" element={<SettingsRoute />}>
             <Route index element={<CertificatesRoute />} />
             <Route path="certificados" element={<CertificatesRoute />} />
+            <Route path="roles" element={<RolePermissionsRoute />} />
             <Route path="permisos" element={<PermissionsRoute />} />
           </Route>
           <Route path="acceso-mcp" element={<AccessRoute />} />

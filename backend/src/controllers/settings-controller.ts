@@ -1,10 +1,10 @@
-import type { NextFunction, Request, Response, Router } from "express";
+import type { Router } from "express";
 import { z } from "zod";
+import { allPermissions, criticalPermissions, defaultPermissionFor, defaultRolePermissions, roles, type Permission, type Role } from "@infraops/contracts";
 import type { AuthenticationService } from "../services/index.js";
-import { AccessError, MissingEntityError, ValidationError } from "../services/index.js";
+import { AccessError, MissingEntityError, ValidationError, getRolePermissionOverrides, setRolePermissionOverrides } from "../services/index.js";
 import { requireAuthentication, requirePermission, rateLimit } from "../middleware/index.js";
 import type { InfrastructureRepository } from "../interfaces/index.js";
-import { config } from "../config.js";
 import {
   loadRuntimeConfig,
   storeCertificate,
@@ -18,22 +18,23 @@ const certificateSchema = z.object({
   key: z.string().min(1, "La clave privada es obligatoria."),
 });
 
+const permissionNameSchema = z.string().refine(
+  (value): value is Permission => (allPermissions as readonly string[]).includes(value),
+  "Permiso desconocido.",
+);
+
 const permissionOverrideSchema = z.object({
   userId: z.string().uuid("Identificador de usuario no válido."),
-  permission: z.string().min(1, "El permiso es obligatorio."),
-  enabled: z.boolean(),
+  permission: permissionNameSchema,
+  // null = quitar la sobrescritura para volver a heredar del rol
+  enabled: z.boolean().nullable(),
 });
 
-function deriveSubjectAltNames(publicUrl: string): { commonName: string; altNames: Array<{ type: 2; value: string } | { type: 7; ip: string }> } {
-  const hostname = new URL(publicUrl).hostname;
-  if (hostname === "localhost") {
-    return { commonName: hostname, altNames: [{ type: 2, value: "localhost" }, { type: 7, ip: "127.0.0.1" }, { type: 7, ip: "::1" }] };
-  }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) {
-    return { commonName: hostname, altNames: [{ type: 7, ip: hostname }] };
-  }
-  return { commonName: hostname, altNames: [{ type: 2, value: hostname }] };
-}
+const rolePermissionSchema = z.object({
+  role: z.enum(roles),
+  permission: permissionNameSchema,
+  enabled: z.boolean(),
+});
 
 /**
  * Valida que la clave privada PEM corresponda al certificado PEM.
@@ -73,7 +74,7 @@ const CRITICAL_SELF_PERMISSIONS = ["settings:manage", "permissions:manage"];
 export function registerSettingsController(
   router: Router,
   repository: InfrastructureRepository,
-  authentication: AuthenticationService,
+  _authentication: AuthenticationService,
 ): void {
   const requireAuth = requireAuthentication(repository);
 
@@ -113,7 +114,6 @@ export function registerSettingsController(
   router.post("/api/settings/certificates", requireAuth, requirePermission("settings:manage"), rateLimit(10, 15 * 60 * 1000), async (request, response, next) => {
     try {
       const input = certificateSchema.parse(request.body);
-      const current = loadRuntimeConfig();
 
       // Validar que el par cert+clave coincida antes de guardar nada.
       validateCertKeyPair(input.cert, input.key);
@@ -171,7 +171,9 @@ export function registerSettingsController(
         throw new AccessError(`No puedes quitarte el permiso "${input.permission}" a ti mismo.`);
       }
 
-      const overrides = { ...target.permissionOverrides, [input.permission]: input.enabled };
+      const overrides = { ...target.permissionOverrides };
+      if (input.enabled === null) delete overrides[input.permission];
+      else overrides[input.permission] = input.enabled;
       const updated = await repository.updateUserPolicy(input.userId, target.role, target.allowedServerIds, overrides);
       if (!updated) throw new MissingEntityError("Usuario no encontrado");
 
@@ -182,6 +184,63 @@ export function registerSettingsController(
       });
 
       response.json({ ok: true, permissionOverrides: updated.permissionOverrides });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  // --- Permisos por rol ---
+  const listRoleOverrides = async (): Promise<Record<Role, Record<string, boolean>>> => {
+    const stored = typeof repository.listRolePermissions === "function"
+      ? await repository.listRolePermissions()
+      : [];
+    const storedMap = new Map<Role, Record<string, boolean>>(stored.map((entry) => [entry.role, entry.overrides]));
+    return Object.fromEntries(roles.map((role) => [role, { ...(storedMap.get(role) ?? getRolePermissionOverrides(role)) }])) as Record<Role, Record<string, boolean>>;
+  };
+
+  router.get("/api/settings/roles", requireAuth, requirePermission("permissions:manage"), async (_request, response, next) => {
+    try {
+      const roleOverrides = await listRoleOverrides();
+      response.json({
+        permissions: [...allPermissions],
+        defaults: Object.fromEntries(roles.map((role) => [role, [...defaultRolePermissions[role]]])),
+        roles: roleOverrides,
+      });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/settings/roles", requireAuth, requirePermission("permissions:manage"), rateLimit(40, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const input = rolePermissionSchema.parse(request.body);
+      const actor = request.user!;
+      const critical = (criticalPermissions as readonly string[]).includes(input.permission);
+
+      if (input.role === "root" && !input.enabled && critical) {
+        throw new AccessError(`No se pueden quitar permisos críticos al rol root ("${input.permission}").`);
+      }
+      if (actor.role === input.role && !input.enabled && critical) {
+        throw new AccessError(`No puedes quitarte el permiso "${input.permission}" a tu propio rol.`);
+      }
+
+      const current = (typeof repository.getRolePermission === "function"
+        ? await repository.getRolePermission(input.role)
+        : null) ?? getRolePermissionOverrides(input.role);
+      const nextOverrides = { ...current };
+      const defaultEnabled = defaultPermissionFor(input.role, input.permission);
+      if (input.enabled === defaultEnabled) delete nextOverrides[input.permission];
+      else nextOverrides[input.permission] = input.enabled;
+
+      const saved = await repository.upsertRolePermission(input.role, nextOverrides);
+      setRolePermissionOverrides(input.role, saved);
+
+      await repository.addAudit(actor.id, "role.permission.updated", "role", input.role, {
+        permission: input.permission,
+        enabled: input.enabled,
+      });
+
+      response.json({ ok: true, role: input.role, overrides: saved });
     } catch (error) {
       if (!response.headersSent) next(error);
     }

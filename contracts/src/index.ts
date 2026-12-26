@@ -115,7 +115,10 @@ export interface ServiceInfo {
   description?: string;
 }
 
-export type PublicUser = Omit<User, "permissionOverrides"> & { permissionOverridesJson: string };
+export type PublicUser = Omit<User, "permissionOverrides"> & {
+  permissionOverridesJson: string;
+  rolePermissions?: Record<string, boolean>;
+};
 export type ConnectionCheck = { connected: boolean; message: string };
 export type ApiToken = { id: string; label: string; createdAt: string; lastUsedAt: string | null };
 export type AuditEvent = {
@@ -129,29 +132,73 @@ export type AuditEvent = {
   displayName: string | null;
 };
 
-const defaultPermissions: Record<Role, readonly string[]> = {
+export const allPermissions = [
+  "servers:read",
+  "servers:write",
+  "servers:health",
+  "servers:exec",
+  "servers:terminal",
+  "servers:connect",
+  "services:read",
+  "users:read",
+  "users:write",
+  "actions:request",
+  "actions:approve",
+  "audit:read",
+  "cloud:read",
+  "cloud:discover",
+  "cloud:import",
+  "cloud:request",
+  "cloud:approve",
+  "cloud:configure",
+  "settings:manage",
+  "permissions:manage",
+] as const;
+
+export type Permission = (typeof allPermissions)[number];
+
+export const criticalPermissions: readonly Permission[] = ["settings:manage", "permissions:manage"];
+
+export const defaultRolePermissions: Record<Role, readonly string[]> = {
   root: ["*"],
   admin: ["servers:read", "servers:write", "servers:health", "servers:exec", "servers:terminal", "services:read", "servers:connect", "users:read", "users:write", "actions:request", "actions:approve", "audit:read", "cloud:read", "cloud:discover", "cloud:import", "cloud:request", "cloud:approve", "cloud:configure", "settings:manage", "permissions:manage"],
   operator: ["servers:read", "servers:health", "services:read", "servers:connect", "actions:request", "cloud:read", "cloud:request"],
   reader: ["servers:read", "servers:health", "services:read", "servers:connect", "cloud:read"],
 };
 
+/** Permiso por defecto del rol, sin sobrescrituras. */
+export function defaultPermissionFor(role: Role, permission: string): boolean {
+  const permissions = defaultRolePermissions[role];
+  return permissions.includes("*") || permissions.includes(permission);
+}
+
+/**
+ * Resuelve un permiso con precedencia: override de usuario → override de rol → defecto del rol.
+ * `servers:read` actúa como permiso base para `servers:health`, `services:read` y `servers:connect`.
+ */
 export function hasPermission(
   role: Role,
   overrides: Record<string, boolean>,
   permission: string,
+  roleOverrides: Record<string, boolean> = {},
 ): boolean {
-  if (Object.hasOwn(overrides, permission)) return overrides[permission];
-  if (["servers:health", "services:read", "servers:connect"].includes(permission)
-    && Object.hasOwn(overrides, "servers:read")) return overrides["servers:read"];
-  const permissions = defaultPermissions[role];
-  return permissions.includes("*") || permissions.includes(permission);
+  const derivedFromRead = ["servers:health", "services:read", "servers:connect"];
+  const resolve = (source: Record<string, boolean>): boolean | undefined => {
+    if (Object.hasOwn(source, permission)) return source[permission];
+    if (derivedFromRead.includes(permission) && Object.hasOwn(source, "servers:read")) return source["servers:read"];
+    return undefined;
+  };
+  const fromUser = resolve(overrides);
+  if (fromUser !== undefined) return fromUser;
+  const fromRole = resolve(roleOverrides);
+  if (fromRole !== undefined) return fromRole;
+  return defaultPermissionFor(role, permission);
 }
 
 export function safeReturnPath(value: unknown): string {
   if (typeof value !== "string" || !/^\/(?!\/)[^\\\s]*$/.test(value)) return "/";
   const path = new URL(value, "https://infraops.invalid");
   if (path.pathname.startsWith("//")) return "/";
-  if (!/^\/(?:servidores(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|nube|aprobaciones|usuarios|auditoria|configuracion(?:\/(?:certificados|permisos))?|acceso-mcp)?\/?$/i.test(path.pathname)) return "/";
+  if (!/^\/(?:servidores(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|nube|aprobaciones|usuarios|auditoria|configuracion(?:\/(?:certificados|roles|permisos))?|acceso-mcp)?\/?$/i.test(path.pathname)) return "/";
   return path.pathname + path.search + path.hash;
 }

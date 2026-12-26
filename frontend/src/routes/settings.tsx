@@ -1,30 +1,60 @@
-import { Outlet, useOutletContext } from "react-router-dom";
+import { NavLink, Outlet, useOutletContext } from "react-router-dom";
 import { CertificatesPage } from "../pages/CertificatesPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
+import { RolePermissionsPage } from "../pages/RolePermissionsPage";
+import { can } from "../permissions";
 import type { PublicUser } from "@infraops/contracts";
+import type { SessionFeedback } from "../hooks";
 import { usePanelSession } from "./session";
+import { cx } from "../ui";
 
-type PanelSession = ReturnType<typeof usePanelSession>;
+type SettingsContext = { user: PublicUser; feedback: SessionFeedback };
+
+function tabClass({ isActive }: { isActive: boolean }) {
+  return cx(
+    "rounded-lg px-3 py-2 text-[12px] font-semibold transition",
+    isActive ? "bg-brand text-white" : "text-muted hover:bg-brand-soft hover:text-brand",
+  );
+}
 
 export function SettingsRoute() {
   const session = usePanelSession();
   const user = session.user;
-  const feedback = {
+  const feedback: SessionFeedback = {
     onExpired: session.expire,
     showToast: () => undefined,
     handleError: (error: unknown) => {
       if (error instanceof Error && error.message === "UNAUTHENTICATED") session.expire();
     },
   };
-  return <Outlet context={{ user, feedback } satisfies { user: PublicUser; feedback: { onExpired: () => void; showToast: (text: string, error?: boolean) => void; handleError: (error: unknown) => void } }} />;
+  const tabs = [
+    { to: "/configuracion", label: "Certificados", end: true, allowed: can(user, "settings:manage") },
+    { to: "/configuracion/roles", label: "Roles y permisos", end: false, allowed: can(user, "permissions:manage") },
+    { to: "/configuracion/permisos", label: "Permisos por usuario", end: false, allowed: can(user, "permissions:manage") },
+  ].filter((tab) => tab.allowed);
+  return (
+    <div className="space-y-5">
+      <nav aria-label="Secciones de configuración" className="flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2">
+        {tabs.map((tab) => (
+          <NavLink key={tab.to} to={tab.to} end={tab.end} className={tabClass}>{tab.label}</NavLink>
+        ))}
+      </nav>
+      <Outlet context={{ user, feedback } satisfies SettingsContext} />
+    </div>
+  );
 }
 
 export function CertificatesRoute() {
-  const context = useOutletContext<{ user: PublicUser; feedback: { onExpired: () => void; showToast: (text: string, error?: boolean) => void; handleError: (error: unknown) => void } }>();
+  const context = useOutletContext<SettingsContext>();
   return <CertificatesPage user={context.user} feedback={context.feedback} />;
 }
 
+export function RolePermissionsRoute() {
+  const context = useOutletContext<SettingsContext>();
+  return <RolePermissionsPage user={context.user} feedback={context.feedback} />;
+}
+
 export function PermissionsRoute() {
-  const context = useOutletContext<{ user: PublicUser; feedback: { onExpired: () => void; showToast: (text: string, error?: boolean) => void; handleError: (error: unknown) => void } }>();
+  const context = useOutletContext<SettingsContext>();
   return <PermissionsPage user={context.user} feedback={context.feedback} />;
 }

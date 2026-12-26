@@ -5,7 +5,7 @@ import { app, defaultSessionStore, publicDirectory } from "./app.js";
 import { config, readTlsMaterial } from "./config.js";
 import { validateCredentialEncryptionKey } from "./crypto.js";
 import { prisma, infrastructureRepository, sessionPool } from "./models/index.js";
-import { InfrastructureService } from "./services/index.js";
+import { InfrastructureService, replaceRolePermissionOverrides } from "./services/index.js";
 import { connectors } from "./connectors/index.js";
 import { attachTerminalGateway } from "./controllers/index.js";
 
@@ -26,6 +26,7 @@ export async function startServer(): Promise<void> {
   try {
     await prisma.$connect();
     await prisma.$queryRaw`SELECT 1`;
+    replaceRolePermissionOverrides(await infrastructureRepository.listRolePermissions());
     server.listen(config.port, config.bindHost);
     await once(server, "listening");
     console.info(`InfraOps escucha en ${config.bindHost}:${config.port}. URL pública: ${config.publicUrl}. Frontend: ${publicDirectory}`);

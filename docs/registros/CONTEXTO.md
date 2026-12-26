@@ -1,5 +1,50 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Plan operaciones MCP: Fases 1–2 (permisos por rol y por usuario)
+
+### Objetivo
+
+Implementar permisos editables en dos niveles (rol y usuario) con resolución `usuario → rol → defecto` y las páginas del panel para gestionarlos.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: `allPermissions`, `criticalPermissions`, `defaultRolePermissions`, `defaultPermissionFor`, `hasPermission(role, overrides, permission, roleOverrides)`; `PublicUser.rolePermissions`; `safeReturnPath` con `/configuracion/roles`.
+- `backend/prisma/schema.prisma` + migración `20261226000000_role_permissions`: tabla `role_permissions` (role UserRole PK, overrides JSONB, updated_at).
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: `listRolePermissions`, `getRolePermission`, `upsertRolePermission`.
+- `backend/src/services/authorization-service.ts`: cache de overrides por rol (`setRolePermissionOverrides`, `replaceRolePermissionOverrides`, `getRolePermissionOverrides`) y `can()` con precedencia usuario→rol→defecto.
+- `backend/src/controllers/auth-controller.ts`: `publicUser` incluye `rolePermissions`.
+- `backend/src/controllers/settings-controller.ts`: `GET/POST /api/settings/roles` (agregar/quitar por rol, protecciones root/self/críticos, auditoría `role.permission.updated`); `POST /api/settings/permissions` acepta `enabled: null` para restablecer.
+- `backend/src/middleware/permission.ts`: corregido `require()` inexistente en ESM (import de `can`).
+- `backend/src/middleware/error-handler.ts`: mapea `ValidationError`→400, `AccessError`→403, `MissingEntityError`→404.
+- `frontend/src/permissions.ts`: `can()` usa `user.rolePermissions`.
+- `frontend/src/pages/RolePermissionsPage.tsx` (nuevo) y `frontend/src/pages/PermissionsPage.tsx` (reescrita: heredado/override/restablecer).
+- `frontend/src/routes/settings.tsx` (pestañas Certificados / Roles y permisos / Permisos por usuario) y `Router.tsx` (ruta `roles`).
+- Pruebas: `backend/test/role-permissions.test.mjs` y `backend/test/settings-roles.test.mjs`.
+- Documentación: `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores. `pnpm test`: 46 pruebas (42 aprobadas, 0 fallidas, 4 omitidas por diseño).
+- Endpoints exigen `permissions:manage`; roles sin permiso reciben 403; cambios auditados.
+- Fase 1 y 2 completadas; siguientes: conectores de diagnóstico y herramientas MCP.
+
+## Avance — 2026-12-26 — Cierre de la fase del instalador y arranque del plan de operaciones MCP
+
+### Objetivo
+
+Cerrar la validación del instalador (Linux y Windows Server) y pasar al plan `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: marcado cerrado; Windows Server 2022 validado; pendientes futuros documentados (Debian/global/Win10/11/Docker).
+- `docs/guias/GUIA_INSTALACION.md`: checklist actualizado con Windows Server 2022 y nota de servicio del sistema (PM2/nginx) para un plan posterior.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`: siguiente plan a ejecutar (herramientas MCP de infraestructura + permisos por rol y por usuario).
+
+### Resultado
+
+- Fase de instalador cerrada por el usuario (2026-12-26): probado en Ubuntu Server y Windows Server 2022 (modo usuario, PostgreSQL embebido, asistente, HTTPS, login local, WinRM/TLS, MCP desde OpenCode).
+- Pendiente futuro: correr como verdadero servicio (PM2/nginx/arranque automático) en un plan posterior.
+
 ## Avance — 2026-12-26 — Fix salud WinRM: uptime incompatible con Windows PowerShell 5.1
 
 ### Objetivo

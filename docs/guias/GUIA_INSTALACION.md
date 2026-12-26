@@ -68,5 +68,7 @@ Contemplado por diseño, pendiente de prueba real:
 - [x] `runtime-dir.ts` resuelve por usuario según XDG/Windows y respeta `INFRAOPS_RUNTIME_DIR`.
 - [x] Pruebas del directorio por defecto y del override (`runtime-dir.test.mjs`).
 - [x] **Linux (Ubuntu Server):** instalación por usuario con base de datos externa, asistente por LAN, HTTPS autofirmado y login local correctos.
-- [ ] Linux: instalación global (`/opt/infraops` + `/var/opt/infraops` con `sudo`) y prueba en Debian Server.
-- [ ] Windows 10/11 y Windows Server (por usuario y global).
+- [x] **Windows Server 2022** (modo usuario, PostgreSQL embebido): instalación con `robocopy`, ejecución como usuario estándar, asistente, HTTPS, login local, salud y servicios por WinRM/TLS, y consumo del MCP desde OpenCode.
+- [ ] Linux: instalación global (`/opt/infraops` + `/var/opt/infraops` con `sudo`) y prueba en Debian Server (pendiente, misma ruta `install.sh`).
+- [ ] Windows 10/11 y modo global en Windows Server (pendiente).
+- [ ] Servicio del sistema real (PM2/servicio/nginx) — plan posterior.
