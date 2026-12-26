@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { HealthSnapshot, ServerCredentials, ServerRecord, ServiceAction, ServiceInfo } from "../types/domain.js";
 import type {
   CertificateInfo,
@@ -585,8 +588,6 @@ if ($null -eq $out) {
 }
 `;
 
-const encodedPowershell = Buffer.from(powershell, "utf16le").toString("base64");
-
 function runPowerShell(server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra: Record<string, unknown> = {}): Promise<unknown> {
   if (!credentials.password) return Promise.reject(new Error("WinRM requiere una contraseña de cuenta de servicio"));
   const payload = JSON.stringify({
@@ -597,12 +598,40 @@ function runPowerShell(server: ServerRecord, credentials: ServerCredentials, mod
     mode,
     request: extra,
   });
+  let scriptDir: string;
+  let scriptFile: string;
+  try {
+    // El script completo supera el límite de línea de comandos de Windows si se pasa
+    // con -EncodedCommand; se ejecuta desde un archivo temporal corto.
+    scriptDir = mkdtempSync(join(tmpdir(), "infraops-winrm-"));
+    scriptFile = join(scriptDir, "winrm.ps1");
+    writeFileSync(scriptFile, "\uFEFF" + powershell, { encoding: "utf8", mode: 0o600 });
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error("No se pudo preparar el script WinRM"));
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn(config.powershellBin, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodedPowershell], {
-      windowsHide: true,
-      env: { ...process.env, INFRAOPS_WINRM_PAYLOAD: payload },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      try { rmSync(scriptDir, { recursive: true, force: true }); } catch { /* el archivo temporal se limpia al salir */ }
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(config.powershellBin, [
+        "-NoLogo", "-NoProfile", "-NonInteractive",
+        ...(process.platform === "win32" ? ["-ExecutionPolicy", "Bypass"] : []),
+        "-File", scriptFile,
+      ], {
+        windowsHide: true,
+        env: { ...process.env, INFRAOPS_WINRM_PAYLOAD: payload },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      cleanup();
+      reject(error);
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let outputBytes = 0;
@@ -629,14 +658,21 @@ function runPowerShell(server: ServerRecord, credentials: ServerCredentials, mod
       else stderr += chunk.toString("utf8");
       return true;
     };
-    child.stdout.on("data", (chunk: Buffer) => { acceptOutput(chunk, "stdout"); });
-    child.stderr.on("data", (chunk: Buffer) => { acceptOutput(chunk, "stderr"); });
-    child.on("error", (error) => { finish(error); });
+    child.stdout?.on("data", (chunk: Buffer) => { acceptOutput(chunk, "stdout"); });
+    child.stderr?.on("data", (chunk: Buffer) => { acceptOutput(chunk, "stderr"); });
+    child.on("error", (error) => {
+      finish(error);
+      cleanup();
+    });
     child.on("close", (code) => {
-      if (settled) return;
-      if (code !== 0) { finish(new Error(stderr.slice(0, 500) || "Falló la conexión WinRM sobre TLS")); return; }
-      try { finish(null, JSON.parse(stdout.trim()) as unknown); }
-      catch { finish(new Error("WinRM devolvió una respuesta no válida")); }
+      if (!settled) {
+        if (code !== 0) finish(new Error(stderr.slice(0, 500) || "Falló la conexión WinRM sobre TLS"));
+        else {
+          try { finish(null, JSON.parse(stdout.trim()) as unknown); }
+          catch { finish(new Error("WinRM devolvió una respuesta no válida")); }
+        }
+      }
+      cleanup();
     });
   });
 }

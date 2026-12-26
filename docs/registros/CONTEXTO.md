@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Fix WinRM `spawn ENAMETOOLONG` tras añadir diagnósticos
+
+### Objetivo
+
+Corregir el fallo de todas las operaciones WinRM (`health`, `services`, diagnósticos) en Windows Server después de ampliar el script PowerShell del conector: `spawn ENAMETOOLONG` al superar el límite de línea de comandos de Windows.
+
+### Causa
+
+El script PowerShell embebido en `winrm-connector.ts` creció hasta 25,662 caracteres; al codificarlo en UTF-16LE/Base64 para `-EncodedCommand` ocupaba 68,432 caracteres, por encima del máximo de Windows (~32,767). El proceso Node fallaba al lanzar PowerShell antes de conectar por WinRM.
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: se eliminó `-EncodedCommand`; el script se escribe con BOM UTF-8 en un archivo temporal exclusivo (`infraops-winrm-*/winrm.ps1`) y se ejecuta con `-File` (con `-ExecutionPolicy Bypass` en Windows). El temporal se elimina al cerrar/fallar y se propaga el error de creación.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- Pruebas dirigidas `diagnostics.test.mjs` y `mcp-diagnostics.test.mjs`: 7 aprobadas, 0 fallidas.
+- Prueba manual del conector compilado contra un host local sin WinRM: el proceso lanza PowerShell y devuelve error de conexión remota (ya no `ENAMETOOLONG`), sin dejar directorios temporales.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Plan operaciones MCP: Fase 6 (documentación y validación final)
 
 ### Objetivo
