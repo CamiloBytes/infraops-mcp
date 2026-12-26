@@ -54,8 +54,19 @@ Las rutas se obtienen de variables de entorno y convenciones (`HOME`, `XDG_DATA_
 - Manejar la elevación (UAC / `sudo`).
 - Decidir la tecnología del instalador (nativo por SO vs Electron) con un spike.
 
+## Windows Server
+
+Contemplado por diseño, pendiente de prueba real:
+
+- Compatible con Windows Server 2016/2019/2022 y Server Core: el instalador es PowerShell 5.1+ (`install.ps1`), no depende de GUI ni de navegador.
+- En **Server Core** no hay navegador de escritorio: `start.bat` muestra la URL para abrir el asistente y el panel desde otro equipo por la IP del servidor.
+- Rutas: global `%ProgramFiles%\InfraOps` / `%ProgramData%\InfraOps` (requiere UAC/Administrador); por usuario `%LOCALAPPDATA%\Programs\InfraOps` / `%LOCALAPPDATA%\InfraOps` (sin permisos de administrador).
+- Los accesos directos de escritorio se omiten si no hay escritorio.
+
 ## Validación
 
-- [x] `runtime-dir.ts` resuelve por usuario según XDG/macOS/Windows y respeta `INFRAOPS_RUNTIME_DIR`.
+- [x] `runtime-dir.ts` resuelve por usuario según XDG/Windows y respeta `INFRAOPS_RUNTIME_DIR`.
 - [x] Pruebas del directorio por defecto y del override (`runtime-dir.test.mjs`).
-- [ ] Verificación real de instalación global y por usuario en Linux y Windows (Fase 6).
+- [x] **Linux (Ubuntu Server):** instalación por usuario con base de datos externa, asistente por LAN, HTTPS autofirmado y login local correctos.
+- [ ] Linux: instalación global (`/opt/infraops` + `/var/opt/infraops` con `sudo`) y prueba en Debian Server.
+- [ ] Windows 10/11 y Windows Server (por usuario y global).

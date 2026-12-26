@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Prueba Linux superada, Windows pendiente y nuevo plan de herramientas MCP
+
+### Objetivo
+
+Registrar que la instalación en Linux (Ubuntu Server) quedó validada, dejar pendiente Windows (cliente y Windows Server), y planificar la siguiente etapa de capacidades MCP + permisos por rol.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: estado actualizado, prueba Linux marcada como superada, Windows/Windows Server y Debian pendientes, sección de pruebas de instalación.
+- `docs/guias/GUIA_INSTALACION.md`: alcance de Windows Server (PowerShell 5.1+, Server Core sin GUI) y checklist de validación actualizado.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (nuevo, plan futuro): herramientas MCP de diagnóstico (puertos, procesos, discos, usuarios, logs, red), archivos/carpetas y carpetas compartidas con permisos, y página "Roles y permisos" para agregar/quitar permisos por rol.
+
+### Resultado
+
+- Linux (Ubuntu Server): prueba de instalación por usuario con base externa, asistente por LAN, HTTPS autofirmado y login local — **superada**.
+- Windows 10/11 y **Windows Server** (incluido Server Core): contemplado por diseño, pendiente de prueba real.
+- Nuevo plan propuesto para después de cerrar el instalador. Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Fase 6: login local habilitado para instalaciones del asistente
 
 ### Objetivo
