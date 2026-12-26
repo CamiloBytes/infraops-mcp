@@ -3,8 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runtimeDirectory } from "./runtime-dir.js";
 
@@ -16,15 +15,48 @@ export interface EmbeddedPostgresHandle {
 /**
  * Inicia una instancia de PostgreSQL embebida en el directorio de runtime.
  * Devuelve la DATABASE_URL y una función `stop` para apagar la base al cerrar la app.
+ *
+ * - Solo ejecuta `initdb` la primera vez (marca `PG_VERSION`).
+ * - Persiste la contraseña en `postgres-password` (0600) para poder reiniciar el clúster.
+ * - Crea la base `infraops` solo si no existe.
  */
 export async function startEmbeddedPostgres(): Promise<EmbeddedPostgresHandle> {
   const port = await findAvailablePort();
   const user = "infraops";
   const database = "infraops";
-  const password = randomBytes(24).toString("hex");
 
-  const dataDir = join(runtimeDirectory(), "postgres-data");
-  mkdirSync(dataDir, { recursive: true });
+  const runtimeDir = runtimeDirectory();
+  mkdirSync(runtimeDir, { recursive: true });
+
+  const dataDir = join(runtimeDir, "postgres-data");
+  const passwordPath = join(runtimeDir, "postgres-password");
+  const isInitialised = existsSync(join(dataDir, "PG_VERSION"));
+
+  if (!isInitialised && existsSync(dataDir)) {
+    const entries = readdirSync(dataDir);
+    if (entries.length > 0) {
+      throw new Error(
+        `El directorio de PostgreSQL embebido (${dataDir}) existe pero está incompleto o corrupto. ` +
+        "Elimínalo o restaura un respaldo para que la aplicación lo pueda inicializar de nuevo.",
+      );
+    }
+  }
+
+  let password: string;
+  if (isInitialised) {
+    if (!existsSync(passwordPath)) {
+      throw new Error(`Falta el archivo de contraseña de PostgreSQL embebido (${passwordPath}).`);
+    }
+    password = readFileSync(passwordPath, "utf8").trim();
+    if (!password) throw new Error(`El archivo de contraseña de PostgreSQL embebido (${passwordPath}) está vacío.`);
+  } else if (existsSync(passwordPath)) {
+    password = readFileSync(passwordPath, "utf8").trim() || randomBytes(24).toString("hex");
+  } else {
+    password = randomBytes(24).toString("hex");
+  }
+
+  writeFileSync(passwordPath, `${password}\n`, { encoding: "utf8", mode: 0o600 });
+  try { chmodSync(passwordPath, 0o600); } catch { /* Windows ignora permisos POSIX */ }
 
   const pg = new EmbeddedPostgres({
     databaseDir: dataDir,
@@ -37,14 +69,17 @@ export async function startEmbeddedPostgres(): Promise<EmbeddedPostgresHandle> {
     onError: (error) => console.error(`[embedded-postgres] ${error}`),
   });
 
-  await pg.initialise();
+  if (!isInitialised) await pg.initialise();
   await pg.start();
 
-  // Crear la base de datos (conectarse primero a la base 'postgres')
+  // Crear la base de datos solo si aún no existe (conectarse primero a 'postgres')
   const bootstrap = pg.getPgClient("postgres", "127.0.0.1");
   await bootstrap.connect();
   try {
-    await bootstrap.query(`CREATE DATABASE ${database}`);
+    const existing = await bootstrap.query("SELECT 1 FROM pg_database WHERE datname = $1", [database]);
+    if (existing.rowCount === 0) {
+      await bootstrap.query(`CREATE DATABASE ${database}`);
+    }
   } finally {
     await bootstrap.end();
   }

@@ -1,5 +1,20 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — PostgreSQL embebido reutilizable entre reinicios (fix initdb repetido)
+
+### Objetivo
+
+Evitar que al reiniciar la app con Postgres embebido se ejecute `initdb` otra vez (fallaba con “directory exists but is not empty”), que la contraseña cambiara en cada arranque y que `CREATE DATABASE` fallara si ya existía.
+
+### Archivos involucrados
+
+- `backend/src/runtime/embedded-postgres.ts`: detecta clúster inicializado por `PG_VERSION` y solo ejecuta `initdb` la primera vez; persiste la contraseña en `postgres-password` (0600) y la reutiliza; crea la base `infraops` solo si no existe; mensaje claro si el directorio de datos quedó incompleto.
+
+### Resultado y validación
+
+- Prueba local de reinicio: dos arranques consecutivos de `startEmbeddedPostgres()` con el mismo directorio se conectan (`start #1` y `start #2` con `SELECT 1`), incluyendo `stop()` entre ambos.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — Windows: evitar chmod de `embedded-postgres` en `Program Files`
 
 ### Objetivo
