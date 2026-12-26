@@ -75,10 +75,21 @@ function runPowerShell<T>(server: ServerRecord, credentials: ServerCredentials, 
   });
 }
 
+/** Acepta true directo o serializado (bool, "true", `[true]` o `{ value: true }`). */
+function isConfirmedTrue(value: unknown): boolean {
+  if (value === true || value === "true") return true;
+  if (Array.isArray(value)) return value.some(isConfirmedTrue);
+  if (value && typeof value === "object" && "value" in value) {
+    return isConfirmedTrue((value as { value?: unknown }).value);
+  }
+  return false;
+}
+
 export class WinRmConnector implements ServerConnector {
   async checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void> {
-    if (await runPowerShell<boolean>(server, credentials, "connection") !== true) {
-      throw new Error("WinRM no confirmó la conexión");
+    const result = await runPowerShell<unknown>(server, credentials, "connection");
+    if (!isConfirmedTrue(result)) {
+      throw new Error(`WinRM no confirmó la conexión (respuesta: ${JSON.stringify(result).slice(0, 200)})`);
     }
   }
 

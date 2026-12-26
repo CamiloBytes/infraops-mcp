@@ -1,5 +1,19 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — WinRM: aceptar respuesta booleana serializada en `checkConnection`
+
+### Objetivo
+
+Corregir `WinRM no confirmó la conexión` cuando PowerShell 5.1 devuelve el booleano serializado (array/objeto/string) en lugar de `true` plano.
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: `isConfirmedTrue` acepta `true`, `"true"`, arrays y `{ value: true }`; si no coincide, el error incluye la respuesta JSON recibida (recortada, sin credenciales) para diagnóstico.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — Diagnóstico del fallo "Comprobar conexión" WinRM
 
 ### Objetivo
