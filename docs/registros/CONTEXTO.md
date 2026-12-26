@@ -1,6 +1,34 @@
 # Contexto del proyecto
 
-## Avance — 2026-12-25 — Instalador "sin código": Fase 4 (certificados + permisos por rol + control de vistas)
+## Avance — 2026-12-25 — Instalador "sin código": Fase 6 (instaladores nativos por SO)
+
+### Objetivo
+
+Crear los instaladores nativos para Windows y Linux (Ubuntu Server / Debian Server) que permitan a un usuario sin conocimientos de servidores instalar InfraOps sin tocar archivos de configuración ni la terminal.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js` (nuevo): script de empaquetado del runtime portable. Copia `backend/dist`, `frontend/dist`, `contracts/dist`, `node_modules` y crea `start.bat` (Windows) y `start.sh` (Linux).
+- `installer/runtime/` (generado): carpeta con el runtime portable listo para distribuir.
+- `installer/install.ps1` (nuevo): script de PowerShell para Windows. Pregunta modo de instalación (global/usuario), ruta de instalación (con opción "Examinar" implícita via parámetro), copia el runtime, crea acceso directo en Escritorio y opcionalmente lanza la app.
+- `installer/install.sh` (nuevo): script de Bash para Linux (Ubuntu/Debian). Equivalente al de PowerShell: crea directorios, copia runtime, configura `INFRAOPS_RUNTIME_DIR` en instalaciones globales, crea acceso directo en Escritorio y opcionalmente lanza la app.
+- `docs/guias/GUIA_INSTALACION.md`: actualizada con la sección de pendiente para el instalador (ruta + Examinar, tecnología del instalador).
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm test`: 33 pruebas aprobadas, 0 fallidas, 3 omitidas por diseño.
+- `backend build` y `frontend build`: compilan correctamente con TypeScript estricto.
+- El runtime portable incluye launchers para Windows y Linux, archivo de entorno de ejemplo y todos los módulos necesarios.
+- Sin secretos registrados.
+
+### Pendiente para validación del usuario
+
+- Probar `installer/install.ps1` en Windows (instalación global y por usuario).
+- Probar `installer/install.sh` en Ubuntu Server / Debian Server (instalación global y por usuario).
+- Verificar que el asistente web se abre en `http://localhost:3000` tras la instalación.
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 5 (Postgres embebido + migraciones automáticas)
 
 ### Objetivo
 
