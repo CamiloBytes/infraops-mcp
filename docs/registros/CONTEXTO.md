@@ -1,5 +1,24 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Causa raíz del 500 en `/`: dotfiles en la ruta de instalación por usuario
+
+### Objetivo
+
+Corregir el `500 {"error":"Error interno..."}` al abrir `/` cuando la app está instalada bajo una ruta con un segmento que empieza por punto (p. ej. `~/.local/opt/infraops`).
+
+### Causa
+
+`res.sendFile` usa el paquete `send` con `dotfiles: "ignore"` por defecto; al recibir una ruta absoluta con el segmento `.local`, `send` responde `404 Not Found`, que el manejador convertía en 500.
+
+### Archivos involucrados
+
+- `backend/src/app.ts`: `res.sendFile(index.html, { dotfiles: "allow" }, callback)` (la ruta es fija y calculada por el servidor). Se mantiene la resolución robusta de `frontend/dist`.
+
+### Resultado y validación
+
+- Prueba local: ruta absoluta con `.local` sin opción → 500 `Not Found`; con `{ dotfiles: "allow" }` → 200 HTML.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — Diagnóstico de frontend no encontrado en runtime instalado
 
 ### Objetivo

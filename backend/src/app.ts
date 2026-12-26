@@ -83,7 +83,10 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
   app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {
     if (!request.accepts("html") || (typeof request.params.id === "string" && path.extname(request.params.id))) { next(); return; }
-    response.sendFile(path.join(publicDirectory, "index.html"), (error) => {
+    // dotfiles: "allow" es necesario porque en Linux/las rutas por usuario pueden
+    // incluir segmentos con punto (p. ej. ~/.local/opt/infraops). La ruta es fija y
+    // calculada por el servidor, no proviene del usuario.
+    response.sendFile(path.join(publicDirectory, "index.html"), { dotfiles: "allow" }, (error) => {
       if (error) next(error);
     });
   });
