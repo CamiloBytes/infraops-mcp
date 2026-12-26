@@ -201,7 +201,9 @@ export class InfrastructureService {
     try {
       await this.connectors[server.connector].checkConnection(server, this.credentials(server.credentialCiphertext));
       result = { connected: true, message: "Conexión confirmada" };
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al comprobar conexión (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       result = { connected: false, message: "No se pudo confirmar la conexión. Revisa la configuración del servidor y las credenciales." };
     }
     await this.repository.addAudit(user.id, "server.connection.checked", "server", server.id, { connected: result.connected });

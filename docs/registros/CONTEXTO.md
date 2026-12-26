@@ -1,5 +1,20 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Diagnóstico del fallo "Comprobar conexión" WinRM
+
+### Objetivo
+
+Exponer el motivo real del fallo de comprobación de conexión y usar `powershell.exe` por defecto en Windows (antes `pwsh`, ausente en Windows Server).
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: `powershellBin` por defecto `powershell.exe` en `win32`, `pwsh` en otros; `POWERSHELL_BIN` sigue teniendo prioridad.
+- `backend/src/services/infrastructure-service.ts`: `checkServerConnection` registra en consola `Fallo al comprobar conexión (<conector>) con <host>: <detalle>` (sin secretos) y mantiene el mensaje genérico en la UI.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — PostgreSQL embebido reutilizable entre reinicios (fix initdb repetido)
 
 ### Objetivo
