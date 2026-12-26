@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import type { ActionRequest, ApiToken, AuditEvent, PublicServer, PublicUser } from "@infraops/contracts";
+import type { ActionRequest, ApiToken, AuditEvent, FileChangeOperation, FileChangeRequest, PublicServer, PublicUser } from "@infraops/contracts";
+import { can } from "../permissions";
 import { ActivityList, RoleGuide, UserPolicyRow } from "../organisms";
 import { EmptyState, PageHeading, SectionHeading, RequestError } from "../molecules";
 import { Badge, Button, ButtonLink, Panel, Status } from "../atoms";
@@ -155,11 +156,38 @@ export function ServersPage({ servers, canWrite, openCreateServer }: { servers: 
   </>;
 }
 
-export function ActionsPage({ actions, pending, canApprove, user, decideAction }: { actions: ActionRequest[]; pending: number; canApprove: boolean; user: PublicUser; decideAction: (id: string, approve: boolean) => Promise<void>; }) {
+function fileChangeLabel(item: FileChangeRequest) {
+  try {
+    const params = JSON.parse(item.paramsJson) as { path?: string; shareName?: string };
+    const detail = params.shareName ? `${params.shareName} · ${params.path ?? ""}` : params.path;
+    return detail ? `${item.operation} · ${detail}` : item.operation;
+  } catch {
+    return item.operation;
+  }
+}
+
+function canDecideFileChange(user: PublicUser, operation: FileChangeOperation) {
+  return operation === "create_folder" ? can(user, "servers:files:write") : can(user, "servers:shares:manage");
+}
+
+export function ActionsPage({ actions, fileChanges, pending, canApprove, user, decideAction, decideFileChange }: {
+  actions: ActionRequest[];
+  fileChanges: FileChangeRequest[];
+  pending: number;
+  canApprove: boolean;
+  user: PublicUser;
+  decideAction: (id: string, approve: boolean) => Promise<void>;
+  decideFileChange: (id: string, approve: boolean) => Promise<void>;
+}) {
   const [decisionId, setDecisionId] = useState<string | null>(null);
   async function decide(id: string, approve: boolean) {
     setDecisionId(id);
     try { await decideAction(id, approve); }
+    finally { setDecisionId(null); }
+  }
+  async function decideFile(id: string, approve: boolean) {
+    setDecisionId(id);
+    try { await decideFileChange(id, approve); }
     finally { setDecisionId(null); }
   }
   return <>
@@ -175,6 +203,20 @@ export function ActionsPage({ actions, pending, canApprove, user, decideAction }
           : item.result}</td>
       </tr>)}</tbody>
     </table>{!actions.length && <EmptyState title="No hay solicitudes" text="Las solicitudes de cambio aparecerán aquí." />}</div>
+    <div className="mt-8">
+      <h2 className="mb-3 font-display text-xl font-bold tracking-tight text-ink">Archivos y permisos</h2>
+      <div className={table.wrap}><table className={table.root}>
+        <thead><tr><th className={table.th}>Solicitud</th><th className={table.th}>Servidor</th><th className={table.th}>Solicitó</th><th className={table.th}>Estado</th><th className={table.th}>Fecha</th><th className={table.th} /></tr></thead>
+        <tbody>{fileChanges.map((item) => <tr key={item.id}>
+          <td className={table.td}><div className="font-semibold text-ink">{fileChangeLabel(item)}</div><div className="mt-1 font-mono text-[11px] text-muted">Solicitud {item.id.slice(0, 8)}</div></td>
+          <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
+          <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
+          <td className={table.td}>{item.status === "pending" && item.requestedBy !== user.id && canDecideFileChange(user, item.operation)
+            ? <div className="flex gap-1.5"><Button variant="mini" disabled={decisionId !== null} onClick={() => decideFile(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button><Button variant="mini" disabled={decisionId !== null} onClick={() => decideFile(item.id, false)}>Rechazar</Button></div>
+            : item.result}</td>
+        </tr>)}</tbody>
+      </table>{!fileChanges.length && <EmptyState title="No hay solicitudes de archivos" text="Los cambios de carpetas y permisos aparecerán aquí." />}</div>
+    </div>
   </>;
 }
 

@@ -141,8 +141,8 @@ Una solicitud queda pendiente hasta que otra persona con permiso la revise. Un l
 ### Decidir una solicitud
 
 1. Entra con una cuenta autorizada distinta de la solicitante.
-2. Abre **Aprobaciones** y comprueba el servidor, servicio, acción y solicitante.
-3. Pulsa **Aprobar** para ejecutar la operación o **Rechazar** para cerrarla.
+2. Abre **Aprobaciones** y comprueba el servidor, servicio, acción y solicitante. En **Archivos y permisos** aparecen las solicitudes de creación de carpetas, carpetas compartidas y cambios de permisos.
+3. Pulsa **Aprobar** para ejecutar la operación o **Rechazar** para cerrarla. En archivos, la aprobación requiere `servers:files:write` para `create_folder` o `servers:shares:manage` para las demás operaciones.
 4. Revisa el estado y el resultado. Una solicitud aprobada puede terminar como **Fallida** si el host o la cuenta remota impiden la ejecución.
 
 | Estado | Significado |
@@ -183,6 +183,12 @@ El cliente debe confiar en el certificado HTTPS de la instalación. Si no permit
 Para OpenCode, usa la [guía de conexión en Bash](../../README.md#opencode). Te permite comprobar la conexión con un token personal y el certificado público de la instalación.
 
 La IA puede listar servidores, consultar salud y servicios, solicitar una operación y consultar solicitudes. Las decisiones se toman desde el panel por otra persona autorizada.
+
+Las herramientas de diagnóstico de solo lectura (`servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users` y `servers.network_info`) requieren `servers:diagnostics:read` y alcance sobre el servidor. Funcionan con SSH y WinRM; `servers.list_processes` admite límite (25 por defecto, máximo 100), orden por CPU o memoria y filtro, `servers.tail_log` lee hasta 200 líneas de un servicio systemd, un archivo de log permitido o un registro de eventos de Windows (`Application`, `System` o `Security`) y admite filtros de nivel y fecha, y `servers.search_logs` busca un texto literal en las últimas líneas de esas mismas fuentes. Las operaciones y denegaciones quedan auditadas sin guardar la salida ni secretos.
+
+Las herramientas de archivos y recursos compartidos requieren `servers:files:read` (`servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con ruta). Solo operan dentro de las raíces permitidas del servidor (`fileRoots`), rechazan `..` y enlaces simbólicos fuera de la raíz, limitan el texto a 64 KiB y bloquean archivos sensibles por nombre. `servers.create_folder` requiere `servers:files:write`; `servers.create_shared_folder` y `servers.set_permissions` requieren `servers:shares:manage`. Estas tres últimas crean una solicitud pendiente que otra persona debe aprobar en **Aprobaciones → Archivos y permisos**.
+
+Las herramientas de inventario de solo lectura (`servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`) requieren `servers:inventory:read`; `audit.search` requiere `audit:read`; e `infra.overview` devuelve un resumen según los permisos efectivos del usuario.
 
 Las herramientas de administración adicionales están limitadas al protocolo SSH y al alcance de la cuenta:
 

@@ -10,6 +10,7 @@ export const infraTypeDefs = /* GraphQL */ `
   enum ServerLocation { on_premise aws azure }
   enum ServiceAction { start stop restart }
   enum ActionStatus { pending approved rejected succeeded failed }
+  enum FileChangeOperation { create_folder create_shared_folder set_permissions }
   enum CloudProvider { aws azure }
   enum CloudActionStatus { pending executing submitted rejected succeeded failed unknown }
   type CloudConnection { id: ID!, name: String!, provider: CloudProvider!, scopeId: String!, regions: [String!]! }
@@ -18,11 +19,12 @@ export const infraTypeDefs = /* GraphQL */ `
   type CloudActionRequest { id: ID!, instanceId: ID!, instanceName: String!, provider: CloudProvider!, action: ServiceAction!, status: CloudActionStatus!, requestedBy: ID!, requestedByName: String!, approvedBy: ID, createdAt: String!, approvedAt: String, finishedAt: String, result: String }
 
   type User { id: ID!, email: String!, displayName: String!, role: Role!, provider: String!, allowedServerIds: [ID!], permissionOverridesJson: String! }
-  type Server { id: ID!, name: String!, host: String!, os: OperatingSystem!, connector: Connector!, location: ServerLocation!, port: Int!, tags: [String!]!, credentialConfigured: Boolean!, createdAt: String! }
+  type Server { id: ID!, name: String!, host: String!, os: OperatingSystem!, connector: Connector!, location: ServerLocation!, port: Int!, tags: [String!]!, fileRoots: [String!]!, credentialConfigured: Boolean!, createdAt: String! }
   type HealthSnapshot { hostname: String!, os: String!, uptime: String!, cpuLoad: String!, memory: String!, disk: String! }
   type ConnectionCheck { connected: Boolean!, message: String! }
   type ServiceInfo { name: String!, state: String!, description: String }
   type ActionRequest { id: ID!, serverId: ID!, serverName: String!, serviceName: String!, action: ServiceAction!, requestedBy: ID!, requestedByName: String!, approvedBy: ID, status: ActionStatus!, createdAt: String!, finishedAt: String, result: String }
+  type FileChangeRequest { id: ID!, serverId: ID!, serverName: String!, operation: FileChangeOperation!, paramsJson: String!, requestedBy: ID!, requestedByName: String!, approvedBy: ID, status: ActionStatus!, createdAt: String!, finishedAt: String, result: String }
   type AuditEvent { id: ID!, eventType: String!, targetType: String, targetId: String, detailsJson: String!, createdAt: String!, email: String, displayName: String }
   type ApiToken { id: ID!, label: String!, createdAt: String!, lastUsedAt: String }
   type CreatedApiToken { token: String!, metadata: ApiToken! }
@@ -34,7 +36,7 @@ export const infraTypeDefs = /* GraphQL */ `
     profile: String, accessKeyId: String, secretAccessKey: String, sessionToken: String
     tenantId: String, clientId: String, clientSecret: String
   }
-  input ServerInput { name: String!, host: String!, os: OperatingSystem!, connector: Connector!, location: ServerLocation, port: Int!, credentials: CredentialsInput!, tags: [String!]! = [] }
+  input ServerInput { name: String!, host: String!, os: OperatingSystem!, connector: Connector!, location: ServerLocation, port: Int!, credentials: CredentialsInput!, tags: [String!]! = [], fileRoots: [String!] }
 
   type Query {
     cloudConnections: [CloudConnection!]!
@@ -48,6 +50,7 @@ export const infraTypeDefs = /* GraphQL */ `
     services(serverId: ID!): [ServiceInfo!]!
     actions: [ActionRequest!]!
     action(id: ID!): ActionRequest
+    fileChanges: [FileChangeRequest!]!
     users: [User!]!
     audit(limit: Int = 100): [AuditEvent!]!
     apiTokens: [ApiToken!]!
@@ -66,6 +69,7 @@ export const infraTypeDefs = /* GraphQL */ `
     requestServiceAction(serverId: ID!, serviceName: String!, action: ServiceAction!): ActionRequest!
     approveAction(id: ID!): ActionRequest!
     rejectAction(id: ID!): ActionRequest!
+    decideFileChange(id: ID!, approve: Boolean!): FileChangeRequest!
     updateUserPolicy(id: ID!, role: Role!, allowedServerIds: [ID!], permissionOverridesJson: String = "{}"): User!
     createApiToken(label: String!): CreatedApiToken!
     revokeApiToken(id: ID!): Boolean!

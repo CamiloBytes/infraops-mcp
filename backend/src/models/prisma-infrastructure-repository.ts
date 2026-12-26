@@ -1,8 +1,12 @@
 import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/prisma/client.js";
-import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, ActionStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, AuditFilter, FileChangeActor, FileChangeFilter, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
+import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 import { prisma } from "./prisma.js";
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
 
 function mapPermissionOverrides(raw: unknown): Record<string, boolean> {
   return raw && typeof raw === "object" && !Array.isArray(raw)
@@ -27,6 +31,7 @@ function mapServer(row: ServerRow): ServerRecord {
     id: row.id, name: row.name, host: row.host, os: row.os,
     connector: row.connector, port: row.port, location: row.location,
     credentialCiphertext: row.credentialCiphertext, tags: row.tags,
+    fileRoots: row.fileRoots,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -45,6 +50,25 @@ function mapAction(row: Prisma.ActionRequestGetPayload<{ include: typeof actionR
     serverName: row.server.name,
     serviceName: row.serviceName,
     action: row.action,
+    requestedBy: row.requestedBy,
+    requestedByName: row.requester.displayName,
+    approvedBy: row.approvedBy,
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+    result: row.result,
+  };
+}
+
+const fileChangeRelations = { server: { select: { name: true } }, requester: { select: { displayName: true } } } satisfies Prisma.FileChangeRequestInclude;
+
+function mapFileChange(row: Prisma.FileChangeRequestGetPayload<{ include: typeof fileChangeRelations }>): FileChangeRequest {
+  return {
+    id: row.id,
+    serverId: row.serverId,
+    serverName: row.server.name,
+    operation: row.operation,
+    paramsJson: JSON.stringify(row.params ?? {}),
     requestedBy: row.requestedBy,
     requestedByName: row.requester.displayName,
     approvedBy: row.approvedBy,
@@ -195,13 +219,83 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     await prisma.actionRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }
 
+  async createFileChange(input: { serverId: string; operation: FileChangeOperation; params: Record<string, unknown>; requestedBy: User }): Promise<FileChangeRequest> {
+    const row = await prisma.fileChangeRequest.create({
+      data: { serverId: input.serverId, operation: input.operation, params: input.params as Prisma.InputJsonValue, requestedBy: input.requestedBy.id },
+      include: fileChangeRelations,
+    });
+    return mapFileChange(row);
+  }
+
+  async listFileChanges(filter: FileChangeFilter): Promise<FileChangeRequest[]> {
+    const rows = await prisma.fileChangeRequest.findMany({
+      where: {
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
+      include: fileChangeRelations,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return rows.map(mapFileChange);
+  }
+
+  async getFileChange(id: string, filter: FileChangeFilter): Promise<FileChangeRequest | null> {
+    const row = await prisma.fileChangeRequest.findFirst({
+      where: {
+        id,
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
+      include: fileChangeRelations,
+    });
+    return row ? mapFileChange(row) : null;
+  }
+
+  async decideFileChange(id: string, actor: FileChangeActor, decision: Extract<FileChangeStatus, "approved" | "rejected">): Promise<FileChangeRequest | null> {
+    return prisma.$transaction(async (transaction) => {
+      const result = await transaction.fileChangeRequest.updateMany({
+        where: {
+          id,
+          status: "pending",
+          requestedBy: { not: actor.id },
+          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
+        },
+        data: { status: decision, approvedBy: actor.id, ...(decision === "rejected" ? { finishedAt: new Date() } : {}) },
+      });
+      if (!result.count) return null;
+      const row = await transaction.fileChangeRequest.findUnique({ where: { id }, include: fileChangeRelations });
+      return row ? mapFileChange(row) : null;
+    });
+  }
+
+  async finishFileChange(id: string, status: Extract<FileChangeStatus, "succeeded" | "failed">, result: string): Promise<void> {
+    await prisma.fileChangeRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
+  }
+
   async addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details: AuditDetails = {}): Promise<void> {
     await prisma.auditEvent.create({ data: { actorId, eventType, targetType, targetId, details } });
   }
 
-  async listAudit(limit = 100): Promise<AuditEntry[]> {
+  async listAudit(limit = 100, filter: AuditFilter = {}): Promise<AuditEntry[]> {
+    const createdAt: Prisma.DateTimeFilter = {};
+    if (filter.from) createdAt.gte = new Date(filter.from);
+    if (filter.to) createdAt.lte = new Date(filter.to);
+    const where: Prisma.AuditEventWhereInput = {
+      ...(filter.eventType ? { eventType: filter.eventType } : {}),
+      ...(filter.targetType ? { targetType: filter.targetType } : {}),
+      ...(filter.targetId ? { targetId: filter.targetId } : {}),
+      ...(filter.from || filter.to ? { createdAt } : {}),
+      ...(filter.actor ? {
+        OR: [
+          ...(isUuid(filter.actor) ? [{ actorId: filter.actor }] : []),
+          { actor: { email: { contains: filter.actor, mode: "insensitive" as const } } },
+          { actor: { displayName: { contains: filter.actor, mode: "insensitive" as const } } },
+        ],
+      } : {}),
+    };
     const rows = await prisma.auditEvent.findMany({
-      include: { actor: { select: { email: true, displayName: true } } }, orderBy: { createdAt: "desc" }, take: limit,
+      where, include: { actor: { select: { email: true, displayName: true } } }, orderBy: { createdAt: "desc" }, take: limit,
     });
     return rows.map((row) => ({ id: row.id, eventType: row.eventType, targetType: row.targetType, targetId: row.targetId, details: row.details, createdAt: row.createdAt.toISOString(), email: row.actor?.email ?? null, displayName: row.actor?.displayName ?? null }));
   }

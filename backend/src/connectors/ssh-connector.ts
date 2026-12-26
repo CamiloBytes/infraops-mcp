@@ -1,13 +1,61 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { Client, type ConnectConfig, type FileEntryWithStats, type SFTPWrapper, type Stats } from "ssh2";
 import { StringDecoder } from "node:string_decoder";
 import type { HealthSnapshot, ServerCredentials, ServerRecord, ServiceAction, ServiceInfo } from "../types/domain.js";
-import type { AdminCommandId, DiskUsageEntry, ListeningPort, NetworkInfo, PortProcessInfo, ProcessInfo, ProcessQuery, RemoteFileSummary, ServerAdminConnector, ServerConnector, ServerDiagnosticsConnector, ServerTerminalConnector, SystemAccounts, SystemInfo, TerminalHandle } from "../interfaces/server-connector.js";
+import { allowedLogFiles } from "../interfaces/server-connector.js";
+import type {
+  AdminCommandId,
+  CertificateInfo,
+  CreateFolderRequest,
+  CreateSharedFolderRequest,
+  DiskUsageEntry,
+  FileOperationResult,
+  FilePermissionInfo,
+  FirewallRuleInfo,
+  FolderUsage,
+  ListeningPort,
+  LogSearchQuery,
+  LogSearchResult,
+  LogSources,
+  LogTail,
+  LogTailQuery,
+  NetworkConnectionInfo,
+  NetworkInfo,
+  PackageInfo,
+  PackageUpdate,
+  PortProcessInfo,
+  ProcessInfo,
+  ProcessQuery,
+  RebootStatus,
+  RemoteDirectoryEntry,
+  RemoteDirectoryListing,
+  RemoteFileSearchRequest,
+  RemoteFileSearchResult,
+  RemoteFileSummary,
+  RemotePathRequest,
+  RemoteTextFile,
+  ScheduledTaskInfo,
+  ServerAdminConnector,
+  ServerConnector,
+  ServerDiagnosticsConnector,
+  ServerFilesConnector,
+  ServerInventoryConnector,
+  ServerTerminalConnector,
+  SetPermissionsRequest,
+  SharedFolderInfo,
+  SystemAccounts,
+  SystemInfo,
+  TerminalHandle,
+  TimeSyncStatus,
+} from "../interfaces/server-connector.js";
 import {
   applyProcessQuery,
+  normalizeLogQuery,
   normalizeProcessQuery,
+  normalizeSearchQuery,
   parseDiskUsage,
   parseListeningPorts,
+  parseLogTail,
   parseNetworkInfo,
   parseProcessDetail,
   parseProcessList,
@@ -15,6 +63,27 @@ import {
   parseSystemInfo,
   validatePort,
 } from "./diagnostic-parsers.js";
+import {
+  journalPriority,
+  MAX_FILE_SEARCH_RESULTS,
+  MAX_FILE_SEARCH_SCANNED,
+  MAX_TEXT_BYTES,
+  normalizePackages,
+  parseConnections,
+  parseFirewallRules,
+  parseFolderUsage,
+  parseLogSearch,
+  parseLogSources,
+  parsePackages,
+  parsePendingUpdates,
+  parsePermissions,
+  parseRebootStatus,
+  parseScheduledTasks,
+  parseShares,
+  parseTimeSync,
+  shellQuote,
+  validateSearchPattern,
+} from "./operations-parsers.js";
 
 const FILE_ROOT = "/var/www/infraops-demo";
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -178,6 +247,56 @@ function validateFileName(fileName: string): void {
   }
 }
 
+function assertRemotePath(value: string): string {
+  if (!value.startsWith("/") || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error("La ruta remota no es válida");
+  }
+  const segments = value.split("/").filter(Boolean);
+  if (segments.length === 0 || segments.some((segment) => segment === "." || segment === "..")) {
+    throw new Error("La ruta remota no puede salir de la raíz permitida");
+  }
+  return value.length > 1 ? value.replace(/\/+$/, "") : value;
+}
+
+function isWithinRoot(root: string, path: string): boolean {
+  return path === root || path.startsWith(`${root === "/" ? "" : root}/`);
+}
+
+function remoteJoin(parent: string, name: string): string {
+  return parent === "/" ? `/${name}` : `${parent}/${name}`;
+}
+
+async function secureSftpEntry(sftp: SFTPWrapper, root: string, path: string): Promise<Stats> {
+  const safeRoot = assertRemotePath(root);
+  const safePath = assertRemotePath(path);
+  if (!isWithinRoot(safeRoot, safePath)) throw new Error("La ruta remota sale de la raíz permitida");
+  const realRoot = await sftpRealpath(sftp, safeRoot);
+  if (realRoot !== safeRoot) throw new Error("La raíz remota permitida no es un directorio seguro");
+  const stats = await sftpStat(sftp, safePath);
+  if (stats.isSymbolicLink()) throw new Error("La ruta remota es un enlace simbólico");
+  const realPath = await sftpRealpath(sftp, safePath);
+  if (realPath !== safePath || !isWithinRoot(safeRoot, realPath)) throw new Error("La ruta remota sale de la raíz permitida");
+  return stats;
+}
+
+function assertSafePathArgument(value: string): string {
+  const safe = assertRemotePath(value);
+  if (safe.length > 4000) throw new Error("La ruta remota es demasiado larga");
+  return safe;
+}
+
+function validateOptionalMode(mode: string | undefined): string | null {
+  if (mode === undefined) return null;
+  if (!/^[0-7]{3,4}$/.test(mode)) throw new Error("El modo debe ser octal de 3 o 4 dígitos");
+  return mode;
+}
+
+function validateOptionalOwner(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(value)) throw new Error("El propietario o grupo no es válido");
+  return value;
+}
+
 async function verifyFileRoot(sftp: SFTPWrapper): Promise<void> {
   const stats = await sftpStat(sftp, FILE_ROOT);
   if (!stats.isDirectory() || stats.isSymbolicLink() || await sftpRealpath(sftp, FILE_ROOT) !== FILE_ROOT) {
@@ -236,7 +355,7 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector {
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector {
   openTerminal(server: ServerRecord, credentials: ServerCredentials, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
     return new Promise((resolve, reject) => {
       const client = new Client();
@@ -298,10 +417,26 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async listServices(server: ServerRecord, credentials: ServerCredentials): Promise<ServiceInfo[]> {
-    const raw = await runSsh(server, credentials, "systemctl list-units --type=service --all --no-legend --no-pager | head -n 100");
-    return raw.split("\n").filter(Boolean).map((line) => {
+    const raw = await runSsh(server, credentials, "systemctl list-units --type=service --all --no-legend --no-pager | head -n 100; printf '\\n--INFRAOPS-UNITFILES--\\n'; systemctl list-unit-files --type=service --no-legend --no-pager | head -n 200");
+    const [unitsPart = "", filesPart = ""] = raw.split("--INFRAOPS-UNITFILES--");
+    const fileStates = new Map<string, string>();
+    for (const line of filesPart.split(/\r?\n/)) {
       const columns = line.trim().split(/\s+/);
-      return { name: columns[0] ?? "", state: `${columns[2] ?? "unknown"}/${columns[3] ?? "unknown"}`, description: columns.slice(4).join(" ") };
+      if (columns[0] && columns[1]) fileStates.set(columns[0], columns[1]);
+    }
+    return unitsPart.split("\n").filter(Boolean).map((line) => {
+      const columns = line.trim().split(/\s+/);
+      const name = columns[0] ?? "";
+      const unitFileState = fileStates.get(name);
+      return {
+        name,
+        state: `${columns[2] ?? "unknown"}/${columns[3] ?? "unknown"}`,
+        description: columns.slice(4).join(" "),
+        enabled: unitFileState ? unitFileState === "enabled" : null,
+        startupType: unitFileState ?? null,
+        pid: null,
+        memoryMb: null,
+      };
     }).filter((service) => service.name.endsWith(".service"));
   }
 
@@ -366,12 +501,293 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     return parseDiskUsage(await runSsh(server, credentials, diagnosticCommands.diskUsage));
   }
 
-  async systemUsers(server: ServerRecord, credentials: ServerCredentials): Promise<SystemAccounts> {
-    return parseSystemAccounts(await runSsh(server, credentials, diagnosticCommands.systemUsers));
+  async tailLog(server: ServerRecord, credentials: ServerCredentials, query: LogTailQuery): Promise<LogTail> {
+    const logQuery = normalizeLogQuery(query);
+    if (logQuery.kind === "unit") {
+      const flags = [`-u`, logQuery.value, `-n`, String(logQuery.lines), `--no-pager`, `-o`, `short-iso`];
+      const priority = journalPriority(logQuery.level);
+      if (priority) flags.push("-p", priority);
+      if (logQuery.since) flags.push("--since", shellQuote(logQuery.since));
+      const raw = await runSsh(server, credentials, `journalctl ${flags.join(" ")}`);
+      return parseLogTail(raw, `unit:${logQuery.value}`, logQuery.lines);
+    }
+    if (logQuery.kind === "file") {
+      const raw = await runSsh(server, credentials, `tail -n ${logQuery.lines} -- ${shellQuote(logQuery.value)}`);
+      return parseLogTail(raw, `file:${logQuery.value}`, logQuery.lines);
+    }
+    throw new Error("El conector SSH no admite registros de eventos de Windows");
   }
 
-  async networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
-    return parseNetworkInfo(await runSsh(server, credentials, diagnosticCommands.networkInfo));
+  async searchLogs(server: ServerRecord, credentials: ServerCredentials, query: LogSearchQuery): Promise<LogSearchResult> {
+    const parsed = normalizeSearchQuery(query);
+    if (parsed.kind === "eventlog") throw new Error("El conector SSH no admite registros de eventos de Windows");
+    const pattern = shellQuote(validateSearchPattern(parsed.pattern));
+    if (parsed.kind === "file") {
+      const raw = await runSsh(server, credentials, `tail -n ${parsed.lines} -- ${shellQuote(parsed.value)} | grep -n -i -m ${parsed.maxMatches} -F -e ${pattern} || true`);
+      return parseLogSearch(raw, `file:${parsed.value}`, parsed.pattern, parsed.maxMatches);
+    }
+    const flags = [`-u`, parsed.value, `-n`, String(parsed.lines), `--no-pager`, `-o`, `short-iso`];
+    const priority = journalPriority(parsed.level);
+    if (priority) flags.push("-p", priority);
+    if (parsed.since) flags.push("--since", shellQuote(parsed.since));
+    const raw = await runSsh(server, credentials, `journalctl ${flags.join(" ")} | grep -n -i -m ${parsed.maxMatches} -F -e ${pattern} || true`);
+    return parseLogSearch(raw, `unit:${parsed.value}`, parsed.pattern, parsed.maxMatches);
+  }
+
+  async logSources(server: ServerRecord, credentials: ServerCredentials): Promise<LogSources> {
+    const files = allowedLogFiles.map((file) => shellQuote(file)).join(" ");
+    const raw = await runSsh(server, credentials, `printf '%s\\n' '--INFRAOPS-FILES--'; for f in ${files}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; printf '%s\\n' '--INFRAOPS-UNITS--'; systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}' | head -n 100`);
+    return parseLogSources(raw);
+  }
+
+  systemUsers(server: ServerRecord, credentials: ServerCredentials): Promise<SystemAccounts> {
+    return runSsh(server, credentials, diagnosticCommands.systemUsers).then(parseSystemAccounts);
+  }
+
+  networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
+    return runSsh(server, credentials, diagnosticCommands.networkInfo).then(parseNetworkInfo);
+  }
+
+  listDirectory(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { limit: number }): Promise<RemoteDirectoryListing> {
+    return runSftp(server, credentials, async (sftp) => {
+      const path = assertSafePathArgument(request.path);
+      const stats = await secureSftpEntry(sftp, request.root, path);
+      if (!stats.isDirectory()) throw new Error("La ruta remota no es un directorio");
+      const entries = await callbackValue<FileEntryWithStats[]>((callback) => sftp.readdir(path, callback));
+      const selected: RemoteDirectoryEntry[] = entries
+        .filter((entry) => entry.filename !== "." && entry.filename !== "..")
+        .slice(0, request.limit + 1)
+        .map((entry) => {
+          const isSymlink = entry.attrs.isSymbolicLink();
+          const type: RemoteDirectoryEntry["type"] = isSymlink ? "symlink" : entry.attrs.isDirectory() ? "directory" : entry.attrs.isFile() ? "file" : "other";
+          return {
+            name: entry.filename,
+            type,
+            size: type === "directory" ? null : entry.attrs.size,
+            modifiedAt: new Date(entry.attrs.mtime * 1000).toISOString(),
+          };
+        })
+        .sort((left, right) => (left.type === right.type ? left.name.localeCompare(right.name) : left.type === "directory" ? -1 : 1));
+      return { path, entries: selected.slice(0, request.limit), truncated: selected.length > request.limit };
+    });
+  }
+
+  readTextFile(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { maxBytes: number }): Promise<RemoteTextFile> {
+    return runSftp(server, credentials, async (sftp) => {
+      const path = assertSafePathArgument(request.path);
+      const stats = await secureSftpEntry(sftp, request.root, path);
+      if (!stats.isFile()) throw new Error("La ruta remota no es un archivo regular");
+      const maxBytes = Math.min(Math.max(1, request.maxBytes), MAX_TEXT_BYTES);
+      const length = Math.min(stats.size, maxBytes);
+      let content = "";
+      if (length > 0) {
+        const handle = await callbackValue<Buffer>((callback) => sftp.open(path, "r", callback));
+        try {
+          const buffer = Buffer.alloc(length);
+          const bytesRead = await new Promise<number>((resolve, reject) => {
+            sftp.read(handle, buffer, 0, length, 0, (error, bytes) => error ? reject(error) : resolve(bytes));
+          });
+          content = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, bytesRead));
+        } finally {
+          await callbackDone((callback) => sftp.close(handle, callback)).catch(() => undefined);
+        }
+      }
+      return { path, size: stats.size, content, truncated: stats.size > maxBytes };
+    });
+  }
+
+  searchFiles(server: ServerRecord, credentials: ServerCredentials, request: RemoteFileSearchRequest): Promise<RemoteFileSearchResult> {
+    return runSftp(server, credentials, async (sftp) => {
+      const root = assertSafePathArgument(request.root);
+      const pattern = validateSearchPattern(request.pattern);
+      const realRoot = await sftpRealpath(sftp, root);
+      if (realRoot !== root) throw new Error("La raíz remota permitida no es un directorio seguro");
+      const rootStats = await sftpStat(sftp, root);
+      if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) throw new Error("La raíz remota no es un directorio seguro");
+      const matches: RemoteFileSearchResult["matches"] = [];
+      let scanned = 0;
+      let truncated = false;
+      async function walk(directory: string, depth: number): Promise<void> {
+        if (scanned >= MAX_FILE_SEARCH_SCANNED || matches.length >= request.maxResults) {
+          truncated = true;
+          return;
+        }
+        let entries: FileEntryWithStats[];
+        try {
+          entries = await callbackValue<FileEntryWithStats[]>((callback) => sftp.readdir(directory, callback));
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (entry.filename === "." || entry.filename === "..") continue;
+          if (scanned >= MAX_FILE_SEARCH_SCANNED) { truncated = true; return; }
+          scanned += 1;
+          const path = remoteJoin(directory, entry.filename);
+          const isSymlink = entry.attrs.isSymbolicLink();
+          const type = isSymlink ? "symlink" : entry.attrs.isDirectory() ? "directory" : entry.attrs.isFile() ? "file" : "other";
+          if (entry.filename.toLowerCase().includes(pattern.toLowerCase())) {
+            if (matches.length >= request.maxResults) { truncated = true; return; }
+            matches.push({
+              path,
+              name: entry.filename,
+              type,
+              size: type === "directory" ? null : entry.attrs.size,
+              modifiedAt: new Date(entry.attrs.mtime * 1000).toISOString(),
+            });
+          }
+          if (entry.attrs.isDirectory() && !isSymlink && depth < 3) await walk(path, depth + 1);
+        }
+      }
+      await walk(root, 0);
+      return {
+        root,
+        pattern,
+        matches: matches.slice(0, Math.min(request.maxResults, MAX_FILE_SEARCH_RESULTS)),
+        scanned,
+        truncated: truncated || matches.length > request.maxResults,
+      };
+    });
+  }
+
+  async folderUsage(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FolderUsage> {
+    const path = assertSafePathArgument(request.path);
+    if (!isWithinRoot(assertSafePathArgument(request.root), path)) throw new Error("La ruta remota sale de la raíz permitida");
+    const raw = await runSsh(server, credentials, `du -sk -- ${shellQuote(path)} | head -n 1`);
+    return parseFolderUsage(raw, path);
+  }
+
+  async getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo> {
+    const path = assertSafePathArgument(request.path);
+    if (!isWithinRoot(assertSafePathArgument(request.root), path)) throw new Error("La ruta remota sale de la raíz permitida");
+    const raw = await runSsh(server, credentials, `stat -c '%U\\t%G\\t%a' -- ${shellQuote(path)}; printf '\\n--INFRAOPS-ACL--\\n'; getfacl -p -- ${shellQuote(path)} 2>/dev/null | head -n 50`);
+    return parsePermissions(raw, path);
+  }
+
+  async listShares(server: ServerRecord, credentials: ServerCredentials): Promise<SharedFolderInfo[]> {
+    return parseShares(await runSsh(server, credentials, "testparm -s 2>/dev/null || true"));
+  }
+
+  async createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult> {
+    const root = assertSafePathArgument(request.root);
+    const path = assertSafePathArgument(request.path);
+    if (path === root || !isWithinRoot(root, path)) throw new Error("La ruta remota sale de la raíz permitida");
+    await runSsh(server, credentials, `test -d ${shellQuote(root)} && mkdir -p -- ${shellQuote(path)}`);
+    return { path, summary: "Carpeta creada" };
+  }
+
+  async createSharedFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateSharedFolderRequest): Promise<FileOperationResult> {
+    const root = assertSafePathArgument(request.root);
+    const path = assertSafePathArgument(request.path);
+    if (path === root || !isWithinRoot(root, path)) throw new Error("La ruta remota sale de la raíz permitida");
+    const mode = validateOptionalMode(request.mode) ?? "0750";
+    const owner = validateOptionalOwner(request.owner);
+    const group = validateOptionalOwner(request.group);
+    const commands = [`test -d ${shellQuote(root)}`, `mkdir -p -- ${shellQuote(path)}`, `chmod ${mode} -- ${shellQuote(path)}`];
+    if (owner || group) commands.push(`chown ${shellQuote(`${owner ?? ""}${group ? `:${group}` : ""}`)} -- ${shellQuote(path)}`);
+    await runSsh(server, credentials, commands.join(" && "));
+    return { path, summary: `Carpeta compartida preparada con modo ${mode}` };
+  }
+
+  async setPermissions(server: ServerRecord, credentials: ServerCredentials, request: SetPermissionsRequest): Promise<FileOperationResult> {
+    const path = assertSafePathArgument(request.path);
+    if (!isWithinRoot(assertSafePathArgument(request.root), path)) throw new Error("La ruta remota sale de la raíz permitida");
+    if (request.acl?.length) throw new Error("Las ACL solo están disponibles en Windows; usa mode, owner o group");
+    const mode = validateOptionalMode(request.mode);
+    const owner = validateOptionalOwner(request.owner);
+    const group = validateOptionalOwner(request.group);
+    if (!mode && !owner && !group) throw new Error("Indica al menos mode, owner o group");
+    const recursive = request.recursive === true ? "-R " : "";
+    const commands = [`test -e -- ${shellQuote(path)}`];
+    if (mode) commands.push(`chmod ${recursive}${mode} -- ${shellQuote(path)}`);
+    if (owner || group) commands.push(`chown ${recursive}${shellQuote(`${owner ?? ""}${group ? `:${group}` : ""}`)} -- ${shellQuote(path)}`);
+    assertRemotePath(request.path);
+    await runSsh(server, credentials, commands.join(" && "));
+    return { path, summary: "Permisos actualizados" };
+  }
+
+  async listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]> {
+    const certRoots = ["/etc/ssl", "/etc/letsencrypt", "/etc/pki/tls", "/etc/nginx"];
+    const raw = await runSsh(server, credentials, "find /etc/ssl/certs /etc/letsencrypt/live /etc/pki/tls/certs /etc/nginx -maxdepth 4 -type f \\( -name '*.crt' -o -name '*.pem' \\) 2>/dev/null | head -n 50");
+    const paths = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 50);
+    if (!paths.length) return [];
+    return runSftp(server, credentials, async (sftp) => {
+      const certificates: CertificateInfo[] = [];
+      const now = Date.now();
+      for (const listedPath of paths) {
+        try {
+          const realPath = await sftpRealpath(sftp, listedPath);
+          if (!certRoots.some((root) => isWithinRoot(root, realPath))) continue;
+          const stats = await sftpStat(sftp, realPath);
+          if (!stats.isFile() || stats.size > MAX_TEXT_BYTES) continue;
+          const pem = (await callbackValue<Buffer>((callback) => sftp.readFile(realPath, callback))).toString("utf8");
+          const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+          for (const block of blocks.slice(0, 5)) {
+            try {
+              const cert = new X509Certificate(block);
+              const validTo = new Date(cert.validTo);
+              certificates.push({
+                subject: cert.subject,
+                issuer: cert.issuer,
+                validFrom: new Date(cert.validFrom).toISOString(),
+                validTo: validTo.toISOString(),
+                daysRemaining: Math.floor((validTo.getTime() - now) / 86_400_000),
+                source: listedPath,
+                serialNumber: cert.serialNumber,
+              });
+            } catch {
+              // Certificado no válido dentro del archivo: se ignora.
+            }
+          }
+        } catch {
+          // Archivo ilegible o inexistente: se continúa con el resto.
+        }
+        if (certificates.length >= 200) break;
+      }
+      return certificates.slice(0, 200);
+    });
+  }
+
+  async listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]> {
+    const filter = (options.filter ?? "").trim();
+    if (/[\u0000-\u001f\u007f]/.test(filter) || filter.length > 100) throw new Error("El filtro de paquetes no es válido");
+    const limit = Math.min(Math.max(1, options.limit), 200);
+    try {
+      const raw = await runSsh(server, credentials, `{ if command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='\${Package}|\${Version}\\n' 2>/dev/null; elif command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME}|%{VERSION}-%{RELEASE}\\n' 2>/dev/null; fi; } | grep -i -F -e ${shellQuote(filter)} | head -n ${limit}`);
+      return normalizePackages(parsePackages(raw, filter, limit), filter, limit);
+    } catch (error) {
+      if (error instanceof Error && /no encontró|not found/.test(error.message)) return [];
+      throw error;
+    }
+  }
+
+  async pendingUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<PackageUpdate[]> {
+    const raw = await runSsh(server, credentials, `{ if command -v apt >/dev/null 2>&1; then apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && NF>1 {old=$6; sub(/\\]$/,"",old); print $1"|"old"|"$2}'; elif command -v dnf >/dev/null 2>&1; then dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security/ {print $1"|"$2"|"$2}'; fi; } | head -n 200`);
+    return parsePendingUpdates(raw);
+  }
+
+  async listFirewallRules(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<FirewallRuleInfo[]> {
+    const raw = await runSsh(server, credentials, "if command -v ufw >/dev/null 2>&1; then ufw status numbered 2>/dev/null | head -n 100; elif command -v firewall-cmd >/dev/null 2>&1; then firewall-cmd --list-all 2>/dev/null | head -n 100; elif command -v nft >/dev/null 2>&1; then nft list ruleset 2>/dev/null | head -n 100; elif command -v iptables >/dev/null 2>&1; then iptables -S 2>/dev/null | head -n 100; fi");
+    return parseFirewallRules(raw, Math.min(Math.max(1, limit), 200));
+  }
+
+  async listScheduledTasks(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<ScheduledTaskInfo[]> {
+    const raw = await runSsh(server, credentials, "printf '%s\\n' '--INFRAOPS-CRON--'; crontab -l 2>/dev/null | head -n 50; printf '%s\\n' '--INFRAOPS-TIMERS--'; systemctl list-timers --all --no-pager --no-legend 2>/dev/null | head -n 100");
+    return parseScheduledTasks(raw, Math.min(Math.max(1, limit), 200));
+  }
+
+  async rebootRequired(server: ServerRecord, credentials: ServerCredentials): Promise<RebootStatus> {
+    const raw = await runSsh(server, credentials, "if [ -f /var/run/reboot-required ]; then printf '%s\\n' 'required'; cat /var/run/reboot-required 2>/dev/null; fi; if [ -f /var/run/reboot-required.pkgs ]; then head -n 20 /var/run/reboot-required.pkgs 2>/dev/null; fi");
+    return parseRebootStatus(raw);
+  }
+
+  async timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus> {
+    const raw = await runSsh(server, credentials, "timedatectl show -p NTPSynchronized -p NTP -p Timezone 2>/dev/null || timedatectl 2>/dev/null | head -n 20");
+    return parseTimeSync(raw);
+  }
+
+  async listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]> {
+    const raw = await runSsh(server, credentials, "ss -tnpH 2>/dev/null | head -n 200");
+    return parseConnections(raw, Math.min(Math.max(1, limit), 200));
   }
 
   runAdminCommand(server: ServerRecord, credentials: ServerCredentials, command: AdminCommandId): Promise<string> {

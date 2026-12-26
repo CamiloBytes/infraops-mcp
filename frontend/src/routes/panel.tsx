@@ -81,8 +81,9 @@ export function ApprovalsRoute() {
   const { user, feedback } = usePanel();
   const approvals = useApprovals(true, feedback);
   return <><QueryPage result={approvals.result} retry={approvals.refresh}>
-    {({ actions }) => <ActionsPage actions={actions} pending={actions.filter((action) => action.status === "pending").length}
-      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} />}
+    {({ actions, fileChanges }) => <ActionsPage actions={actions} fileChanges={fileChanges}
+      pending={actions.filter((action) => action.status === "pending").length}
+      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} decideFileChange={approvals.decideFileChange} />}
   </QueryPage><CloudRequests user={user} feedback={feedback} /></>;
 }
 

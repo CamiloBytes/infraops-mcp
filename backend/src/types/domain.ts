@@ -17,8 +17,10 @@ export interface ServerRegistrationInput extends Pick<PublicServer, "name" | "ho
   credentials: ServerCredentials;
   tags?: string[];
   location?: ServerLocation;
+  fileRoots?: string[];
 }
 
 export interface ServerStorageInput extends Pick<PublicServer, "name" | "host" | "os" | "connector" | "port" | "tags" | "location"> {
   credentialCiphertext: string;
+  fileRoots: string[];
 }

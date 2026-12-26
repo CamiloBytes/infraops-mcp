@@ -1,14 +1,14 @@
-import type { ActionRequest, ActionStatus, ServiceAction } from "@infraops/contracts";
+import type { ActionRequest, ActionStatus, FileChangeRequest, ServiceAction } from "@infraops/contracts";
 import { gql } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
 
-const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } }";
+const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } fileChanges { id serverId serverName operation paramsJson requestedBy requestedByName approvedBy status createdAt finishedAt result } }";
 
 export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
   const [revision, refresh] = useRevision();
-  const result = useQuery<{ actions: ActionRequest[] }>(query, enabled, revision, onExpired);
+  const result = useQuery<{ actions: ActionRequest[]; fileChanges: FileChangeRequest[] }>(query, enabled, revision, onExpired);
 
   async function request(serverId: string, serviceName: string, action: ServiceAction) {
     try {
@@ -34,5 +34,19 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
     } catch (error) { handleError(error); }
   }
 
-  return { result, refresh, request, decide };
+  async function decideFileChange(id: string, approve: boolean) {
+    try {
+      const result = await gql<{ decideFileChange: { status: ActionStatus } }>(
+        "mutation($id: ID!, $approve: Boolean!) { decideFileChange(id: $id, approve: $approve) { id status } }",
+        { id, approve },
+      );
+      const failed = result.decideFileChange.status === "failed";
+      if (!approve) showToast("Solicitud de archivos rechazada");
+      else if (failed) showToast("Solicitud aprobada. Falló la ejecución.", true);
+      else showToast("Solicitud de archivos aprobada y ejecutada");
+      refresh();
+    } catch (error) { handleError(error); }
+  }
+
+  return { result, refresh, request, decide, decideFileChange };
 }

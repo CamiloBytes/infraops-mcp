@@ -1,5 +1,59 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 5 (archivos/compartidos, logs/auditoría e inventario)
+
+### Objetivo
+
+Implementar la ampliación de la Fase 5 propuesta tras la investigación: 5A archivos, permisos y carpetas compartidas con allowlist y aprobaciones; 5B búsqueda de logs y auditoría por MCP; 5C inventario de seguridad/cumplimiento y resumen consolidado.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: permisos `servers:files:read`, `servers:files:write`, `servers:shares:manage` y `servers:inventory:read` (Root/Admin/Operador según perfil), tipo `FileChangeRequest`, `fileRoots` en `PublicServer` y campos opcionales en `ServiceInfo`.
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261226010000_file_changes/migration.sql`: columna `servers.file_roots` y tabla/enums `file_change_requests`.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos de archivos, logs, inventario y cambios; interfaces `ServerFilesConnector` y `ServerInventoryConnector`; `tailLog` con `level`/`since`, `searchLogs` y `logSources` en `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts` y `backend/src/connectors/operations-parsers.ts`: parsers, normalizadores y validaciones de archivos, logs, inventario, allowlists y límites.
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: implementación SSH (SFTP/SSH) y WinRM (PowerShell 5.1) de archivos, permisos, recursos compartidos, logs y las ocho consultas de inventario; `services.list` ampliado.
+- `backend/src/services/infrastructure-service.ts`: allowlist `fileRoots` por servidor (con valores por defecto), resolución de rutas sin `..`, bloqueo de archivos sensibles, validación OS-specific, auditoría `server.files.*`, `server.inventory.*`, `file.change.*`, `audit.searched`; métodos de lectura, solicitud, aprobación y ejecución de cambios de archivos, `searchLogs`, `logSources`, `searchAudit` y `overview`.
+- `backend/src/controllers/mcp-controller.ts`: herramientas `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares`, `servers.create_folder`, `servers.create_shared_folder`, `servers.set_permissions`, `servers.search_logs`, `servers.log_sources`, `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync`, `servers.list_connections`, `audit.search` e `infra.overview`; `servers.disk_usage` acepta `path`.
+- `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/models/prisma-infrastructure-repository.ts`: persistencia y filtros de `file_change_requests`, `fileRoots`, consultas de auditoría con filtros y `ServerStorageInput`.
+- `backend/src/graphql/schema.ts`, `backend/src/controllers/graphql-controller.ts`: `FileChangeRequest`, `fileChanges`, `decideFileChange`, `Server.fileRoots` y `ServerInput.fileRoots`.
+- Frontend: `frontend/src/hooks/useApprovals.ts`, `frontend/src/pages/DashboardPages.tsx`, `frontend/src/routes/panel.tsx`: consulta de cambios de archivos y sección **Archivos y permisos** con aprobación/rechazo en **Aprobaciones**.
+- Pruebas: `backend/test/mcp-files-inventory.test.mjs` (nuevo), `backend/test/operations.test.mjs` (nuevo), `backend/test/mcp-diagnostics.test.mjs` (herramientas registradas), `backend/test/diagnostics.test.mjs` (ajuste de comando citado).
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_PERMISOS.md`, `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck` y `pnpm build`: correctos en contracts, backend y frontend.
+- Script PowerShell validado con el parser de `powershell.exe`: `SYNTAX_OK` (4694 tokens).
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 62 pruebas, 58 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Requiere aplicar la migración `20261226010000_file_changes` (`pnpm db:deploy`) antes de usar la nueva versión. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 4 (herramientas MCP de diagnóstico)
+
+### Objetivo
+
+Exponer las operaciones de diagnóstico de solo lectura como herramientas MCP con permiso y alcance, validación, auditoría y pruebas, incluyendo `servers.tail_log` con orígenes permitidos.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: nuevo permiso `servers:diagnostics:read` en `allPermissions` y en los valores por defecto de Admin y Operador (Root lo hereda de `*`; Lector no lo trae por defecto y puede recibirlo por excepción).
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `LogTailQuery`/`LogTail`, allowlist inicial de archivos de log y registros de eventos de Windows, y `tailLog` en `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts`: normalización de log, allowlist y validación de líneas (`1..200`, 50 por defecto).
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: `tailLog` en Linux (`journalctl -u` o `tail` sobre archivo permitido) y Windows (`Get-WinEvent` sobre `Application`, `System` o `Security`).
+- `backend/src/services/infrastructure-service.ts`: métodos de diagnóstico con permiso `servers:diagnostics:read`, alcance, validación Zod de parámetros y auditoría `server.diagnostic.operation`, `server.diagnostic.denied` y `server.diagnostic.failed` (sin salida ni credenciales); `findPort`, `listProcesses` y `tailLog` registran solo metadatos acotados.
+- `backend/src/controllers/mcp-controller.ts`: herramientas `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.list_system_users` y `servers.network_info`.
+- `backend/test/mcp-diagnostics.test.mjs` (nuevo): contratos, permisos, alcance, validación, auditoría, sanitización de errores y registro/llamada de herramientas MCP; `backend/test/diagnostics.test.mjs` ampliado con `tailLog` SSH y WinRM.
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_PERMISOS.md`, `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- Script PowerShell validado con el parser de `powershell.exe`: `SYNTAX_OK`.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 53 pruebas, 49 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 5 pruebas nuevas de `backend/test/mcp-diagnostics.test.mjs` y las pruebas ampliadas de `backend/test/diagnostics.test.mjs`.
+- Fase 4 completada. Pendientes del plan: Fase 5 (explorador de archivos y carpetas compartidas con allowlists por servidor y aprobaciones) y Fase 6 (guía de operaciones MCP y validación final). Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Plan operaciones MCP: Fase 3 (conectores de diagnóstico)
 
 ### Objetivo
