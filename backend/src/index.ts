@@ -14,7 +14,7 @@ async function createInitialAdmin(admin: { email: string; passwordHash: string }
       role: "root",
       passwordHash: admin.passwordHash,
     },
-    update: { passwordHash: admin.passwordHash },
+    update: {},
   });
 }
 
@@ -24,17 +24,24 @@ async function startNormalMode(): Promise<void> {
   let embeddedHandle: Awaited<ReturnType<typeof startEmbeddedPostgres>> | undefined;
 
   try {
+    let databaseUrl: string;
     if (runtimeConfig.database.mode === "embedded") {
       embeddedHandle = await startEmbeddedPostgres();
-      process.env.DATABASE_URL = embeddedHandle.databaseUrl;
-      runMigrations(embeddedHandle.databaseUrl);
+      databaseUrl = embeddedHandle.databaseUrl;
+    } else {
+      databaseUrl = runtimeConfig.database.url ?? "";
+      if (!databaseUrl) throw new Error("La base de datos externa no está configurada.");
+    }
+    process.env.DATABASE_URL = databaseUrl;
 
-      if (runtimeConfig.admin) {
-        await createInitialAdmin({
-          email: runtimeConfig.admin.email,
-          passwordHash: runtimeConfig.admin.passwordHash,
-        });
-      }
+    // Aplica migraciones automáticamente en ambos modos (embebido y externo).
+    runMigrations(databaseUrl);
+
+    if (runtimeConfig.admin) {
+      await createInitialAdmin({
+        email: runtimeConfig.admin.email,
+        passwordHash: runtimeConfig.admin.passwordHash,
+      });
     }
 
     const { startServer } = await import("./start.js");

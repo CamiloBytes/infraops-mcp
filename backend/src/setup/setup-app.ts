@@ -89,6 +89,9 @@ async function completeSetup(body: unknown, dependencies: SetupDependencies): Pr
     if (!payload.databaseUrl?.trim()) {
       throw new SetupError("Indica la URL de la base de datos externa.");
     }
+    if (!/^postgres(?:ql)?:\/\//i.test(payload.databaseUrl.trim())) {
+      throw new SetupError("La URL externa debe ser de PostgreSQL: empieza por postgresql:// o postgres://");
+    }
     await (dependencies.verifyDatabase ?? defaultVerifyDatabase)(payload.databaseUrl);
   }
 

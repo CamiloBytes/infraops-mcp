@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Fase 6: corrección del modo base de datos externa
+
+### Objetivo
+
+Corregir el arranque instalado con base de datos **externa** (URL de PostgreSQL), que no aplicaba migraciones ni creaba el administrador inicial.
+
+### Archivos involucrados
+
+- `backend/src/index.ts`: `startNormalMode` resuelve la URL (embebida o externa), ejecuta `runMigrations` y `createInitialAdmin` en ambos modos; el admin se crea solo si no existe (`upsert` con `update: {}`).
+- `backend/src/setup/setup-app.ts`: valida que la URL externa empiece por `postgresql://` o `postgres://`.
+- `backend/src/config.ts`: prioridad de variables de entorno con `trim() ||` (evita que un valor vacío anule la configuración de runtime); validación de URL de BD solo para modo externo.
+- `backend/src/middleware/error-handler.ts`: registra `Error no controlado: <mensaje>` en consola.
+- `backend/src/app.ts` y `contracts/src/index.ts`: rutas SPA `/configuracion/:section` y `safeReturnPath`.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+- Prueba local de punta a punta con PostgreSQL temporal como base externa: `/healthz` 200, `GET /` 200 (`text/html`), login local 200 (migraciones y admin aplicados al arrancar).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-25 — Fase 6: asistente accesible por LAN durante la instalación
 
 ### Objetivo

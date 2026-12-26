@@ -4,7 +4,7 @@ import { workspaceRoot } from "./load-env.js";
 import { loadRuntimeConfig } from "./runtime/index.js";
 
 const runtimeConfig = loadRuntimeConfig();
-const publicUrl = process.env.PUBLIC_URL ?? runtimeConfig.publicUrl ?? "http://localhost:5173";
+const publicUrl = process.env.PUBLIC_URL?.trim() || runtimeConfig.publicUrl || "http://localhost:5173";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -12,7 +12,7 @@ export const config = {
   port: Number(process.env.PORT ?? 3000),
   bindHost: process.env.BIND_HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1"),
   get databaseUrl(): string {
-    return process.env.DATABASE_URL ?? runtimeConfig.database.url ?? "";
+    return process.env.DATABASE_URL?.trim() || runtimeConfig.database.url || "";
   },
   sessionSecret: runtimeConfig.secrets.sessionSecret,
   credentialKey: runtimeConfig.secrets.credentialKey,
@@ -31,8 +31,8 @@ export const config = {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
   powershellBin: process.env.POWERSHELL_BIN ?? "pwsh",
-  tlsCertFile: process.env.TLS_CERT_FILE ?? runtimeConfig.tls.certFile ?? "",
-  tlsKeyFile: process.env.TLS_KEY_FILE ?? runtimeConfig.tls.keyFile ?? "",
+  tlsCertFile: process.env.TLS_CERT_FILE?.trim() || runtimeConfig.tls.certFile || "",
+  tlsKeyFile: process.env.TLS_KEY_FILE?.trim() || runtimeConfig.tls.keyFile || "",
 };
 
 if (!["http:", "https:"].includes(new URL(config.publicUrl).protocol)) {
