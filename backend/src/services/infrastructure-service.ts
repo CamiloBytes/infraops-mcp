@@ -263,7 +263,9 @@ export class InfrastructureService {
     const server = await this.authorizedServer(user, serverId, "servers:health");
     try {
       return await this.connectors[server.connector].health(server, this.credentials(server.credentialCiphertext));
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al consultar salud (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       throw new ConnectorError("No se pudo consultar la salud del servidor");
     }
   }
@@ -272,7 +274,9 @@ export class InfrastructureService {
     const server = await this.authorizedServer(user, serverId, "services:read");
     try {
       return await this.connectors[server.connector].listServices(server, this.credentials(server.credentialCiphertext));
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al consultar servicios (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       throw new ConnectorError("No se pudieron consultar los servicios");
     }
   }

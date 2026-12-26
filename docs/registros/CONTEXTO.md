@@ -1,5 +1,19 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Log de fallos en salud y servicios del servidor
+
+### Objetivo
+
+Registrar en consola el error real cuando falla `serverHealth` o `listServices` (se ocultaba con mensajes genéricos en la UI).
+
+### Archivos involucrados
+
+- `backend/src/services/infrastructure-service.ts`: `serverHealth` y `listServices` registran `Fallo al consultar salud/servicios (<conector>) con <host>: <detalle>` (recortado a 500 caracteres, sin credenciales).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — WinRM: aceptar respuesta booleana serializada en `checkConnection`
 
 ### Objetivo
