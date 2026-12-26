@@ -1,5 +1,22 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-25 — Fase 6: corrección del empaquetado del runtime (pnpm deploy)
+
+### Objetivo
+
+Corregir el empaquetado del runtime portable, que fallaba al iniciar con `Cannot find package 'exit-hook'` porque la copia manual de `node_modules` no preservaba la estructura de symlinks de pnpm (`.pnpm`).
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: reescrito para usar `pnpm --filter @infraops/backend deploy installer/runtime/backend`, que genera un backend autocontenido con todas las dependencias transitivas. Copia `frontend/dist` a `installer/runtime/frontend/dist` y genera `start.sh`/`start.bat` en la raíz del runtime.
+- `.gitignore`: agregado `installer/runtime/` (es generado).
+- `installer/runtime/*`: retirados del índice de Git (`git rm --cached`).
+
+### Resultado y validación
+- `node installer/package-runtime.js` genera `runtime/backend/` (con `dist`, `prisma`, `node_modules` con `embedded-postgres` y `exit-hook`), `runtime/frontend/dist/`, `runtime/start.sh` y `runtime/start.bat`.
+- El runtime empaquetado arranca en modo instalación y `GET /api/setup` responde `{"installed":false,...}`.
+- Pendiente: probar el instalador completo en Ubuntu Server (reempaquetar con `pnpm deploy`).
+
 ## Avance — 2026-12-25 — Instalador "sin código": Fase 6 (instaladores nativos por SO)
 
 ### Objetivo
