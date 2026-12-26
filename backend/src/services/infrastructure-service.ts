@@ -210,7 +210,7 @@ export class InfrastructureService {
 
   async authorizeTerminalConnection(userId: string, serverId: string): Promise<{ allowed: true; user: User } | { allowed: false; status: 401 | 403 }> {
     const user = await this.repository.getUserById(userId);
-    if (!user || (config.env === "production" && user.provider !== "oidc")) return { allowed: false, status: 401 };
+    if (!user || (config.env === "production" && !config.installed && user.provider !== "oidc")) return { allowed: false, status: 401 };
     if ((user.role !== "root" && user.role !== "admin") || !can(user, "servers:terminal") || !can(user, "servers:read") || !can(user, "servers:connect") || !canAccessServer(user, serverId)) {
       await this.repository.addAudit(user.id, "server.terminal.denied", "server", serverId, { reason: "permission" });
       return { allowed: false, status: 403 };

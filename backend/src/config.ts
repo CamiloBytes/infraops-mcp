@@ -5,6 +5,9 @@ import { loadRuntimeConfig } from "./runtime/index.js";
 
 const runtimeConfig = loadRuntimeConfig();
 const publicUrl = process.env.PUBLIC_URL?.trim() || runtimeConfig.publicUrl || "http://localhost:5173";
+// Instalación guiada por el asistente: crea un administrador local con contraseña.
+// En ese caso se permite login local (y no se exige OIDC) aunque NODE_ENV sea production.
+const wizardLocalAdmin = Boolean(runtimeConfig.admin);
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -18,7 +21,7 @@ export const config = {
   credentialKey: runtimeConfig.secrets.credentialKey,
   publicUrl,
   isHttps: new URL(publicUrl).protocol === "https:",
-  localAuthEnabled: process.env.LOCAL_AUTH_ENABLED === "true",
+  localAuthEnabled: process.env.LOCAL_AUTH_ENABLED === "true" || wizardLocalAdmin,
   localTestPassword: process.env.LOCAL_TEST_PASSWORD ?? "",
   oidcIssuerUrl: process.env.OIDC_ISSUER_URL ?? "",
   oidcClientId: process.env.OIDC_CLIENT_ID ?? "",
@@ -69,15 +72,16 @@ if (config.installed && runtimeConfig.database.mode === "external" && !config.da
 
 if (config.env === "production") {
   if (!config.isHttps) throw new Error("PUBLIC_URL debe usar HTTPS en producción");
-  if (!config.oidcIssuerUrl || !config.oidcClientId || !config.oidcClientSecret) {
+  const hasOidc = Boolean(config.oidcIssuerUrl && config.oidcClientId && config.oidcClientSecret);
+  if (!hasOidc && !wizardLocalAdmin) {
     throw new Error("OIDC_ISSUER_URL, OIDC_CLIENT_ID y OIDC_CLIENT_SECRET son obligatorios en producción");
   }
-  if (!config.oidcIssuerUrl.startsWith("https://")) throw new Error("OIDC_ISSUER_URL debe usar HTTPS en producción");
+  if (config.oidcIssuerUrl && !config.oidcIssuerUrl.startsWith("https://")) throw new Error("OIDC_ISSUER_URL debe usar HTTPS en producción");
   if (!config.tlsCertFile || !config.tlsKeyFile) {
     throw new Error("TLS_CERT_FILE y TLS_KEY_FILE son obligatorios en producción");
   }
   if (!config.credentialKey) throw new Error("CREDENTIAL_ENCRYPTION_KEY es obligatorio en producción");
-  if (config.localAuthEnabled) throw new Error("LOCAL_AUTH_ENABLED debe estar desactivado en producción");
+  if (config.localAuthEnabled && !wizardLocalAdmin) throw new Error("LOCAL_AUTH_ENABLED debe estar desactivado en producción");
 }
 
 export function readTlsMaterial() {

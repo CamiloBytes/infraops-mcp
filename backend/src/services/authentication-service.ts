@@ -28,7 +28,7 @@ export class AuthenticationService {
   }
 
   get localEnabled(): boolean {
-    return ["development", "test"].includes(config.env) && config.localAuthEnabled;
+    return config.localAuthEnabled && (["development", "test"].includes(config.env) || config.installed);
   }
 
   async localLogin(email: string, password: string): Promise<User | null> {
@@ -86,11 +86,11 @@ export class AuthenticationService {
     if (typeof this.repository.findApiToken === "function") {
       const record = await this.repository.findApiToken(hash);
       if (!record) return null;
-      if (config.env === "production" && record.user.provider !== "oidc") return null;
+      if (config.env === "production" && !config.installed && record.user.provider !== "oidc") return null;
       return await this.repository.touchApiToken(record.id) ? record.user : null;
     }
     const user = await this.legacy.verifyApiToken?.(hash) ?? null;
-    if (config.env === "production" && user?.provider !== "oidc") return null;
+    if (config.env === "production" && !config.installed && user?.provider !== "oidc") return null;
     return user;
   }
 

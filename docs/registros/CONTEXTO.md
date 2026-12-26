@@ -1,5 +1,21 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Fase 6: login local habilitado para instalaciones del asistente
+
+### Objetivo
+
+Permitir que el administrador creado en el asistente pueda iniciar sesión con correo y contraseña en la instalación (antes solo aparecía el aviso de OIDC).
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: `localAuthEnabled` se activa automáticamente cuando existe `runtimeConfig.admin` (administrador del asistente); en `production` se exige OIDC solo si no hay administrador local del asistente.
+- `backend/src/services/authentication-service.ts`, `backend/src/middleware/authentication.ts`, `backend/src/services/infrastructure-service.ts`: el filtro que rechaza usuarios locales en producción no aplica a instalaciones creadas por el asistente (`config.installed`).
+- `frontend/src/pages/Login.tsx`: muestra el formulario local cuando `providers.local` está activo y oculta el aviso de OIDC; textos neutrales (sin “pruebas”).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — Causa raíz del 500 en `/`: dotfiles en la ruta de instalación por usuario
 
 ### Objetivo
