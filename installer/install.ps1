@@ -103,7 +103,8 @@ if ($InstallMode -eq "global") {
 $envLines += "NODE_ENV=development"
 $envLines += "PORT=3000"
 $envLines += "BIND_HOST=0.0.0.0"
-$envLines | Set-Content -Path $envFile -Encoding utf8
+# UTF-8 SIN BOM: el .bat lee la primera línea con for /f y un BOM rompería la variable.
+[System.IO.File]::WriteAllLines($envFile, $envLines, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Archivo de entorno creado: $envFile" -ForegroundColor Green
 
 # --- Crear acceso directo en Escritorio (solo si hay escritorio; Server Core no tiene) ---
