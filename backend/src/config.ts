@@ -61,7 +61,9 @@ if (config.sessionSecret.length < 32 || /^replace-(?:with|this)-/.test(config.se
   throw new Error("SESSION_SECRET debe ser un secreto propio de al menos 32 caracteres");
 }
 
-if (config.installed && !config.databaseUrl) {
+// Si la base es externa debe venir configurada; si es embebida, index.ts la arranca
+// y fija DATABASE_URL antes de cargar el servidor.
+if (config.installed && runtimeConfig.database.mode === "external" && !config.databaseUrl) {
   throw new Error("La base de datos no está configurada. Completa la instalación.");
 }
 

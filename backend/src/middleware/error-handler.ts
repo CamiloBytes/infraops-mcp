@@ -10,5 +10,7 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
     response.status(400).json({ error: "Datos no válidos", issues: error.issues });
     return;
   }
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`Error no controlado: ${message}`);
   response.status(500).json({ error: "Error interno. Revisa la configuración y conectividad del servicio." });
 };

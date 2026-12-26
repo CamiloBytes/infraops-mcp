@@ -152,6 +152,6 @@ export function safeReturnPath(value: unknown): string {
   if (typeof value !== "string" || !/^\/(?!\/)[^\\\s]*$/.test(value)) return "/";
   const path = new URL(value, "https://infraops.invalid");
   if (path.pathname.startsWith("//")) return "/";
-  if (!/^\/(?:servidores(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|nube|aprobaciones|usuarios|auditoria|acceso-mcp)?\/?$/i.test(path.pathname)) return "/";
+  if (!/^\/(?:servidores(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|nube|aprobaciones|usuarios|auditoria|configuracion(?:\/(?:certificados|permisos))?|acceso-mcp)?\/?$/i.test(path.pathname)) return "/";
   return path.pathname + path.search + path.hash;
 }

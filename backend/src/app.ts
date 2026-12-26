@@ -71,7 +71,7 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   registerSettingsController(router, repository, authentication);
   app.use(router);
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
-  app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/acceso-mcp"], noStore, (request, response, next) => {
+  app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {
     if (!request.accepts("html") || (typeof request.params.id === "string" && path.extname(request.params.id))) { next(); return; }
     response.sendFile(path.join(publicDirectory, "index.html"), (error) => {
       if (error) next(error);
