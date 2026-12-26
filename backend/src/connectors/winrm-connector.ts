@@ -77,7 +77,8 @@ function runPowerShell<T>(server: ServerRecord, credentials: ServerCredentials, 
 
 /** Acepta true directo o serializado (bool, "true", `[true]` o `{ value: true }`). */
 function isConfirmedTrue(value: unknown): boolean {
-  if (value === true || value === "true") return true;
+  if (value === true) return true;
+  if (typeof value === "string") return value.trim().toLowerCase() === "true";
   if (Array.isArray(value)) return value.some(isConfirmedTrue);
   if (value && typeof value === "object" && "value" in value) {
     return isConfirmedTrue((value as { value?: unknown }).value);
