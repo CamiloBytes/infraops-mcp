@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-25 — Fase 6: asistente accesible por LAN durante la instalación
+
+### Objetivo
+
+Permitir abrir el asistente de instalación desde otro equipo (p. ej. Windows hacia la IP `192.168.243.130` de la VM) sin relajar la seguridad una vez instalado.
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: la restricción de HTTP a localhost se aplica solo cuando `installed` es `true`.
+- `backend/src/setup/setup-app.ts`: `startSetupServer` escucha en `config.bindHost`; al completar el asistente se exige HTTPS para `publicUrl` cuando el host no es loopback.
+- `backend/src/setup/wizard-page.ts`: texto de ayuda actualizado (HTTP solo en localhost; acceso remoto con HTTPS).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+- Runtime empaquetado arranca con `BIND_HOST=0.0.0.0` y `PUBLIC_URL=http://192.168.243.130:3125` en modo instalación y responde `GET /api/setup` 200.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-25 — Fase 6: corrección del empaquetado del runtime (pnpm deploy)
 
 ### Objetivo

@@ -50,7 +50,10 @@ if (publicEndpoint.username || publicEndpoint.password || publicEndpoint.pathnam
 config.publicUrl = publicEndpoint.origin;
 
 const loopback = ["localhost", "127.0.0.1", "::1", "[::1]"];
-if (!config.isHttps && (!loopback.includes(config.bindHost) || !loopback.includes(publicEndpoint.hostname))) {
+// Durante la instalación (aún sin administrador ni datos), se permite HTTP en la red
+// para poder abrir el asistente desde otro equipo. Una vez instalado, HTTP sigue
+// limitado a localhost y se exige HTTPS para acceso remoto.
+if (config.installed && !config.isHttps && (!loopback.includes(config.bindHost) || !loopback.includes(publicEndpoint.hostname))) {
   throw new Error("El modo HTTP está limitado a localhost. Configura HTTPS para otros hosts.");
 }
 

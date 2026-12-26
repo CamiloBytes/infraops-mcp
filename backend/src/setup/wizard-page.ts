@@ -89,8 +89,8 @@ export function renderWizardPage(): string {
         <fieldset>
           <legend>Dirección de acceso</legend>
           <label for="publicUrl">URL pública</label>
-          <input id="publicUrl" name="publicUrl" type="text" placeholder="http://localhost:3000 o https://tu-dominio" />
-          <small>Puedes usar HTTP solo si accedes desde esta misma máquina.</small>
+          <input id="publicUrl" name="publicUrl" type="text" placeholder="http://localhost:3000 o https://192.168.1.10:3000" />
+          <small>Puedes usar HTTP solo si accedes desde esta misma máquina. Si vas a entrar desde otro equipo, usa HTTPS con la IP o dominio de este servidor.</small>
         </fieldset>
 
         <fieldset>

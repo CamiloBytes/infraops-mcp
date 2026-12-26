@@ -40,6 +40,16 @@ const setupPayloadSchema = z.object({
   adminPassword: z.string().min(8).max(256),
 });
 
+const loopbackHosts = ["localhost", "127.0.0.1", "::1", "[::1]"];
+
+/** Tras instalar, el acceso desde otra máquina exige HTTPS (HTTP queda solo para localhost). */
+function validatePublicUrlForInstalledMode(publicUrl: string): void {
+  const url = new URL(publicUrl);
+  if (url.protocol === "http:" && !loopbackHosts.includes(url.hostname)) {
+    throw new SetupError(`Para acceder desde otra máquina usa HTTPS, por ejemplo https://${url.host}.`);
+  }
+}
+
 async function defaultVerifyDatabase(url: string): Promise<void> {
   const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
   try {
@@ -73,6 +83,7 @@ async function completeSetup(body: unknown, dependencies: SetupDependencies): Pr
     throw new SetupError(parsed.error.issues[0]?.message ?? "Datos de instalación inválidos.");
   }
   const payload = parsed.data;
+  validatePublicUrlForInstalledMode(payload.publicUrl);
 
   if (payload.database === "external") {
     if (!payload.databaseUrl?.trim()) {
@@ -148,9 +159,10 @@ export function createSetupApp(dependencies: SetupDependencies = {}): express.Ex
 
 export async function startSetupServer(): Promise<void> {
   const server = http.createServer(createSetupApp());
-  server.listen(config.port, "127.0.0.1");
+  server.listen(config.port, config.bindHost);
   await once(server, "listening");
-  console.info(`InfraOps está en modo instalación. Abre http://127.0.0.1:${config.port} para configurarlo.`);
+  const displayHost = config.bindHost === "0.0.0.0" || config.bindHost === "::" ? "<IP-de-este-equipo>" : config.bindHost;
+  console.info(`InfraOps está en modo instalación. Abre http://${displayHost}:${config.port} para configurarlo.`);
 
   let stopping = false;
   function shutdown(signal: string) {
