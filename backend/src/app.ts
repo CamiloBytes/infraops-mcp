@@ -2,6 +2,7 @@ import express, { type RequestHandler } from "express";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { createYoga } from "graphql-yoga";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
@@ -16,7 +17,16 @@ import type { ConnectorRegistry, InfrastructureRepository } from "./interfaces/i
 import { createCloudProviders } from "./cloud/index.js";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
-const publicDirectory = path.resolve(currentDirectory, "../../frontend/dist");
+// En desarrollo el frontend está en `<repo>/frontend/dist`; en el runtime instalado
+// en `<instalacion>/frontend/dist`. Probamos candidatos y usamos el que tenga index.html.
+const publicDirectoryCandidates = [
+  path.resolve(currentDirectory, "../../frontend/dist"),
+  path.resolve(currentDirectory, "../frontend/dist"),
+  path.resolve(process.cwd(), "frontend/dist"),
+  path.resolve(process.cwd(), "../frontend/dist"),
+];
+export const publicDirectory = publicDirectoryCandidates.find((candidate) => existsSync(path.join(candidate, "index.html")))
+  ?? publicDirectoryCandidates[0]!;
 const PgSession = connectPgSimple(session);
 
 export { createSessionMiddleware };

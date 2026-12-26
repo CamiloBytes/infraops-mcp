@@ -1,5 +1,21 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Diagnóstico de frontend no encontrado en runtime instalado
+
+### Objetivo
+
+Hacer robusta la resolución del directorio `frontend/dist` en runtime y registrar qué petición provoca errores 500.
+
+### Archivos involucrados
+
+- `backend/src/app.ts`: `publicDirectory` se elige probando varios candidatos (`../../frontend/dist`, `../frontend/dist`, `process.cwd()/frontend/dist`, `../frontend/dist`) hasta encontrar `index.html`; se exporta.
+- `backend/src/start.ts`: registra la ruta de frontend resuelta al arrancar.
+- `backend/src/middleware/error-handler.ts`: el log incluye método y ruta (`Error no controlado en GET /...: mensaje`).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — Fase 6: corrección del modo base de datos externa
 
 ### Objetivo

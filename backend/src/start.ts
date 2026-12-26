@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import http from "node:http";
 import https from "node:https";
-import { app, defaultSessionStore } from "./app.js";
+import { app, defaultSessionStore, publicDirectory } from "./app.js";
 import { config, readTlsMaterial } from "./config.js";
 import { validateCredentialEncryptionKey } from "./crypto.js";
 import { prisma, infrastructureRepository, sessionPool } from "./models/index.js";
@@ -28,7 +28,7 @@ export async function startServer(): Promise<void> {
     await prisma.$queryRaw`SELECT 1`;
     server.listen(config.port, config.bindHost);
     await once(server, "listening");
-    console.info(`InfraOps escucha en ${config.bindHost}:${config.port}. URL pública: ${config.publicUrl}`);
+    console.info(`InfraOps escucha en ${config.bindHost}:${config.port}. URL pública: ${config.publicUrl}. Frontend: ${publicDirectory}`);
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? error.code : undefined;
     const message = code === "EADDRINUSE" ? "puerto ocupado" : code === "EACCES" ? "sin permisos de escucha" : "revisa PostgreSQL y la configuración de escucha";
