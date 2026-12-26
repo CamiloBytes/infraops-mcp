@@ -1,5 +1,24 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Fix salud WinRM: uptime incompatible con Windows PowerShell 5.1
+
+### Objetivo
+
+Corregir el fallo de "Salud del servidor" en Windows (`Get-CimInstance` funcionaba; fallaba el formateo del uptime).
+
+### Causa
+
+`TimeSpan.ToString('d\d h\h m\m')` lanza `FormatException` en Windows PowerShell 5.1 / .NET Framework (comprobado localmente).
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: uptime calculado con `('{0}d {1}h {2}m' -f $uptime.Days, $uptime.Hours, $uptime.Minutes)`.
+
+### Resultado y validación
+
+- Verificado en PowerShell 5.1: el formato anterior lanzaba `FormatException`; el nuevo produce `0d 2h 14m`.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
 ## Avance — 2026-12-26 — Log de fallos en salud y servicios del servidor
 
 ### Objetivo

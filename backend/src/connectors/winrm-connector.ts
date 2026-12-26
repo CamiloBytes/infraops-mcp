@@ -18,10 +18,11 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $os = Get-CimInstance Win32_OperatingSystem
     $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" | Select-Object -First 1
+    $uptime = (Get-Date) - $os.LastBootUpTime
     [pscustomobject]@{
       hostname = $env:COMPUTERNAME
       os = $os.Caption
-      uptime = ((Get-Date) - $os.LastBootUpTime).ToString('d\d h\h m\m')
+      uptime = ('{0}d {1}h {2}m' -f $uptime.Days, $uptime.Hours, $uptime.Minutes)
       cpuLoad = "$cpu%"
       memory = "$([math]::Round(($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)/1MB,1))/$([math]::Round($os.TotalVisibleMemorySize/1MB,1)) GiB"
       disk = "$([math]::Round(($disk.Size-$disk.FreeSpace)/1GB,1))/$([math]::Round($disk.Size/1GB,1)) GiB ($([math]::Round(100*($disk.Size-$disk.FreeSpace)/$disk.Size))%)"
