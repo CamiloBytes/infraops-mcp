@@ -83,29 +83,39 @@ if (-not (Test-Path $DataDir)) {
 Write-Host "Copiando archivos a $InstallDir..." -ForegroundColor Cyan
 Copy-Item -Path (Join-Path $RuntimeSource "*") -Destination $InstallDir -Recurse -Force
 
-# --- Configurar variable de entorno para datos (global) ---
+# --- Configurar variables de entorno de ejecución (ambos modos) ---
+# NODE_ENV=development permite abrir el asistente HTTP antes de tener certificado.
+# Una vez instalado, el asistente fija la URL HTTPS y el certificado en config.json.
+$envFile = Join-Path $InstallDir "infraops.env"
+$envLines = @()
 if ($InstallMode -eq "global") {
   # En instalaciones globales, fijar INFRAOPS_RUNTIME_DIR al directorio de datos
-  $envFile = Join-Path $InstallDir "infraops.env"
-  @"
-INFRAOPS_RUNTIME_DIR=$DataDir
-NODE_ENV=production
-PORT=3000
-BIND_HOST=0.0.0.0
-"@ | Set-Content -Path $envFile -Encoding utf8
-  Write-Host "Archivo de entorno creado: $envFile" -ForegroundColor Green
+  $envLines += "INFRAOPS_RUNTIME_DIR=$DataDir"
 }
+$envLines += "NODE_ENV=development"
+$envLines += "PORT=3000"
+$envLines += "BIND_HOST=0.0.0.0"
+$envLines | Set-Content -Path $envFile -Encoding utf8
+Write-Host "Archivo de entorno creado: $envFile" -ForegroundColor Green
 
-# --- Crear acceso directo en Escritorio ---
+# --- Crear acceso directo en Escritorio (solo si hay escritorio; Server Core no tiene) ---
 $Desktop = [Environment]::GetFolderPath("Desktop")
-$ShortcutPath = Join-Path $Desktop "InfraOps.lnk"
-$WshShell = New-Object -ComObject WScript.Shell
-$Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-$Shortcut.TargetPath = Join-Path $InstallDir "start.bat"
-$Shortcut.WorkingDirectory = $InstallDir
-$Shortcut.Description = "Iniciar InfraOps"
-$Shortcut.Save()
-Write-Host "Acceso directo creado en Escritorio." -ForegroundColor Green
+if ($Desktop -and (Test-Path $Desktop)) {
+  try {
+    $ShortcutPath = Join-Path $Desktop "InfraOps.lnk"
+    $WshShell = New-Object -ComObject WScript.Shell
+    $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
+    $Shortcut.TargetPath = Join-Path $InstallDir "start.bat"
+    $Shortcut.WorkingDirectory = $InstallDir
+    $Shortcut.Description = "Iniciar InfraOps"
+    $Shortcut.Save()
+    Write-Host "Acceso directo creado en Escritorio." -ForegroundColor Green
+  } catch {
+    Write-Host "No se pudo crear el acceso directo (se omite): $($_.Exception.Message)" -ForegroundColor Yellow
+  }
+} else {
+  Write-Host "Sin escritorio (p. ej. Server Core): se omite el acceso directo." -ForegroundColor Yellow
+}
 
 # --- Mostrar instrucciones ---
 Write-Host ""
@@ -118,7 +128,7 @@ Write-Host "  Doble clic en el acceso directo 'InfraOps' en el Escritorio" -Fore
 Write-Host "  O ejecute: $InstallDir\start.bat" -ForegroundColor White
 Write-Host ""
 Write-Host "La primera vez se abrirá el asistente de configuración en:" -ForegroundColor Yellow
-Write-Host "  http://127.0.0.1:3000" -ForegroundColor White
+Write-Host "  http://localhost:3000  (o http://<IP-del-servidor>:3000 desde otro equipo)" -ForegroundColor White
 Write-Host ""
 Write-Host "Los datos se guardan en: $DataDir" -ForegroundColor White
 Write-Host ""

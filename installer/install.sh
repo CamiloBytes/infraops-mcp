@@ -65,17 +65,17 @@ mkdir -p "$DATA_DIR"
 echo -e "${CYAN}Copiando archivos a $INSTALL_DIR...${NC}"
 cp -r "$RUNTIME_SOURCE/"* "$INSTALL_DIR/"
 
-# --- Configurar variable de entorno para datos (global) ---
-if [[ "$INSTALL_MODE" == "global" ]]; then
-  ENV_FILE="$INSTALL_DIR/infraops.env"
-  cat > "$ENV_FILE" <<EOF
+# --- Configurar variables de entorno de ejecución (ambos modos) ---
+# NODE_ENV=development permite abrir el asistente HTTP antes de tener certificado.
+# Una vez instalado, el asistente fija la URL HTTPS y el certificado en config.json.
+ENV_FILE="$INSTALL_DIR/infraops.env"
+cat > "$ENV_FILE" <<EOF
 INFRAOPS_RUNTIME_DIR=$DATA_DIR
-NODE_ENV=production
+NODE_ENV=development
 PORT=3000
 BIND_HOST=0.0.0.0
 EOF
-  echo -e "${GREEN}Archivo de entorno creado: $ENV_FILE${NC}"
-fi
+echo -e "${GREEN}Archivo de entorno creado: $ENV_FILE${NC}"
 
 # --- Hacer ejecutables ---
 chmod +x "$INSTALL_DIR/start.sh" 2>/dev/null || true

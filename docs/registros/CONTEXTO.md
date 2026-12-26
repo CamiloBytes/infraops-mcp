@@ -1,5 +1,22 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Preparación de instalación para Windows Server
+
+### Objetivo
+
+Dejar listos los instaladores para probar en Windows Server (incluido Server Core) y documentar el procedimiento.
+
+### Archivos involucrados
+
+- `installer/install.ps1`: escribe `infraops.env` en ambos modos (NODE_ENV=development para poder abrir el asistente HTTP antes del certificado, PORT=3000, BIND_HOST=0.0.0.0; `INFRAOPS_RUNTIME_DIR` en global), omite el acceso directo si no hay escritorio (Server Core) y muestra la URL para acceso por LAN.
+- `installer/install.sh`: escribe `infraops.env` en ambos modos con `NODE_ENV=development` y `BIND_HOST=0.0.0.0` (antes el modo usuario dependía de variables pasadas a mano y el global fallaba en el primer arranque por `NODE_ENV=production` sin certificado).
+- `installer/runtime/` regenerado en Windows con `pnpm deploy` (incluye binarios `embedded-postgres` windows-x64).
+
+### Resultado y validación
+
+- `install.ps1` validado sintácticamente con el parser de PowerShell (0 errores).
+- Runtime de Windows contiene `start.bat`, `backend/dist`, `frontend/dist` y dependencias `windows-x64`. Pendiente: prueba real en Windows Server.
+
 ## Avance — 2026-12-26 — Prueba Linux superada, Windows pendiente y nuevo plan de herramientas MCP
 
 ### Objetivo
@@ -10,7 +27,7 @@ Registrar que la instalación en Linux (Ubuntu Server) quedó validada, dejar pe
 
 - `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: estado actualizado, prueba Linux marcada como superada, Windows/Windows Server y Debian pendientes, sección de pruebas de instalación.
 - `docs/guias/GUIA_INSTALACION.md`: alcance de Windows Server (PowerShell 5.1+, Server Core sin GUI) y checklist de validación actualizado.
-- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (nuevo, plan futuro): herramientas MCP de diagnóstico (puertos, procesos, discos, usuarios, logs, red), archivos/carpetas y carpetas compartidas con permisos, y página "Roles y permisos" para agregar/quitar permisos por rol.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (nuevo, plan futuro): herramientas MCP de diagnóstico (puertos, procesos, discos, usuarios, logs, red), archivos/carpetas y carpetas compartidas con permisos, y gestión de permisos en **dos niveles**: por rol (matriz editable) y por usuario (override: agregar/quitar/restablecer), con resolución usuario > rol > defecto.
 
 ### Resultado
 
