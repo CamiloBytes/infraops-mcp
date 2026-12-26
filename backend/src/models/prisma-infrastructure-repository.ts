@@ -4,11 +4,13 @@ import type { ActionRequest, ActionStatus, PublicServer, Role, ServerRecord, Ser
 import type { ServerStorageInput } from "../types/domain.js";
 import { prisma } from "./prisma.js";
 
-function mapUser(row: UserRow): User {
-  const overrides = row.permissionOverrides;
-  const permissionOverrides = overrides && typeof overrides === "object" && !Array.isArray(overrides)
-    ? Object.fromEntries(Object.entries(overrides).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
+function mapPermissionOverrides(raw: unknown): Record<string, boolean> {
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
     : {};
+}
+
+function mapUser(row: UserRow): User {
   return {
     id: row.id,
     email: row.email,
@@ -16,7 +18,7 @@ function mapUser(row: UserRow): User {
     role: row.role,
     provider: row.provider,
     allowedServerIds: row.allServersAllowed ? null : row.allowedServerIds,
-    permissionOverrides,
+    permissionOverrides: mapPermissionOverrides(row.permissionOverrides),
   };
 }
 
@@ -91,6 +93,25 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     if (!updated.count) return null;
     const row = await prisma.user.findUnique({ where: { id } });
     return row ? mapUser(row) : null;
+  }
+
+  async listRolePermissions(): Promise<Array<{ role: Role; overrides: Record<string, boolean> }>> {
+    const rows = await prisma.rolePermission.findMany();
+    return rows.map((row) => ({ role: row.role, overrides: mapPermissionOverrides(row.overrides) }));
+  }
+
+  async getRolePermission(role: Role): Promise<Record<string, boolean> | null> {
+    const row = await prisma.rolePermission.findUnique({ where: { role } });
+    return row ? mapPermissionOverrides(row.overrides) : null;
+  }
+
+  async upsertRolePermission(role: Role, overrides: Record<string, boolean>): Promise<Record<string, boolean>> {
+    const row = await prisma.rolePermission.upsert({
+      where: { role },
+      create: { role, overrides },
+      update: { overrides },
+    });
+    return mapPermissionOverrides(row.overrides);
   }
 
   async insertServer(input: ServerStorageInput): Promise<PublicServer> {

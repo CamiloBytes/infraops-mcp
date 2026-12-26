@@ -1,5 +1,461 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 3 (conectores de diagnóstico)
+
+### Objetivo
+
+Ampliar los conectores SSH y WinRM con operaciones enumeradas de solo lectura para diagnosticar el sistema (información general, puertos en escucha, proceso por puerto, procesos, discos, usuarios/grupos y red), con límites, validación de parámetros y pruebas con fixtures, sin exponer aún herramientas MCP ni permisos nuevos (eso corresponde a la Fase 4).
+
+### Archivos involucrados
+
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: nuevos tipos (`SystemInfo`, `ListeningPort`, `PortProcessInfo`, `ProcessInfo`, `ProcessQuery`, `DiskUsageEntry`, `SystemAccounts`, `NetworkInfo`) e interfaz `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts` (nuevo): parsers de salidas Linux (secciones `--INFRAOPS-*--`, puertos, procesos, discos, usuarios y red), normalizadores de respuestas WinRM y validación de puerto/consulta de procesos; límites de 200 elementos/100 discos y 25 procesos por defecto (máximo 100).
+- `backend/src/connectors/ssh-connector.ts`: `SshConnector` implementa `ServerDiagnosticsConnector` con comandos fijos; `processByPort` valida el puerto y consulta `ss`, `ps` y `readlink /proc/<pid>/cwd`; el filtro de procesos se aplica en Node.
+- `backend/src/connectors/winrm-connector.ts`: nuevos modos del script PowerShell (5.1 compatible) para las siete operaciones, tope de salida de 256 KiB en `runPowerShell` y constructor con runner inyectable para pruebas; se conservan las operaciones existentes.
+- `backend/test/diagnostics.test.mjs` (nuevo): fixture SSH real con `ssh2` y fixture WinRM por runner inyectado para las siete operaciones, validación de parámetros y no inyección de filtros.
+- Documentación: `docs/reglas/REGLAS_DESARROLLO.md` (fila de reutilización), `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (estado y validación de Fase 3) y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- Script PowerShell validado sintácticamente con el parser de `powershell.exe`: `SYNTAX_OK`.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 48 pruebas, 44 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 2 pruebas nuevas de `backend/test/diagnostics.test.mjs`.
+- Fase 3 completada. Pendientes del plan: Fase 4 (herramientas MCP de diagnóstico y permiso `servers:diagnostics:read`), Fase 5 (archivos/carpetas compartidas) y Fase 6 (documentación y validación de las nuevas herramientas). Sin secretos registrados.
+
+## Avance — 2026-12-26 — Guía de permisos
+
+### Objetivo
+
+Crear una guía de usuario y administración que explique los roles, los permisos disponibles, las excepciones por rol y por usuario, el alcance, las protecciones y la resolución de permisos efectivos.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_PERMISOS.md` (nuevo): modelo de resolución `usuario → rol → defecto`, regla derivada de `servers:read`, tabla de los 20 permisos con valores por defecto, permisos por pantalla, alcance, gestión en el panel, protecciones y auditoría, ejemplos y problemas frecuentes.
+- `README.md` y `docs/guias/MANUAL_USUARIO.md`: enlaces a la nueva guía.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Guía redactada a partir del código vigente (`contracts/src/index.ts`, `authorization-service.ts`, `settings-controller.ts`, `Router.tsx`, `RolePermissionsPage.tsx` y `PermissionsPage.tsx`); sin cambios de código.
+- `git diff --check`: sin errores de whitespace.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fases 1–2 (permisos por rol y por usuario)
+
+### Objetivo
+
+Implementar permisos editables en dos niveles (rol y usuario) con resolución `usuario → rol → defecto` y las páginas del panel para gestionarlos.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: `allPermissions`, `criticalPermissions`, `defaultRolePermissions`, `defaultPermissionFor`, `hasPermission(role, overrides, permission, roleOverrides)`; `PublicUser.rolePermissions`; `safeReturnPath` con `/configuracion/roles`.
+- `backend/prisma/schema.prisma` + migración `20261226000000_role_permissions`: tabla `role_permissions` (role UserRole PK, overrides JSONB, updated_at).
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: `listRolePermissions`, `getRolePermission`, `upsertRolePermission`.
+- `backend/src/services/authorization-service.ts`: cache de overrides por rol (`setRolePermissionOverrides`, `replaceRolePermissionOverrides`, `getRolePermissionOverrides`) y `can()` con precedencia usuario→rol→defecto.
+- `backend/src/controllers/auth-controller.ts`: `publicUser` incluye `rolePermissions`.
+- `backend/src/controllers/settings-controller.ts`: `GET/POST /api/settings/roles` (agregar/quitar por rol, protecciones root/self/críticos, auditoría `role.permission.updated`); `POST /api/settings/permissions` acepta `enabled: null` para restablecer.
+- `backend/src/middleware/permission.ts`: corregido `require()` inexistente en ESM (import de `can`).
+- `backend/src/middleware/error-handler.ts`: mapea `ValidationError`→400, `AccessError`→403, `MissingEntityError`→404.
+- `frontend/src/permissions.ts`: `can()` usa `user.rolePermissions`.
+- `frontend/src/pages/RolePermissionsPage.tsx` (nuevo) y `frontend/src/pages/PermissionsPage.tsx` (reescrita: heredado/override/restablecer).
+- `frontend/src/routes/settings.tsx` (pestañas Certificados / Roles y permisos / Permisos por usuario) y `Router.tsx` (ruta `roles`).
+- Pruebas: `backend/test/role-permissions.test.mjs` y `backend/test/settings-roles.test.mjs`.
+- Documentación: `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores. `pnpm test`: 46 pruebas (42 aprobadas, 0 fallidas, 4 omitidas por diseño).
+- Endpoints exigen `permissions:manage`; roles sin permiso reciben 403; cambios auditados.
+- Fase 1 y 2 completadas; siguientes: conectores de diagnóstico y herramientas MCP.
+
+## Avance — 2026-12-26 — Cierre de la fase del instalador y arranque del plan de operaciones MCP
+
+### Objetivo
+
+Cerrar la validación del instalador (Linux y Windows Server) y pasar al plan `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: marcado cerrado; Windows Server 2022 validado; pendientes futuros documentados (Debian/global/Win10/11/Docker).
+- `docs/guias/GUIA_INSTALACION.md`: checklist actualizado con Windows Server 2022 y nota de servicio del sistema (PM2/nginx) para un plan posterior.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`: siguiente plan a ejecutar (herramientas MCP de infraestructura + permisos por rol y por usuario).
+
+### Resultado
+
+- Fase de instalador cerrada por el usuario (2026-12-26): probado en Ubuntu Server y Windows Server 2022 (modo usuario, PostgreSQL embebido, asistente, HTTPS, login local, WinRM/TLS, MCP desde OpenCode).
+- Pendiente futuro: correr como verdadero servicio (PM2/nginx/arranque automático) en un plan posterior.
+
+## Avance — 2026-12-26 — Fix salud WinRM: uptime incompatible con Windows PowerShell 5.1
+
+### Objetivo
+
+Corregir el fallo de "Salud del servidor" en Windows (`Get-CimInstance` funcionaba; fallaba el formateo del uptime).
+
+### Causa
+
+`TimeSpan.ToString('d\d h\h m\m')` lanza `FormatException` en Windows PowerShell 5.1 / .NET Framework (comprobado localmente).
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: uptime calculado con `('{0}d {1}h {2}m' -f $uptime.Days, $uptime.Hours, $uptime.Minutes)`.
+
+### Resultado y validación
+
+- Verificado en PowerShell 5.1: el formato anterior lanzaba `FormatException`; el nuevo produce `0d 2h 14m`.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Log de fallos en salud y servicios del servidor
+
+### Objetivo
+
+Registrar en consola el error real cuando falla `serverHealth` o `listServices` (se ocultaba con mensajes genéricos en la UI).
+
+### Archivos involucrados
+
+- `backend/src/services/infrastructure-service.ts`: `serverHealth` y `listServices` registran `Fallo al consultar salud/servicios (<conector>) con <host>: <detalle>` (recortado a 500 caracteres, sin credenciales).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — WinRM: aceptar respuesta booleana serializada en `checkConnection`
+
+### Objetivo
+
+Corregir `WinRM no confirmó la conexión` cuando PowerShell 5.1 devuelve el booleano serializado (array/objeto/string) en lugar de `true` plano.
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: `isConfirmedTrue` acepta `true`, `"true"`, arrays y `{ value: true }`; si no coincide, el error incluye la respuesta JSON recibida (recortada, sin credenciales) para diagnóstico.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Diagnóstico del fallo "Comprobar conexión" WinRM
+
+### Objetivo
+
+Exponer el motivo real del fallo de comprobación de conexión y usar `powershell.exe` por defecto en Windows (antes `pwsh`, ausente en Windows Server).
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: `powershellBin` por defecto `powershell.exe` en `win32`, `pwsh` en otros; `POWERSHELL_BIN` sigue teniendo prioridad.
+- `backend/src/services/infrastructure-service.ts`: `checkServerConnection` registra en consola `Fallo al comprobar conexión (<conector>) con <host>: <detalle>` (sin secretos) y mantiene el mensaje genérico en la UI.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — PostgreSQL embebido reutilizable entre reinicios (fix initdb repetido)
+
+### Objetivo
+
+Evitar que al reiniciar la app con Postgres embebido se ejecute `initdb` otra vez (fallaba con “directory exists but is not empty”), que la contraseña cambiara en cada arranque y que `CREATE DATABASE` fallara si ya existía.
+
+### Archivos involucrados
+
+- `backend/src/runtime/embedded-postgres.ts`: detecta clúster inicializado por `PG_VERSION` y solo ejecuta `initdb` la primera vez; persiste la contraseña en `postgres-password` (0600) y la reutiliza; crea la base `infraops` solo si no existe; mensaje claro si el directorio de datos quedó incompleto.
+
+### Resultado y validación
+
+- Prueba local de reinicio: dos arranques consecutivos de `startEmbeddedPostgres()` con el mismo directorio se conectan (`start #1` y `start #2` con `SELECT 1`), incluyendo `stop()` entre ambos.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Windows: evitar chmod de `embedded-postgres` en `Program Files`
+
+### Objetivo
+
+Corregir `EPERM: operation not permitted, chmod ... postgres.exe` al ejecutar InfraOps con un usuario estándar desde `C:\Program Files\InfraOps`.
+
+### Causa
+
+`embedded-postgres` llama `fs.chmod` sobre sus binarios al iniciar; en Windows no es necesario y un usuario estándar no tiene permiso de modificar archivos en Program Files.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: tras `pnpm deploy`, parchea `node_modules/embedded-postgres/dist/index.js` añadiendo `process.platform !== "win32"` a la condición del `chmod`; registra si el patrón existe antes de parchear.
+
+### Resultado y validación
+
+- Empaquetado regenerado y parche verificado en `installer/runtime/backend/node_modules/embedded-postgres/dist/index.js` línea 72.
+- Alternativa inmediata en instalaciones existentes: `icacls` con Modify solo sobre `backend\node_modules\@embedded-postgres` para el usuario estándar.
+- Pendiente: prueba real en Windows Server.
+
+## Avance — 2026-12-26 — Runtime Windows con `node-linker=hoisted` (fix `exit-hook` tras robocopy)
+
+### Objetivo
+
+Evitar que la copia con robocopy rompa las dependencias transitivas de pnpm (junctions `.pnpm`) al instalar en Windows Server.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: `pnpm deploy` ahora con `--config.node-linker=hoisted` (dependencias planas sin symlinks/junctions; `exit-hook` en el nivel superior).
+- `installer/install.ps1`: copia con robocopy (commit anterior `b0cf182`).
+
+### Resultado y validación
+
+- Runtime hoisted copiado con robocopy a una carpeta temporal y arrancado desde la copia: `GET /api/setup` responde 200 `{"installed":false,...}`.
+- `node_modules/.pnpm` vacío, `exit-hook` presente en `backend/node_modules`. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Preparación de instalación para Windows Server
+
+### Objetivo
+
+Dejar listos los instaladores para probar en Windows Server (incluido Server Core) y documentar el procedimiento.
+
+### Archivos involucrados
+
+- `installer/install.ps1`: escribe `infraops.env` en ambos modos (NODE_ENV=development para poder abrir el asistente HTTP antes del certificado, PORT=3000, BIND_HOST=0.0.0.0; `INFRAOPS_RUNTIME_DIR` en global), omite el acceso directo si no hay escritorio (Server Core) y muestra la URL para acceso por LAN.
+- `installer/install.sh`: escribe `infraops.env` en ambos modos con `NODE_ENV=development` y `BIND_HOST=0.0.0.0` (antes el modo usuario dependía de variables pasadas a mano y el global fallaba en el primer arranque por `NODE_ENV=production` sin certificado).
+- `installer/runtime/` regenerado en Windows con `pnpm deploy` (incluye binarios `embedded-postgres` windows-x64).
+
+### Resultado y validación
+
+- `install.ps1` validado sintácticamente con el parser de PowerShell (0 errores).
+- Runtime de Windows contiene `start.bat`, `backend/dist`, `frontend/dist` y dependencias `windows-x64`. Pendiente: prueba real en Windows Server.
+
+## Avance — 2026-12-26 — Prueba Linux superada, Windows pendiente y nuevo plan de herramientas MCP
+
+### Objetivo
+
+Registrar que la instalación en Linux (Ubuntu Server) quedó validada, dejar pendiente Windows (cliente y Windows Server), y planificar la siguiente etapa de capacidades MCP + permisos por rol.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: estado actualizado, prueba Linux marcada como superada, Windows/Windows Server y Debian pendientes, sección de pruebas de instalación.
+- `docs/guias/GUIA_INSTALACION.md`: alcance de Windows Server (PowerShell 5.1+, Server Core sin GUI) y checklist de validación actualizado.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (nuevo, plan futuro): herramientas MCP de diagnóstico (puertos, procesos, discos, usuarios, logs, red), archivos/carpetas y carpetas compartidas con permisos, y gestión de permisos en **dos niveles**: por rol (matriz editable) y por usuario (override: agregar/quitar/restablecer), con resolución usuario > rol > defecto.
+
+### Resultado
+
+- Linux (Ubuntu Server): prueba de instalación por usuario con base externa, asistente por LAN, HTTPS autofirmado y login local — **superada**.
+- Windows 10/11 y **Windows Server** (incluido Server Core): contemplado por diseño, pendiente de prueba real.
+- Nuevo plan propuesto para después de cerrar el instalador. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Fase 6: login local habilitado para instalaciones del asistente
+
+### Objetivo
+
+Permitir que el administrador creado en el asistente pueda iniciar sesión con correo y contraseña en la instalación (antes solo aparecía el aviso de OIDC).
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: `localAuthEnabled` se activa automáticamente cuando existe `runtimeConfig.admin` (administrador del asistente); en `production` se exige OIDC solo si no hay administrador local del asistente.
+- `backend/src/services/authentication-service.ts`, `backend/src/middleware/authentication.ts`, `backend/src/services/infrastructure-service.ts`: el filtro que rechaza usuarios locales en producción no aplica a instalaciones creadas por el asistente (`config.installed`).
+- `frontend/src/pages/Login.tsx`: muestra el formulario local cuando `providers.local` está activo y oculta el aviso de OIDC; textos neutrales (sin “pruebas”).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Causa raíz del 500 en `/`: dotfiles en la ruta de instalación por usuario
+
+### Objetivo
+
+Corregir el `500 {"error":"Error interno..."}` al abrir `/` cuando la app está instalada bajo una ruta con un segmento que empieza por punto (p. ej. `~/.local/opt/infraops`).
+
+### Causa
+
+`res.sendFile` usa el paquete `send` con `dotfiles: "ignore"` por defecto; al recibir una ruta absoluta con el segmento `.local`, `send` responde `404 Not Found`, que el manejador convertía en 500.
+
+### Archivos involucrados
+
+- `backend/src/app.ts`: `res.sendFile(index.html, { dotfiles: "allow" }, callback)` (la ruta es fija y calculada por el servidor). Se mantiene la resolución robusta de `frontend/dist`.
+
+### Resultado y validación
+
+- Prueba local: ruta absoluta con `.local` sin opción → 500 `Not Found`; con `{ dotfiles: "allow" }` → 200 HTML.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Diagnóstico de frontend no encontrado en runtime instalado
+
+### Objetivo
+
+Hacer robusta la resolución del directorio `frontend/dist` en runtime y registrar qué petición provoca errores 500.
+
+### Archivos involucrados
+
+- `backend/src/app.ts`: `publicDirectory` se elige probando varios candidatos (`../../frontend/dist`, `../frontend/dist`, `process.cwd()/frontend/dist`, `../frontend/dist`) hasta encontrar `index.html`; se exporta.
+- `backend/src/start.ts`: registra la ruta de frontend resuelta al arrancar.
+- `backend/src/middleware/error-handler.ts`: el log incluye método y ruta (`Error no controlado en GET /...: mensaje`).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Fase 6: corrección del modo base de datos externa
+
+### Objetivo
+
+Corregir el arranque instalado con base de datos **externa** (URL de PostgreSQL), que no aplicaba migraciones ni creaba el administrador inicial.
+
+### Archivos involucrados
+
+- `backend/src/index.ts`: `startNormalMode` resuelve la URL (embebida o externa), ejecuta `runMigrations` y `createInitialAdmin` en ambos modos; el admin se crea solo si no existe (`upsert` con `update: {}`).
+- `backend/src/setup/setup-app.ts`: valida que la URL externa empiece por `postgresql://` o `postgres://`.
+- `backend/src/config.ts`: prioridad de variables de entorno con `trim() ||` (evita que un valor vacío anule la configuración de runtime); validación de URL de BD solo para modo externo.
+- `backend/src/middleware/error-handler.ts`: registra `Error no controlado: <mensaje>` en consola.
+- `backend/src/app.ts` y `contracts/src/index.ts`: rutas SPA `/configuracion/:section` y `safeReturnPath`.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+- Prueba local de punta a punta con PostgreSQL temporal como base externa: `/healthz` 200, `GET /` 200 (`text/html`), login local 200 (migraciones y admin aplicados al arrancar).
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Fase 6: asistente accesible por LAN durante la instalación
+
+### Objetivo
+
+Permitir abrir el asistente de instalación desde otro equipo (p. ej. Windows hacia la IP `192.168.243.130` de la VM) sin relajar la seguridad una vez instalado.
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: la restricción de HTTP a localhost se aplica solo cuando `installed` es `true`.
+- `backend/src/setup/setup-app.ts`: `startSetupServer` escucha en `config.bindHost`; al completar el asistente se exige HTTPS para `publicUrl` cuando el host no es loopback.
+- `backend/src/setup/wizard-page.ts`: texto de ayuda actualizado (HTTP solo en localhost; acceso remoto con HTTPS).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+- Runtime empaquetado arranca con `BIND_HOST=0.0.0.0` y `PUBLIC_URL=http://192.168.243.130:3125` en modo instalación y responde `GET /api/setup` 200.
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Fase 6: corrección del empaquetado del runtime (pnpm deploy)
+
+### Objetivo
+
+Corregir el empaquetado del runtime portable, que fallaba al iniciar con `Cannot find package 'exit-hook'` porque la copia manual de `node_modules` no preservaba la estructura de symlinks de pnpm (`.pnpm`).
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: reescrito para usar `pnpm --filter @infraops/backend deploy installer/runtime/backend`, que genera un backend autocontenido con todas las dependencias transitivas. Copia `frontend/dist` a `installer/runtime/frontend/dist` y genera `start.sh`/`start.bat` en la raíz del runtime.
+- `.gitignore`: agregado `installer/runtime/` (es generado).
+- `installer/runtime/*`: retirados del índice de Git (`git rm --cached`).
+
+### Resultado y validación
+- `node installer/package-runtime.js` genera `runtime/backend/` (con `dist`, `prisma`, `node_modules` con `embedded-postgres` y `exit-hook`), `runtime/frontend/dist/`, `runtime/start.sh` y `runtime/start.bat`.
+- El runtime empaquetado arranca en modo instalación y `GET /api/setup` responde `{"installed":false,...}`.
+- Pendiente: probar el instalador completo en Ubuntu Server (reempaquetar con `pnpm deploy`).
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 6 (instaladores nativos por SO)
+
+### Objetivo
+
+Crear los instaladores nativos para Windows y Linux (Ubuntu Server / Debian Server) que permitan a un usuario sin conocimientos de servidores instalar InfraOps sin tocar archivos de configuración ni la terminal.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js` (nuevo): script de empaquetado del runtime portable. Copia `backend/dist`, `frontend/dist`, `contracts/dist`, `node_modules` y crea `start.bat` (Windows) y `start.sh` (Linux).
+- `installer/runtime/` (generado): carpeta con el runtime portable listo para distribuir.
+- `installer/install.ps1` (nuevo): script de PowerShell para Windows. Pregunta modo de instalación (global/usuario), ruta de instalación (con opción "Examinar" implícita via parámetro), copia el runtime, crea acceso directo en Escritorio y opcionalmente lanza la app.
+- `installer/install.sh` (nuevo): script de Bash para Linux (Ubuntu/Debian). Equivalente al de PowerShell: crea directorios, copia runtime, configura `INFRAOPS_RUNTIME_DIR` en instalaciones globales, crea acceso directo en Escritorio y opcionalmente lanza la app.
+- `docs/guias/GUIA_INSTALACION.md`: actualizada con la sección de pendiente para el instalador (ruta + Examinar, tecnología del instalador).
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm test`: 33 pruebas aprobadas, 0 fallidas, 3 omitidas por diseño.
+- `backend build` y `frontend build`: compilan correctamente con TypeScript estricto.
+- El runtime portable incluye launchers para Windows y Linux, archivo de entorno de ejemplo y todos los módulos necesarios.
+- Sin secretos registrados.
+
+### Pendiente para validación del usuario
+
+- Probar `installer/install.ps1` en Windows (instalación global y por usuario).
+- Probar `installer/install.sh` en Ubuntu Server / Debian Server (instalación global y por usuario).
+- Verificar que el asistente web se abre en `http://localhost:3000` tras la instalación.
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 5 (Postgres embebido + migraciones automáticas)
+
+### Objetivo
+
+Implementar la página de gestión de certificados, la página de gestión de permisos por rol y el control de vistas basado en permisos, todo accesible solo por el admin de la aplicación.
+
+### Archivos involucrados
+
+- `backend/src/middleware/permission.ts` (nuevo): `requirePermission(permission)` middleware, falla cerrado con 403.
+- `backend/src/controllers/settings-controller.ts` (nuevo): endpoints `GET/POST /api/settings/certificates` y `GET/POST /api/settings/permissions`. Validación criptográfica del par cert+clave (firma/verificación SHA256), almacenamiento con permisos 0600, auditoría, rate limiting, protección contra auto-bloqueo de permisos críticos.
+- `backend/src/controllers/index.ts`: exporta `registerSettingsController`.
+- `backend/src/app.ts`: registra `registerSettingsController`.
+- `contracts/src/index.ts`: agrega `settings:manage` y `permissions:manage` a permisos por defecto de `admin`.
+- `frontend/src/routes/Router.tsx`: agrega ítem "Configuración" y rutas `/configuracion`, `/configuracion/certificados`, `/configuracion/permisos`.
+- `frontend/src/routes/settings.tsx` (nuevo): rutas de configuración.
+- `frontend/src/pages/CertificatesPage.tsx` (nuevo): estado del cert + formulario cert/clave con react-hook-form + Zod.
+- `frontend/src/pages/PermissionsPage.tsx` (nuevo): tabla de usuarios con checkboxes por permiso.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm test`: 33 pruebas aprobadas, 0 fallidas, 3 omitidas por diseño.
+- Solo admin con `settings:manage` accede a certificados; solo usuarios con `permissions:manage` acceden a permisos.
+- Las vistas y menús se ocultan por defecto; solo se muestran si el rol tiene el permiso asociado.
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Instalador "sin código": ubicaciones de instalación (investigación y decisión)
+
+### Objetivo
+
+Investigar y decidir dónde se instala InfraOps y dónde guarda sus datos en cada sistema operativo, para dos modelos (global y por usuario), garantizando independencia del idioma del sistema.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_INSTALACION.md` (nuevo): matriz de ubicaciones (global/por usuario × Linux/Windows/macOS), elevación (sudo/UAC) e independencia del idioma.
+- `backend/src/runtime/runtime-dir.ts`: resuelve el directorio de datos por usuario según XDG (`~/.local/share/infraops`), `~/Library/Application Support/InfraOps` (macOS) y `%LOCALAPPDATA%\InfraOps` (Windows); `INFRAOPS_RUNTIME_DIR` sigue teniendo prioridad (lo fija el instalador en instalaciones globales).
+- `backend/test/runtime-dir.test.mjs` (nuevo): prueba la resolución por plataforma y `XDG_DATA_HOME`.
+
+### Resultado y decisión
+
+- Instalación global: binarios en `/opt/infraops` (Linux), `%ProgramFiles%\InfraOps` (Windows), `/Applications/InfraOps.app` (macOS); datos en `/var/opt/infraops`, `%ProgramData%\InfraOps` y `/Library/Application Support/InfraOps`.
+- Instalación por usuario: sin permisos, siguiendo XDG / `%LOCALAPPDATA%` / `~/Library/Application Support`.
+- Las rutas salen de variables de entorno y convenciones (FHS, XDG, Known Folders), no de nombres traducidos: independientes del idioma.
+- El instalador (Fase 6) fijará `INFRAOPS_RUNTIME_DIR` en instalaciones globales. Sin secretos registrados.
+- Validación: `pnpm lint` sin errores; `pnpm test` aprueba 33 pruebas, 0 fallidas y 4 omitidas por diseño.
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 3 (asistente de instalación web)
+
+### Objetivo
+
+Añadir el modo instalación: cuando la app no está configurada arranca un asistente web en `http://127.0.0.1` que recoge tipo de instalación (Docker/sin Docker), base de datos (local/externa + URL), URL pública y administrador inicial; genera un certificado autofirmado y persiste la configuración marcando `installed`.
+
+### Archivos involucrados
+
+- `backend/src/runtime/runtime-config.ts`: esquema ampliado (`deployment`, `database`, `publicUrl`, `tls`, `admin`) y `updateRuntimeConfig`.
+- `backend/src/runtime/tls.ts` (nuevo): certificado autofirmado con `selfsigned` (sin OpenSSL) y guardado en el directorio runtime (clave 0600).
+- `backend/src/setup/` (nuevo): `setup-app.ts` (asistente + `/api/setup`), `wizard-page.ts` (página HTML autocontenida), `index.ts`.
+- `backend/src/config.ts`: `databaseUrl`, `publicUrl` y rutas de certificado se resuelven desde la configuración de runtime; `installed`.
+- `backend/src/index.ts`: despacha a modo instalación (`setup`) o modo normal (`start.ts`); `backend/src/start.ts` (nuevo) conserva el arranque normal.
+- `backend/package.json` y `pnpm-lock.yaml`: dependencias `selfsigned` y `@types/selfsigned`.
+- `backend/test/setup.test.mjs` (nuevo): 5 pruebas del asistente.
+
+### Resultado y validación
+
+- `pnpm lint` sin errores; `pnpm test` aprueba 32 pruebas, 0 fallidas y 3 omitidas por diseño (con `OPENSSL_BIN` apuntando al OpenSSL de Git, igual que en CI).
+- El asistente valida con Zod, verifica la URL externa, hashea la contraseña con bcrypt (sin guardar texto plano) y persiste con permisos restrictivos. Sin secretos registrados.
+- Estado: Fase 3 completada; Fase 4 (página «Configuración → Certificados») pendiente. La creación real del admin y las migraciones quedan para la fase 5 (arranque normal tras reinicio).
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 2 (configuración de ejecución + secretos)
+
+### Objetivo
+
+Crear la capa de configuración de ejecución del instalador: un `config.json` persistente en el directorio runtime con secretos autogenerados en el primer arranque, sin depender de `.env` ni de Docker.
+
+### Archivos involucrados
+
+- `backend/src/runtime/runtime-dir.ts` (nuevo): resuelve el directorio runtime (`~/.infraops`, `%APPDATA%\InfraOps` o `INFRAOPS_RUNTIME_DIR`).
+- `backend/src/runtime/runtime-config.ts` (nuevo): carga/valida `config.json` (Zod), genera y persiste `SESSION_SECRET` y `CREDENTIAL_ENCRYPTION_KEY` cuando faltan (prioridad: entorno → archivo → generación).
+- `backend/src/runtime/index.ts` (nuevo): barril del módulo.
+- `backend/src/config.ts`: `SESSION_SECRET` y `CREDENTIAL_ENCRYPTION_KEY` ahora se resuelven desde `loadRuntimeConfig()` en lugar de `required()` / `?? ""`.
+- `backend/test/runtime-config.test.mjs` (nuevo): 6 pruebas (generación, persistencia, idempotencia, prioridad de entorno, permisos POSIX, archivos inválidos).
+
+### Resultado y validación
+
+- `pnpm lint` sin errores; `pnpm test` aprueba 27 pruebas, 0 fallidas y 3 omitidas por diseño (con `OPENSSL_BIN` apuntando al OpenSSL de Git, igual que en CI).
+- El arranque es idempotente: no regenera secretos existentes y no escribe si provienen del entorno. Sin secretos registrados.
+- Estado: Fase 2 completada; Fase 3 (asistente de instalación web) pendiente.
+
 ## Avance — 2026-12-25 — UI modular: Lote 6 (validación y cierre)
 
 ### Objetivo

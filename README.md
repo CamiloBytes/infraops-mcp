@@ -6,7 +6,7 @@ Root y Admin con alcance general pueden registrar cuentas desde **AWS y Azure �
 
 Servidor MCP instalable por empresa para consultar servidores Linux y Windows y solicitar operaciones controladas sobre servicios. Incluye panel web, inicio de sesión SSO OIDC, cuentas locales solo para desarrollo/pruebas y API GraphQL.
 
-El [manual de usuario](docs/guias/MANUAL_USUARIO.md) explica el acceso, el cambio de contraseña local, los servidores, las aprobaciones y los tokens MCP.
+El [manual de usuario](docs/guias/MANUAL_USUARIO.md) explica el acceso, el cambio de contraseña local, los servidores, las aprobaciones y los tokens MCP. La [guía de permisos](docs/guias/GUIA_PERMISOS.md) explica los roles, las excepciones por rol y por usuario, el alcance y las protecciones de los permisos críticos.
 
 El detalle de un servidor Linux con SSH ofrece una terminal web a Root y Admin con permiso `servers:terminal` y alcance sobre el host. Primero se confirma **Comprobar conexión** y luego se abre **Terminal del servidor**. La conexión usa las credenciales SSH y la huella verificadas del inventario; la apertura y el cierre se auditan sin guardar lo escrito ni la salida. El canal WebSocket comparte el origen y la sesión del panel. En desarrollo, Vite reenvía `/api/terminal` al backend; en producción, el proxy HTTPS debe permitir el upgrade de WebSocket.
 

@@ -9,7 +9,7 @@ export function requireAuthentication(repository: InfrastructureRepository) {
       const id = request.session.userId;
       if (!id) { response.status(401).json({ error: "Inicia sesión para continuar" }); return; }
       const user = await repository.getUserById(id);
-      if (!user || (config.env === "production" && user.provider !== "oidc")) {
+      if (!user || (config.env === "production" && !config.installed && user.provider !== "oidc")) {
         request.session.destroy(() => undefined);
         response.status(401).json({ error: "La sesión ya no es válida" });
         return;

@@ -27,18 +27,17 @@ export function Login({ providers, error, onLogin, returnTo, saving }: { returnT
           <p className="mb-5 text-sm text-muted">Usa la cuenta corporativa de tu empresa.</p>
           {providers.sso
             ? <a className={cx(button.primary, "w-full")} href={`/auth/oidc?returnTo=${encodeURIComponent(returnTo)}`}>Continuar con SSO corporativo</a>
-            : <p className="text-[11px] text-muted">Configura el cliente OIDC para activar SSO.</p>}
+            : !providers.local && <p className="text-[11px] text-muted">Configura el cliente OIDC para activar SSO.</p>}
           {providers.local && <>
-            <div className="my-5 flex items-center gap-3 text-[9px] whitespace-nowrap text-muted"><span className="h-px flex-1 bg-line" />o entra con una cuenta de pruebas<span className="h-px flex-1 bg-line" /></div>
-            <form className="grid gap-3" onSubmit={handleSubmit(onLogin)}>
+            {providers.sso && <div className="my-5 flex items-center gap-3 text-[9px] whitespace-nowrap text-muted"><span className="h-px flex-1 bg-line" />o entra con tu cuenta local<span className="h-px flex-1 bg-line" /></div>}
+            <form className={cx("grid gap-3", !providers.sso && "mt-5")} onSubmit={handleSubmit(onLogin)}>
               <Field label="Correo electrónico" error={errors.email?.message}>
-                <Input type="email" autoComplete="username" placeholder="root@infraops.test" {...register("email")} />
+                <Input type="email" autoComplete="username" placeholder="admin@ejemplo.com" {...register("email")} />
               </Field>
-              <Field label="Contraseña de pruebas" error={errors.password?.message}>
+              <Field label="Contraseña" error={errors.password?.message}>
                 <Input type="password" autoComplete="current-password" {...register("password")} />
               </Field>
-              <Button variant="dark" type="submit" disabled={saving}>Iniciar sesión local</Button>
-              <p className="m-0 text-[9px] leading-relaxed text-muted">Perfiles de prueba: root, admin, operator y reader. Contraseña definida por LOCAL_TEST_PASSWORD.</p>
+              <Button variant="dark" type="submit" disabled={saving}>Iniciar sesión</Button>
             </form>
           </>}
           {error && <p className="mt-3 text-[11px] text-[#a34435]" role="alert">{error}</p>}

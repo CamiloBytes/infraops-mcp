@@ -4,6 +4,7 @@ dist/
 .local/
 certs/
 backend/src/generated/prisma/
+installer/runtime/
 *.log
 .DS_Store
 PLAN_*.md

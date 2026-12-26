@@ -13,10 +13,23 @@ export { adminCommandIds } from "./server-connector.js";
 export type {
   AdminCommandId,
   ConnectorRegistry,
+  DiskUsageEntry,
+  ListeningPort,
+  NetworkInfo,
+  NetworkInterfaceInfo,
+  PortProcessInfo,
+  ProcessInfo,
+  ProcessQuery,
+  ProcessSort,
   RemoteFileSummary,
   ServerAdminConnector,
   ServerConnector,
+  ServerDiagnosticsConnector,
   ServerTerminalConnector,
+  SystemAccounts,
+  SystemGroup,
+  SystemInfo,
+  SystemUser,
   TerminalHandle,
 } from "./server-connector.js";
 

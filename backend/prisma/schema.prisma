@@ -194,3 +194,11 @@ model CloudActionRequest {
   @@index([status, createdAt])
   @@map("cloud_action_requests")
 }
+
+model RolePermission {
+  role      UserRole @id
+  overrides Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("role_permissions")
+}

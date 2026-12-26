@@ -2,6 +2,7 @@ import express, { type RequestHandler } from "express";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { createYoga } from "graphql-yoga";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
@@ -9,14 +10,23 @@ import { PrismaCloudConnectionRepository, PrismaCloudRepository, infrastructureR
 import { createSessionMiddleware, errorHandler, noStore, notFound, originCheck, rateLimit, requireAuthentication, securityHeaders } from "./middleware/index.js";
 import { AuthenticationService, CloudConnectionService, CloudService, InfrastructureService } from "./services/index.js";
 import { connectors } from "./connectors/index.js";
-import { registerAuthController, registerMcpController } from "./controllers/index.js";
+import { registerAuthController, registerMcpController, registerSettingsController } from "./controllers/index.js";
 import { createInfraGraphqlSchema } from "./graphql/schema.js";
 import { graphqlUserContext } from "./graphql/context.js";
 import type { ConnectorRegistry, InfrastructureRepository } from "./interfaces/index.js";
 import { createCloudProviders } from "./cloud/index.js";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
-const publicDirectory = path.resolve(currentDirectory, "../../frontend/dist");
+// En desarrollo el frontend está en `<repo>/frontend/dist`; en el runtime instalado
+// en `<instalacion>/frontend/dist`. Probamos candidatos y usamos el que tenga index.html.
+const publicDirectoryCandidates = [
+  path.resolve(currentDirectory, "../../frontend/dist"),
+  path.resolve(currentDirectory, "../frontend/dist"),
+  path.resolve(process.cwd(), "frontend/dist"),
+  path.resolve(process.cwd(), "../frontend/dist"),
+];
+export const publicDirectory = publicDirectoryCandidates.find((candidate) => existsSync(path.join(candidate, "index.html")))
+  ?? publicDirectoryCandidates[0]!;
 const PgSession = connectPgSimple(session);
 
 export { createSessionMiddleware };
@@ -68,11 +78,15 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   const router = express.Router();
   registerAuthController(router, repository, authentication);
   registerMcpController(router, authentication, infrastructure, cloud);
+  registerSettingsController(router, repository, authentication);
   app.use(router);
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
-  app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/acceso-mcp"], noStore, (request, response, next) => {
+  app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {
     if (!request.accepts("html") || (typeof request.params.id === "string" && path.extname(request.params.id))) { next(); return; }
-    response.sendFile(path.join(publicDirectory, "index.html"), (error) => {
+    // dotfiles: "allow" es necesario porque en Linux/las rutas por usuario pueden
+    // incluir segmentos con punto (p. ej. ~/.local/opt/infraops). La ruta es fija y
+    // calculada por el servidor, no proviene del usuario.
+    response.sendFile(path.join(publicDirectory, "index.html"), { dotfiles: "allow" }, (error) => {
       if (error) next(error);
     });
   });

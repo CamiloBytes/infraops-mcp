@@ -201,7 +201,9 @@ export class InfrastructureService {
     try {
       await this.connectors[server.connector].checkConnection(server, this.credentials(server.credentialCiphertext));
       result = { connected: true, message: "Conexión confirmada" };
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al comprobar conexión (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       result = { connected: false, message: "No se pudo confirmar la conexión. Revisa la configuración del servidor y las credenciales." };
     }
     await this.repository.addAudit(user.id, "server.connection.checked", "server", server.id, { connected: result.connected });
@@ -210,7 +212,7 @@ export class InfrastructureService {
 
   async authorizeTerminalConnection(userId: string, serverId: string): Promise<{ allowed: true; user: User } | { allowed: false; status: 401 | 403 }> {
     const user = await this.repository.getUserById(userId);
-    if (!user || (config.env === "production" && user.provider !== "oidc")) return { allowed: false, status: 401 };
+    if (!user || (config.env === "production" && !config.installed && user.provider !== "oidc")) return { allowed: false, status: 401 };
     if ((user.role !== "root" && user.role !== "admin") || !can(user, "servers:terminal") || !can(user, "servers:read") || !can(user, "servers:connect") || !canAccessServer(user, serverId)) {
       await this.repository.addAudit(user.id, "server.terminal.denied", "server", serverId, { reason: "permission" });
       return { allowed: false, status: 403 };
@@ -261,7 +263,9 @@ export class InfrastructureService {
     const server = await this.authorizedServer(user, serverId, "servers:health");
     try {
       return await this.connectors[server.connector].health(server, this.credentials(server.credentialCiphertext));
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al consultar salud (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       throw new ConnectorError("No se pudo consultar la salud del servidor");
     }
   }
@@ -270,7 +274,9 @@ export class InfrastructureService {
     const server = await this.authorizedServer(user, serverId, "services:read");
     try {
       return await this.connectors[server.connector].listServices(server, this.credentials(server.credentialCiphertext));
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al consultar servicios (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       throw new ConnectorError("No se pudieron consultar los servicios");
     }
   }

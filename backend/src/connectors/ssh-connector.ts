@@ -2,12 +2,48 @@ import { createHash, randomUUID } from "node:crypto";
 import { Client, type ConnectConfig, type FileEntryWithStats, type SFTPWrapper, type Stats } from "ssh2";
 import { StringDecoder } from "node:string_decoder";
 import type { HealthSnapshot, ServerCredentials, ServerRecord, ServiceAction, ServiceInfo } from "../types/domain.js";
-import type { AdminCommandId, RemoteFileSummary, ServerAdminConnector, ServerConnector, ServerTerminalConnector, TerminalHandle } from "../interfaces/server-connector.js";
+import type { AdminCommandId, DiskUsageEntry, ListeningPort, NetworkInfo, PortProcessInfo, ProcessInfo, ProcessQuery, RemoteFileSummary, ServerAdminConnector, ServerConnector, ServerDiagnosticsConnector, ServerTerminalConnector, SystemAccounts, SystemInfo, TerminalHandle } from "../interfaces/server-connector.js";
+import {
+  applyProcessQuery,
+  normalizeProcessQuery,
+  parseDiskUsage,
+  parseListeningPorts,
+  parseNetworkInfo,
+  parseProcessDetail,
+  parseProcessList,
+  parseSystemAccounts,
+  parseSystemInfo,
+  validatePort,
+} from "./diagnostic-parsers.js";
 
 const FILE_ROOT = "/var/www/infraops-demo";
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_LISTED_FILES = 100;
 const safeFileName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const diagnosticCommands = {
+  systemInfo: [
+    "printf '%s\\n' '--INFRAOPS-HOST--'",
+    "hostname",
+    "printf '%s\\n' '--INFRAOPS-OS--'",
+    ". /etc/os-release 2>/dev/null; printf '%s\\n' \"${PRETTY_NAME:-Linux}\"",
+    "printf '%s\\n' '--INFRAOPS-KERNEL--'",
+    "uname -sr",
+    "printf '%s\\n' '--INFRAOPS-ARCH--'",
+    "uname -m",
+    "printf '%s\\n' '--INFRAOPS-UPTIME--'",
+    "uptime -p 2>/dev/null || uptime",
+    "printf '%s\\n' '--INFRAOPS-LOAD--'",
+    "awk '{print $1 \", \" $2 \", \" $3}' /proc/loadavg",
+    "printf '%s\\n' '--INFRAOPS-CPUS--'",
+    "nproc 2>/dev/null || getconf _NPROCESSORS_ONLN",
+    "printf '%s\\n' '--INFRAOPS-MEMORY--'",
+    "free -m 2>/dev/null | awk 'NR==2 {printf \"%s/%s MiB\", $3, $2}'",
+  ].join("; "),
+  listeningPorts: "ss -tlnpH | head -n 200",
+  diskUsage: "df -hP -x tmpfs -x devtmpfs -x squashfs | head -n 200",
+  systemUsers: "printf '%s\\n' '--INFRAOPS-USERS--'; getent passwd | cut -d: -f1,3,6,7 | head -n 200; printf '%s\\n' '--INFRAOPS-GROUPS--'; getent group | cut -d: -f1,3 | head -n 200",
+  networkInfo: "printf '%s\\n' '--INFRAOPS-INTERFACES--'; ip -o addr show; printf '%s\\n' '--INFRAOPS-ROUTES--'; ip route show 2>/dev/null | head -n 100; printf '%s\\n' '--INFRAOPS-DNS--'; cat /etc/resolv.conf 2>/dev/null",
+} as const;
 const adminCommands: Record<AdminCommandId, string> = {
   hostname: "hostname",
   uptime: "uptime",
@@ -200,7 +236,7 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector {
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector {
   openTerminal(server: ServerRecord, credentials: ServerCredentials, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
     return new Promise((resolve, reject) => {
       const client = new Client();
@@ -273,6 +309,69 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new Error("Nombre de servicio no válido");
     await runSsh(server, credentials, `sudo -n systemctl ${action} -- ${serviceName}`);
     return `${action} solicitado para ${serviceName}`;
+  }
+
+  async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {
+    return parseSystemInfo(await runSsh(server, credentials, diagnosticCommands.systemInfo));
+  }
+
+  async listeningPorts(server: ServerRecord, credentials: ServerCredentials): Promise<ListeningPort[]> {
+    return parseListeningPorts(await runSsh(server, credentials, diagnosticCommands.listeningPorts));
+  }
+
+  async processByPort(server: ServerRecord, credentials: ServerCredentials, port: number): Promise<PortProcessInfo | null> {
+    const validPort = validatePort(port);
+    const ports = parseListeningPorts(await runSsh(server, credentials, `ss -tlnpH "sport = :${validPort}" | head -n 20`));
+    const entry = ports.find((item) => item.port === validPort);
+    if (!entry) return null;
+    if (entry.pid === null) {
+      return {
+        port: validPort,
+        protocol: "tcp",
+        address: entry.address,
+        process: entry.process,
+        pid: null,
+        user: null,
+        command: null,
+        workingDirectory: null,
+      };
+    }
+    const detail = parseProcessDetail(await runSsh(
+      server,
+      credentials,
+      `ps -o user=,args= -p ${entry.pid}; printf '\\n--INFRAOPS-CWD--\\n'; readlink /proc/${entry.pid}/cwd 2>/dev/null || true`,
+    ));
+    return {
+      port: validPort,
+      protocol: "tcp",
+      address: entry.address,
+      process: entry.process,
+      pid: entry.pid,
+      ...detail,
+    };
+  }
+
+  async listProcesses(server: ServerRecord, credentials: ServerCredentials, options: ProcessQuery = {}): Promise<ProcessInfo[]> {
+    const query = normalizeProcessQuery(options);
+    const sortFlag = query.sortBy === "memory" ? "-rss" : "-pcpu";
+    const raw = await runSsh(
+      server,
+      credentials,
+      `ps -eo user=,pid=,pcpu=,pmem=,rss=,comm=,args= --sort=${sortFlag} | head -n 200`,
+    );
+    return applyProcessQuery(parseProcessList(raw), query);
+  }
+
+  async diskUsage(server: ServerRecord, credentials: ServerCredentials): Promise<DiskUsageEntry[]> {
+    return parseDiskUsage(await runSsh(server, credentials, diagnosticCommands.diskUsage));
+  }
+
+  async systemUsers(server: ServerRecord, credentials: ServerCredentials): Promise<SystemAccounts> {
+    return parseSystemAccounts(await runSsh(server, credentials, diagnosticCommands.systemUsers));
+  }
+
+  async networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
+    return parseNetworkInfo(await runSsh(server, credentials, diagnosticCommands.networkInfo));
   }
 
   runAdminCommand(server: ServerRecord, credentials: ServerCredentials, command: AdminCommandId): Promise<string> {
