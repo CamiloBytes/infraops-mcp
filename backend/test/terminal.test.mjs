@@ -17,7 +17,7 @@ Object.assign(process.env, {
   CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
 });
 
-const { createSessionMiddleware } = await import("../dist/app.js");
+const { createSessionMiddleware } = await import("../dist/middleware/session.js");
 const { attachTerminalGateway } = await import("../dist/controllers/terminal-controller.js");
 const { InfrastructureService, AccessError } = await import("../dist/services/infrastructure-service.js");
 const { encryptSecret } = await import("../dist/crypto.js");
@@ -59,7 +59,7 @@ test("la terminal usa la sesión humana y bloquea origen, rol y alcance", async 
     request.session.save((error) => error ? response.status(500).end() : response.status(204).end());
   });
   const server = createServer(app);
-  const gateway = attachTerminalGateway(server, repository, infrastructure, store);
+  const gateway = attachTerminalGateway(server, infrastructure, store);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = `ws://127.0.0.1:${server.address().port}/api/terminal?serverId=${serverId}`;

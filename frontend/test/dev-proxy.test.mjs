@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { createServer as createViteServer } from "vite";
 
-test("el proxy de desarrollo reenvía API, autenticación, MCP, GraphQL y health", async () => {
+test("el proxy de desarrollo reenvía API, autenticación, MCP, GraphQL, liveness y readiness", async () => {
   const previousBackend = process.env.INFRAOPS_BACKEND_URL;
   const upstream = createHttpServer((request, response) => {
     response.writeHead(200, { "content-type": "text/plain" });
@@ -32,7 +32,7 @@ test("el proxy de desarrollo reenvía API, autenticación, MCP, GraphQL y health
   try {
     await vite.listen();
     const frontendAddress = vite.httpServer.address();
-    for (const path of ["/api/auth/providers", "/auth/oidc", "/mcp", "/graphql", "/healthz"]) {
+    for (const path of ["/api/auth/providers", "/auth/oidc", "/mcp", "/graphql", "/healthz", "/readyz"]) {
       const response = await fetch(`http://127.0.0.1:${frontendAddress.port}${path}`);
       assert.equal(response.status, 200, path);
       assert.equal(await response.text(), path);

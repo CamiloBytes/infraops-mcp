@@ -1,12 +1,22 @@
-import type { CloudAction, CloudActionRequest, CloudActionStatus, CloudConnection, CloudInstance, DiscoveredInstance, User } from "@infraops/contracts";
+import type { CloudAction, CloudActionRequest, CloudActionStatus, CloudConnection, CloudInstance, DiscoveredInstance } from "@infraops/contracts";
 import type { Prisma, CloudInstance as InstanceRow } from "../generated/prisma/client.js";
-import type { CloudRepository } from "../interfaces/cloud-repository.js";
+import type { CloudActionActor, CloudAuditSpec, CloudRepository, CloudRequestFilter } from "../interfaces/cloud-repository.js";
+import type { ServerScope } from "../interfaces/infrastructure-repository.js";
 import { ValidationError } from "../services/infrastructure-service.js";
-import { can } from "../services/authorization-service.js";
 import { prisma } from "./prisma.js";
 
 const relations = { instance: true, requester: { select: { displayName: true } } } satisfies Prisma.CloudActionRequestInclude;
 type RequestRow = Prisma.CloudActionRequestGetPayload<{ include: typeof relations }>;
+
+function auditData(actorId: string, audit: CloudAuditSpec, targetId: string) {
+  return {
+    actorId,
+    eventType: audit.eventType,
+    targetType: audit.targetType,
+    targetId,
+    ...(audit.details ? { details: audit.details } : {}),
+  };
+}
 
 function mapInstance(row: InstanceRow): CloudInstance {
   return { ...row, syncedAt: row.syncedAt.toISOString() };
@@ -23,9 +33,9 @@ function mapRequest(row: RequestRow): CloudActionRequest {
 }
 
 export class PrismaCloudRepository implements CloudRepository {
-  async listInstances(user: User) {
+  async listInstances(scope: ServerScope) {
     const rows = await prisma.cloudInstance.findMany({
-      where: user.allowedServerIds === null ? {} : { id: { in: user.allowedServerIds } }, orderBy: { name: "asc" },
+      where: scope.allowedServerIds === null ? {} : { id: { in: scope.allowedServerIds } }, orderBy: { name: "asc" },
     });
     return rows.map(mapInstance);
   }
@@ -35,7 +45,7 @@ export class PrismaCloudRepository implements CloudRepository {
     return row ? mapInstance(row) : null;
   }
 
-  async importInstance(connection: CloudConnection, instance: DiscoveredInstance, actorId: string) {
+  async importInstance(connection: CloudConnection, instance: DiscoveredInstance, actorId: string, audit: CloudAuditSpec) {
     return prisma.$transaction(async (tx) => {
       // Upsert leaves the assigned ID and connection intact for existing policy and request references.
       const row = await tx.cloudInstance.upsert({
@@ -45,7 +55,7 @@ export class PrismaCloudRepository implements CloudRepository {
         create: { ...instance, connectionId: connection.id, provider: connection.provider, scopeId: connection.scopeId },
         update: { name: instance.name, state: instance.state, os: instance.os, syncedAt: new Date() },
       });
-      await tx.auditEvent.create({ data: { actorId, eventType: "cloud.instance.imported", targetType: "cloud-instance", targetId: row.id } });
+      await tx.auditEvent.create({ data: auditData(actorId, audit, row.id) });
       return mapInstance(row);
     });
   }
@@ -57,11 +67,11 @@ export class PrismaCloudRepository implements CloudRepository {
     return mapInstance(row);
   }
 
-  async createRequest(instanceId: string, action: CloudAction, actor: User) {
+  async createRequest(instanceId: string, action: CloudAction, actor: CloudActionActor, audit: CloudAuditSpec) {
     try {
       return await prisma.$transaction(async (tx) => {
         const row = await tx.cloudActionRequest.create({ data: { instanceId, action, requestedBy: actor.id }, include: relations });
-        await tx.auditEvent.create({ data: { actorId: actor.id, eventType: "cloud.action.requested", targetType: "cloud-action", targetId: row.id, details: { instanceId, action } } });
+        await tx.auditEvent.create({ data: auditData(actor.id, audit, row.id) });
         return mapRequest(row);
       });
     } catch (error) {
@@ -72,10 +82,10 @@ export class PrismaCloudRepository implements CloudRepository {
     }
   }
 
-  async listRequests(user: User) {
+  async listRequests(filter: CloudRequestFilter) {
     const rows = await prisma.cloudActionRequest.findMany({ where: {
-      ...(user.allowedServerIds === null ? {} : { instanceId: { in: user.allowedServerIds } }),
-      ...(can(user, "cloud:approve") ? {} : { requestedBy: user.id }),
+      ...(filter.allowedServerIds === null ? {} : { instanceId: { in: filter.allowedServerIds } }),
+      ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
     }, orderBy: { createdAt: "desc" }, take: 100, include: relations });
     return rows.map(mapRequest);
   }
@@ -85,26 +95,26 @@ export class PrismaCloudRepository implements CloudRepository {
     return row ? mapRequest(row) : null;
   }
 
-  async claimRequest(id: string, actor: User, decision: "executing" | "rejected") {
+  async claimRequest(id: string, actor: CloudActionActor, decision: "executing" | "rejected", audit: CloudAuditSpec) {
     return prisma.$transaction(async (tx) => {
       const changed = await tx.cloudActionRequest.updateMany({ where: {
         id, status: "pending", requestedBy: { not: actor.id },
         ...(actor.allowedServerIds === null ? {} : { instanceId: { in: actor.allowedServerIds } }),
       }, data: { status: decision, approvedBy: actor.id, approvedAt: new Date(), finishedAt: decision === "rejected" ? new Date() : null } });
       if (!changed.count) return null;
-      await tx.auditEvent.create({ data: { actorId: actor.id, eventType: decision === "executing" ? "cloud.action.approved" : "cloud.action.rejected", targetType: "cloud-action", targetId: id } });
+      await tx.auditEvent.create({ data: auditData(actor.id, audit, id) });
       const row = await tx.cloudActionRequest.findUniqueOrThrow({ where: { id }, include: relations });
       return mapRequest(row);
     });
   }
 
-  async finishRequest(id: string, actorId: string, expected: CloudActionStatus[], status: CloudActionStatus, result: string) {
+  async finishRequest(id: string, actorId: string, expected: CloudActionStatus[], status: CloudActionStatus, result: string, audit: CloudAuditSpec) {
     return prisma.$transaction(async (tx) => {
       const changed = await tx.cloudActionRequest.updateMany({ where: { id, status: { in: expected } }, data: {
         status, result, finishedAt: ["succeeded", "failed", "rejected"].includes(status) ? new Date() : null,
       } });
       if (!changed.count) return null;
-      await tx.auditEvent.create({ data: { actorId, eventType: "cloud.action.result", targetType: "cloud-action", targetId: id, details: { status } } });
+      await tx.auditEvent.create({ data: auditData(actorId, audit, id) });
       return mapRequest(await tx.cloudActionRequest.findUniqueOrThrow({ where: { id }, include: relations }));
     });
   }

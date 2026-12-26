@@ -1,10 +1,9 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { PublicServer } from "@infraops/contracts";
 import { ApiError, gql } from "../api";
-import { emptyForm, type ServerForm } from "../organisms/ServerFormModal";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
-import { serverSchema } from "../validation";
+import { emptyForm, serverSchema, type ServerForm } from "../validation";
 
 const query = "query { servers { id name host os connector location port tags credentialConfigured createdAt } }";
 

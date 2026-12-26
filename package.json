@@ -12,6 +12,7 @@
     "dev": "pnpm --filter @infraops/contracts build && pnpm -r --parallel --filter @infraops/backend --filter @infraops/frontend dev",
     "build": "pnpm --filter @infraops/contracts build && pnpm --filter @infraops/backend build && pnpm --filter @infraops/frontend build",
     "start": "node backend/dist/index.js",
+    "lint": "eslint .",
     "test": "pnpm run build && node --test backend/test/*.test.mjs frontend/test/*.test.mjs",
     "typecheck": "pnpm --filter @infraops/contracts build && pnpm db:generate && pnpm -r typecheck",
     "db:generate": "pnpm --filter @infraops/backend db:generate",
@@ -19,5 +20,10 @@
     "db:deploy": "pnpm --filter @infraops/backend db:deploy",
     "db:seed": "pnpm --filter @infraops/contracts build && pnpm --filter @infraops/backend build && pnpm --filter @infraops/backend db:seed",
     "db:validate": "pnpm --filter @infraops/backend db:validate"
+  },
+  "devDependencies": {
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript-eslint": "^8.77.0"
   }
 }

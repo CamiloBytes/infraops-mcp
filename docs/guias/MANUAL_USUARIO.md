@@ -6,7 +6,7 @@ Para agregar una cuenta cloud mediante formulario, entra como Root o Admin con a
 
 InfraOps permite consultar servidores Linux y Windows, solicitar cambios en sus servicios y aprobarlos con otra persona autorizada. Este manual cubre el acceso al panel, las contraseñas, el inventario, los permisos y la conexión de un cliente de IA.
 
-Para instalar o actualizar la aplicación, consulta el [README](README.md). El estado de la instalación y sus comprobaciones están en [CONTEXTO.md](CONTEXTO.md).
+Para instalar o actualizar la aplicación, consulta el [README](../../README.md). El estado de la instalación y sus comprobaciones están en [CONTEXTO.md](../registros/CONTEXTO.md).
 
 ## Entrar al panel
 
@@ -66,7 +66,7 @@ Para el stack de Docker Compose, ejecuta estos comandos en Bash desde la raíz d
 | Ver los registros | `docker compose --env-file compose.env logs -f app` | Sigue los registros del panel; Ctrl+C cierra solo la vista de registros. |
 | Detener | `docker compose --env-file compose.env down` | Detiene los contenedores y conserva los volúmenes nombrados con datos y secretos. |
 
-Si el puerto 8444 está ocupado, ejecuta `export INFRAOPS_PORT=18443` antes de `up` y usa `https://localhost:18443`. Compose publica el panel y PostgreSQL solo en la interfaz local. Para el flujo separado, consulta [Desarrollo local desde terminales](README.md#desarrollo-local-desde-terminales).
+Si el puerto 8444 está ocupado, ejecuta `export INFRAOPS_PORT=18443` antes de `up` y usa `https://localhost:18443`. Compose publica el panel y PostgreSQL solo en la interfaz local. Para el flujo separado, consulta [Desarrollo local desde terminales](../../README.md#desarrollo-local-desde-terminales).
 
 ### Contraseña de SSO o del servidor remoto
 
@@ -180,7 +180,7 @@ Admin puede gestionar políticas dentro de su alcance. Las políticas de Root, l
 
 El cliente debe confiar en el certificado HTTPS de la instalación. Si no permite configurar un endpoint remoto o un bearer token, consulta las opciones compatibles de ese cliente.
 
-Para OpenCode, usa la [guía de conexión en Bash](README.md#opencode). Te permite comprobar la conexión con un token personal y el certificado público de la instalación.
+Para OpenCode, usa la [guía de conexión en Bash](../../README.md#opencode). Te permite comprobar la conexión con un token personal y el certificado público de la instalación.
 
 La IA puede listar servidores, consultar salud y servicios, solicitar una operación y consultar solicitudes. Las decisiones se toman desde el panel por otra persona autorizada.
 

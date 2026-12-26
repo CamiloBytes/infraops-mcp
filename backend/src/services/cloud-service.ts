@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CloudAction, CloudActionRequest, CloudConnectionInput, CloudInstance, User } from "@infraops/contracts";
+import type { CloudAction, CloudActionRequest, CloudActionStatus, CloudConnectionInput, CloudInstance, User } from "@infraops/contracts";
 import type { CloudConnectionService } from "./cloud-connection-service.js";
 import type { CloudProviderRegistry } from "../interfaces/cloud-provider.js";
 import type { CloudRepository } from "../interfaces/cloud-repository.js";
@@ -60,12 +60,14 @@ export class CloudService {
     requirePermission(user, "cloud:discover");
     const connection = (await this.provider(connectionId)).connection;
     const instance = await this.readRemote(connectionId, resourceId, region);
-    return this.repository.importInstance(connection, instance, user.id);
+    return this.repository.importInstance(connection, instance, user.id, {
+      eventType: "cloud.instance.imported", targetType: "cloud-instance",
+    });
   }
 
   list(user: User) {
     requirePermission(user, "cloud:read");
-    return this.repository.listInstances(user);
+    return this.repository.listInstances({ allowedServerIds: user.allowedServerIds });
   }
 
   private async authorizedInstance(user: User, id: string, permission: string): Promise<CloudInstance> {
@@ -88,12 +90,23 @@ export class CloudService {
   async request(user: User, id: string, action: CloudAction) {
     await this.authorizedInstance(user, id, "cloud:request");
     if (!["start", "stop", "restart"].includes(action)) throw new ValidationError("Acción cloud no permitida");
-    return this.repository.createRequest(id, action, user);
+    return this.repository.createRequest(id, action, user, {
+      eventType: "cloud.action.requested", targetType: "cloud-action", details: { instanceId: id, action },
+    });
+  }
+
+  private finishRequest(id: string, actorId: string, expected: CloudActionStatus[], status: CloudActionStatus, result: string) {
+    return this.repository.finishRequest(id, actorId, expected, status, result, {
+      eventType: "cloud.action.result", targetType: "cloud-action", details: { status },
+    });
   }
 
   listRequests(user: User) {
     requirePermission(user, "cloud:read");
-    return this.repository.listRequests(user);
+    return this.repository.listRequests({
+      allowedServerIds: user.allowedServerIds,
+      ...(can(user, "cloud:approve") ? {} : { requestedBy: user.id }),
+    });
   }
 
   private async reviewable(user: User, id: string): Promise<CloudActionRequest> {
@@ -113,7 +126,9 @@ export class CloudService {
     if (approve && (!requester || !can(requester, "cloud:request") || !canAccessServer(requester, request.instanceId))) {
       throw new AccessError("La persona solicitante ya no tiene permiso para esta instancia");
     }
-    const claimed = await this.repository.claimRequest(id, user, approve ? "executing" : "rejected");
+    const claimed = await this.repository.claimRequest(id, user, approve ? "executing" : "rejected", {
+      eventType: approve ? "cloud.action.approved" : "cloud.action.rejected", targetType: "cloud-action",
+    });
     if (!claimed) throw new ValidationError("La solicitud ya fue revisada");
     if (!approve) return claimed;
     const instance = await this.repository.getInstance(request.instanceId);
@@ -124,17 +139,17 @@ export class CloudService {
         ? ["stopped", "deallocated"].includes(state.state)
         : state.state === "running";
       if (!allowed) {
-        return this.repository.finishRequest(id, user.id, ["executing"], "failed", "El estado actual de la instancia no admite esta operación. Actualiza y revisa el estado.");
+        return this.finishRequest(id, user.id, ["executing"], "failed", "El estado actual de la instancia no admite esta operación. Actualiza y revisa el estado.");
       }
     } catch {
-      return this.repository.finishRequest(id, user.id, ["executing"], "failed", "No se pudo verificar el estado previo. No se envió la operación.");
+      return this.finishRequest(id, user.id, ["executing"], "failed", "No se pudo verificar el estado previo. No se envió la operación.");
     }
     try {
       await (await this.provider(instance.connectionId)).execute(instance.resourceId, instance.region, request.action);
     } catch {
-      return this.repository.finishRequest(id, user.id, ["executing"], "unknown", "Resultado incierto. Verifica el proveedor y concilia la solicitud antes de repetirla.");
+      return this.finishRequest(id, user.id, ["executing"], "unknown", "Resultado incierto. Verifica el proveedor y concilia la solicitud antes de repetirla.");
     }
-    return this.repository.finishRequest(id, user.id, ["executing"], "submitted", "El proveedor aceptó la operación. Actualiza el estado y confirma su resultado en Aprobaciones.");
+    return this.finishRequest(id, user.id, ["executing"], "submitted", "El proveedor aceptó la operación. Actualiza el estado y confirma su resultado en Aprobaciones.");
   }
 
   async resolve(user: User, id: string, succeeded: boolean, note: string) {
@@ -148,7 +163,7 @@ export class CloudService {
       const expected = request.action === "start" ? "running" : instance.provider === "azure" ? "deallocated" : "stopped";
       if (instance.state !== expected) throw new ValidationError("El proveedor todavía no confirma el estado esperado");
     }
-    const result = await this.repository.finishRequest(id, user.id, [request.status], succeeded ? "succeeded" : "failed", `Verificación manual: ${note.trim()}`);
+    const result = await this.finishRequest(id, user.id, [request.status], succeeded ? "succeeded" : "failed", `Verificación manual: ${note.trim()}`);
     if (!result) throw new ValidationError("La solicitud cambió durante la revisión");
     return result;
   }

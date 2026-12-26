@@ -9,5 +9,5 @@ export function QueryPage<T>({ result, retry, children }: {
 }) {
   if (result.status === "error") return <RequestError error={result.error} retry={retry} />;
   if (result.status === "ready") return children(result.data);
-  return <p role="status">Cargando…</p>;
+  return <p role="status" className="text-sm text-muted">Cargando…</p>;
 }
