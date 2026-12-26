@@ -1,5 +1,21 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Runtime Windows con `node-linker=hoisted` (fix `exit-hook` tras robocopy)
+
+### Objetivo
+
+Evitar que la copia con robocopy rompa las dependencias transitivas de pnpm (junctions `.pnpm`) al instalar en Windows Server.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: `pnpm deploy` ahora con `--config.node-linker=hoisted` (dependencias planas sin symlinks/junctions; `exit-hook` en el nivel superior).
+- `installer/install.ps1`: copia con robocopy (commit anterior `b0cf182`).
+
+### Resultado y validación
+
+- Runtime hoisted copiado con robocopy a una carpeta temporal y arrancado desde la copia: `GET /api/setup` responde 200 `{"installed":false,...}`.
+- `node_modules/.pnpm` vacío, `exit-hook` presente en `backend/node_modules`. Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Preparación de instalación para Windows Server
 
 ### Objetivo

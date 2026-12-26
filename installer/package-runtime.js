@@ -73,9 +73,10 @@ if (statSync(RUNTIME_DIR, { throwIfNoEntry: false })) {
 }
 mkdirSync(RUNTIME_DIR, { recursive: true });
 
-// Generar backend autocontenido con pnpm deploy (incluye todas las dependencias)
-console.log("   Generando backend desplegable con pnpm deploy...");
-run("pnpm", ["--filter", "@infraops/backend", "deploy", "installer/runtime/backend"]);
+// Generar backend autocontenido con pnpm deploy en modo hoisted
+// (dependencias planas, sin symlinks/junctions: se puede copiar con robocopy/cp en cualquier SO).
+console.log("   Generando backend desplegable con pnpm deploy (node-linker=hoisted)...");
+run("pnpm", ["--config.node-linker=hoisted", "--filter", "@infraops/backend", "deploy", "installer/runtime/backend"]);
 
 // Copiar frontend compilado (Express sirve estos archivos estáticos)
 console.log("   Copiando frontend/dist...");
