@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 6 (documentación y validación final)
+
+### Objetivo
+
+Cerrar el plan con la guía de operaciones MCP actualizada a 5A–5C (archivos/compartidos, logs/auditoría e inventario), enlazarla desde la documentación principal y registrar la validación final.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_MCP_OPERACIONES.md` (nuevo): catálogo completo de las 42 herramientas MCP agrupadas por inventario/servicios, diagnóstico, archivos/permisos/compartidos, logs/auditoría, inventario de cumplimiento, nube y resumen; tabla de permisos, casos de uso, allowlists `fileRoots`, límites, aprobaciones, diferencias Linux/Windows, errores frecuentes y verificación rápida.
+- `README.md` y `docs/guias/MANUAL_USUARIO.md`: enlace a la guía de operaciones MCP.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`: estado **completado**, Fase 6 detallada (5A–5C) y pendientes de validación marcados.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- `pnpm db:validate`: esquema válido.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 62 pruebas, 58 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Enlaces relativos de la guía nueva y documentos enlazados: sin destinos rotos. Sin secretos registrados.
+- Plan `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` cerrado (Fases 1–6 completadas).
+
 ## Avance — 2026-12-26 — Plan operaciones MCP: Fase 5 (archivos/compartidos, logs/auditoría e inventario)
 
 ### Objetivo

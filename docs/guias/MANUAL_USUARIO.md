@@ -182,7 +182,7 @@ El cliente debe confiar en el certificado HTTPS de la instalación. Si no permit
 
 Para OpenCode, usa la [guía de conexión en Bash](../../README.md#opencode). Te permite comprobar la conexión con un token personal y el certificado público de la instalación.
 
-La IA puede listar servidores, consultar salud y servicios, solicitar una operación y consultar solicitudes. Las decisiones se toman desde el panel por otra persona autorizada.
+La IA puede listar servidores, consultar salud y servicios, solicitar una operación y consultar solicitudes. Las decisiones se toman desde el panel por otra persona autorizada. Para el catálogo completo de herramientas y casos de uso, consulta la [guía de operaciones MCP](GUIA_MCP_OPERACIONES.md).
 
 Las herramientas de diagnóstico de solo lectura (`servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users` y `servers.network_info`) requieren `servers:diagnostics:read` y alcance sobre el servidor. Funcionan con SSH y WinRM; `servers.list_processes` admite límite (25 por defecto, máximo 100), orden por CPU o memoria y filtro, `servers.tail_log` lee hasta 200 líneas de un servicio systemd, un archivo de log permitido o un registro de eventos de Windows (`Application`, `System` o `Security`) y admite filtros de nivel y fecha, y `servers.search_logs` busca un texto literal en las últimas líneas de esas mismas fuentes. Las operaciones y denegaciones quedan auditadas sin guardar la salida ni secretos.
 
