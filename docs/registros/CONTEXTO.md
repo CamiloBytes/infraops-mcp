@@ -1,5 +1,46 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 3 (conectores de diagnóstico)
+
+### Objetivo
+
+Ampliar los conectores SSH y WinRM con operaciones enumeradas de solo lectura para diagnosticar el sistema (información general, puertos en escucha, proceso por puerto, procesos, discos, usuarios/grupos y red), con límites, validación de parámetros y pruebas con fixtures, sin exponer aún herramientas MCP ni permisos nuevos (eso corresponde a la Fase 4).
+
+### Archivos involucrados
+
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: nuevos tipos (`SystemInfo`, `ListeningPort`, `PortProcessInfo`, `ProcessInfo`, `ProcessQuery`, `DiskUsageEntry`, `SystemAccounts`, `NetworkInfo`) e interfaz `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts` (nuevo): parsers de salidas Linux (secciones `--INFRAOPS-*--`, puertos, procesos, discos, usuarios y red), normalizadores de respuestas WinRM y validación de puerto/consulta de procesos; límites de 200 elementos/100 discos y 25 procesos por defecto (máximo 100).
+- `backend/src/connectors/ssh-connector.ts`: `SshConnector` implementa `ServerDiagnosticsConnector` con comandos fijos; `processByPort` valida el puerto y consulta `ss`, `ps` y `readlink /proc/<pid>/cwd`; el filtro de procesos se aplica en Node.
+- `backend/src/connectors/winrm-connector.ts`: nuevos modos del script PowerShell (5.1 compatible) para las siete operaciones, tope de salida de 256 KiB en `runPowerShell` y constructor con runner inyectable para pruebas; se conservan las operaciones existentes.
+- `backend/test/diagnostics.test.mjs` (nuevo): fixture SSH real con `ssh2` y fixture WinRM por runner inyectado para las siete operaciones, validación de parámetros y no inyección de filtros.
+- Documentación: `docs/reglas/REGLAS_DESARROLLO.md` (fila de reutilización), `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (estado y validación de Fase 3) y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- Script PowerShell validado sintácticamente con el parser de `powershell.exe`: `SYNTAX_OK`.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 48 pruebas, 44 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 2 pruebas nuevas de `backend/test/diagnostics.test.mjs`.
+- Fase 3 completada. Pendientes del plan: Fase 4 (herramientas MCP de diagnóstico y permiso `servers:diagnostics:read`), Fase 5 (archivos/carpetas compartidas) y Fase 6 (documentación y validación de las nuevas herramientas). Sin secretos registrados.
+
+## Avance — 2026-12-26 — Guía de permisos
+
+### Objetivo
+
+Crear una guía de usuario y administración que explique los roles, los permisos disponibles, las excepciones por rol y por usuario, el alcance, las protecciones y la resolución de permisos efectivos.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_PERMISOS.md` (nuevo): modelo de resolución `usuario → rol → defecto`, regla derivada de `servers:read`, tabla de los 20 permisos con valores por defecto, permisos por pantalla, alcance, gestión en el panel, protecciones y auditoría, ejemplos y problemas frecuentes.
+- `README.md` y `docs/guias/MANUAL_USUARIO.md`: enlaces a la nueva guía.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Guía redactada a partir del código vigente (`contracts/src/index.ts`, `authorization-service.ts`, `settings-controller.ts`, `Router.tsx`, `RolePermissionsPage.tsx` y `PermissionsPage.tsx`); sin cambios de código.
+- `git diff --check`: sin errores de whitespace.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Plan operaciones MCP: Fases 1–2 (permisos por rol y por usuario)
 
 ### Objetivo

@@ -157,7 +157,7 @@ Para probar el flujo local, puedes solicitar con `operator@infraops.test` y revi
 
 ## Administrar usuarios y permisos
 
-Los roles iniciales se muestran en la tabla de acceso de este manual. Cada usuario combina su rol con un alcance sobre servidores y, cuando corresponda, excepciones de permisos.
+Los roles iniciales se muestran en la tabla de acceso de este manual. Cada usuario combina su rol con un alcance sobre servidores y, cuando corresponda, excepciones de permisos. Para el detalle del modelo de permisos, las protecciones y los ejemplos, consulta la [guía de permisos](GUIA_PERMISOS.md).
 
 1. Abre **Usuarios y roles** con una cuenta autorizada.
 2. Localiza la persona y revisa su origen, rol y alcance.
