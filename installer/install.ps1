@@ -79,9 +79,17 @@ if (-not (Test-Path $DataDir)) {
   New-Item -ItemType Directory -Path $DataDir -Force
 }
 
-# --- Copiar runtime portable ---
-Write-Host "Copiando archivos a $InstallDir..." -ForegroundColor Cyan
-Copy-Item -Path (Join-Path $RuntimeSource "*") -Destination $InstallDir -Recurse -Force
+# --- Copiar runtime portable con robocopy (soporta rutas > 260 caracteres) ---
+Write-Host "Copiando archivos a $InstallDir (robocopy)..." -ForegroundColor Cyan
+$roboLog = Join-Path $env:TEMP "infraops-robocopy.log"
+& robocopy $RuntimeSource $InstallDir /E /NFL /NDL /NJH /NJS /NP /R:2 /W:1 /LOG:$roboLog | Out-Null
+$roboCode = $LASTEXITCODE
+if ($roboCode -ge 8) {
+  Write-Host "Error al copiar archivos (robocopy código $roboCode). Revisa $roboLog" -ForegroundColor Red
+  if (Test-Path $roboLog) { Get-Content $roboLog | Select-Object -Last 20 | Write-Host }
+  exit 1
+}
+Write-Host "Copia completada (robocopy código $roboCode)." -ForegroundColor Green
 
 # --- Configurar variables de entorno de ejecución (ambos modos) ---
 # NODE_ENV=development permite abrir el asistente HTTP antes de tener certificado.
