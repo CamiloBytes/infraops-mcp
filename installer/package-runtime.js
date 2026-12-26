@@ -139,7 +139,7 @@ const startSh = [
   "",
   'echo "InfraOps iniciándose en ${BIND_HOST}:${PORT}..."',
   'echo "Abra http://localhost:${PORT} en su navegador."',
-  "echo.",
+  'echo',
   "",
   'exec "$NODE_CMD" "$APP_DIR/backend/dist/index.js"',
   ""
