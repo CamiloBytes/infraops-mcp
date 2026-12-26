@@ -11,7 +11,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, copyFileSync, readdirSync, statSync, writeFileSync, rmSync, chmodSync, existsSync } from "node:fs";
+import { mkdirSync, copyFileSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync, chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = process.cwd();
@@ -77,6 +77,22 @@ mkdirSync(RUNTIME_DIR, { recursive: true });
 // (dependencias planas, sin symlinks/junctions: se puede copiar con robocopy/cp en cualquier SO).
 console.log("   Generando backend desplegable con pnpm deploy (node-linker=hoisted)...");
 run("pnpm", ["--config.node-linker=hoisted", "--filter", "@infraops/backend", "deploy", "installer/runtime/backend"]);
+
+// Workaround Windows: embedded-postgres ejecuta fs.chmod sobre postgres.exe al iniciar.
+// En Windows el chmod no aplica y, si la app está en Program Files y corre con un usuario
+// estándar, falla con EPERM. Lo desactivamos en win32 (no afecta Linux).
+const epFile = join(BACKEND_DIR, "node_modules", "embedded-postgres", "dist", "index.js");
+if (existsSync(epFile)) {
+  const epSource = readFileSync(epFile, "utf8");
+  const needle = "if ((stat.mode & BIN_PERMISSIONS) !== BIN_PERMISSIONS) {";
+  const replacement = 'if (process.platform !== "win32" && (stat.mode & BIN_PERMISSIONS) !== BIN_PERMISSIONS) {';
+  if (epSource.includes(needle)) {
+    writeFileSync(epFile, epSource.replace(needle, replacement), "utf8");
+    console.log("   Aplicado parche Windows a embedded-postgres (sin chmod innecesario)");
+  } else {
+    console.warn("   Aviso: no se encontró el patrón esperado en embedded-postgres; no se aplicó el parche");
+  }
+}
 
 // Copiar frontend compilado (Express sirve estos archivos estáticos)
 console.log("   Copiando frontend/dist...");

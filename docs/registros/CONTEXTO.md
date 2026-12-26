@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Windows: evitar chmod de `embedded-postgres` en `Program Files`
+
+### Objetivo
+
+Corregir `EPERM: operation not permitted, chmod ... postgres.exe` al ejecutar InfraOps con un usuario estándar desde `C:\Program Files\InfraOps`.
+
+### Causa
+
+`embedded-postgres` llama `fs.chmod` sobre sus binarios al iniciar; en Windows no es necesario y un usuario estándar no tiene permiso de modificar archivos en Program Files.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: tras `pnpm deploy`, parchea `node_modules/embedded-postgres/dist/index.js` añadiendo `process.platform !== "win32"` a la condición del `chmod`; registra si el patrón existe antes de parchear.
+
+### Resultado y validación
+
+- Empaquetado regenerado y parche verificado en `installer/runtime/backend/node_modules/embedded-postgres/dist/index.js` línea 72.
+- Alternativa inmediata en instalaciones existentes: `icacls` con Modify solo sobre `backend\node_modules\@embedded-postgres` para el usuario estándar.
+- Pendiente: prueba real en Windows Server.
+
 ## Avance — 2026-12-26 — Runtime Windows con `node-linker=hoisted` (fix `exit-hook` tras robocopy)
 
 ### Objetivo
