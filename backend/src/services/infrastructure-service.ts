@@ -46,6 +46,7 @@ import {
   type WindowsFeaturesInventory,
   type WindowsFirewallPolicy,
   type WindowsHotfixesInventory,
+  type WindowsSessionsInventory,
   type WindowsVolumesInventory,
   type WindowsVssInventory,
 } from "../interfaces/server-connector.js";
@@ -974,6 +975,13 @@ export class InfrastructureService {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.vss", {}, async (connector, server, credentials) => {
       if (typeof connector.getWindowsVssInventory !== "function") return { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] };
       return connector.getWindowsVssInventory(server, credentials);
+    });
+  }
+
+  async windowsSessions(user: User, serverId: string): Promise<WindowsSessionsInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.sessions", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsSessions !== "function") return { supported: false, sessions: [] };
+      return connector.getWindowsSessions(server, credentials);
     });
   }
 

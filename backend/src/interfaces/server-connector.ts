@@ -557,6 +557,20 @@ export interface WindowsVssInventory {
   shadowStorage: WindowsShadowStorageInfo[];
 }
 
+export interface WindowsSessionInfo {
+  logonId: string;
+  username: string | null;
+  domain: string | null;
+  logonType: number | null;
+  sessionKind: "interactive" | "rdp" | "cached" | "other";
+  startTime: string | null;
+}
+
+export interface WindowsSessionsInventory {
+  supported: boolean;
+  sessions: WindowsSessionInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -573,6 +587,7 @@ export interface ServerInventoryConnector {
   getWindowsHotfixes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory>;
   getWindowsFirewallPolicy?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy>;
   getWindowsVssInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory>;
+  getWindowsSessions?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {

@@ -442,6 +442,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsVss(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_sessions",
+    description: "Lista sesiones de inicio de sesión locales activas en Windows (interactiva, RDP o en caché) con usuario, dominio, tipo, ID de logon y hora de inicio; máximo 100, más recientes primero. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar las sesiones locales de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsSessions(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",

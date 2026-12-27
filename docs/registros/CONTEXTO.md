@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: sesiones locales activas de Windows (bloque 2AF)
+
+### Objetivo
+
+Agregar la tool de solo lectura `servers.windows_sessions` para listar sesiones de inicio de sesión locales activas (interactivas, RDP o en caché) con usuario, dominio, tipo, ID de logon y hora de inicio.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `WindowsSessionInfo`/`WindowsSessionsInventory` y método opcional `getWindowsSessions` en `ServerInventoryConnector`.
+- `backend/src/connectors/winrm-connector.ts`: modo `windowsSessions` que cruza `Win32_LoggedOnUser` con `Win32_LogonSession` (LogonType 2, 10 y 11), máximo 100 ordenadas por inicio, con normalización de tipo de sesión y fecha ISO UTC.
+- `backend/src/services/infrastructure-service.ts` y `backend/src/capabilities/registry.ts`: método `windowsSessions` vía `ConnectorInvocation.invoke` con preset `inventory`; tool `servers.windows_sessions` con permiso `servers:inventory:read` y `supported=false` en conectores sin soporte.
+- `backend/test/windows-inventory.test.mjs` y `backend/test/capabilities.test.mjs`: normalización, auditoría `server.inventory.operation` con operación `windows.sessions`, fallback SSH y registro de la tool.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 121 pruebas totales, 116 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario VSS de Windows (bloque 2AE)
 
 ### Objetivo

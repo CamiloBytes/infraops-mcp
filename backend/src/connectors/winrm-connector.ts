@@ -89,6 +89,8 @@ import type {
   WindowsServiceAction,
   WindowsServiceStartupType,
   WindowsServiceState,
+  WindowsSessionInfo,
+  WindowsSessionsInventory,
   WindowsVssInventory,
   WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
@@ -142,7 +144,7 @@ export type WinRmMode =
   | "windowsUpdateStatus" | "installWindowsUpdates"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
-  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy" | "windowsVss"
+  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy" | "windowsVss" | "windowsSessions"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -1211,6 +1213,38 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       })
     } catch { $vssAvailable = $false }
     [pscustomobject]@{ supported = $true; vssAvailable = $vssAvailable; shadowCopies = @($shadowCopies); shadowStorage = @($shadowStorage) }
+  } elseif ($mode -eq 'windowsSessions') {
+    $accountByLogon = @{}
+    Get-CimInstance Win32_LoggedOnUser -ErrorAction SilentlyContinue | ForEach-Object {
+      try {
+        $account = $_.Antecedent
+        $logon = $_.Dependent
+        if ($null -ne $account -and $null -ne $logon) {
+          $key = [string]$logon.LogonId
+          if ($key -and -not $accountByLogon.ContainsKey($key)) {
+            $accountByLogon[$key] = [pscustomobject]@{
+              domain = if ($account.Domain) { [string]$account.Domain } else { $null }
+              name = if ($account.Name) { [string]$account.Name } else { $null }
+            }
+          }
+        }
+      } catch {}
+    }
+    $sessions = @(Get-CimInstance Win32_LogonSession -ErrorAction Stop | Where-Object { @(2, 10, 11) -contains [int]$_.LogonType } | Sort-Object StartTime -Descending | Select-Object -First 100 | ForEach-Object {
+      $logonType = [int]$_.LogonType
+      $startedAt = $null
+      try { if ($_.StartTime) { $startedAt = ([datetime]$_.StartTime).ToUniversalTime().ToString('o') } } catch {}
+      $matched = $accountByLogon[[string]$_.LogonId]
+      [pscustomobject]@{
+        logonId = [string]$_.LogonId
+        logonType = $logonType
+        sessionKind = $(if ($logonType -eq 10) { 'rdp' } elseif ($logonType -eq 2) { 'interactive' } elseif ($logonType -eq 11) { 'cached' } else { 'other' })
+        username = if ($matched -and $matched.name) { [string]$matched.name } else { $null }
+        domain = if ($matched -and $matched.domain) { [string]$matched.domain } else { $null }
+        startTime = $startedAt
+      }
+    })
+    [pscustomobject]@{ supported = $true; sessions = @($sessions) }
   } elseif ($mode -eq 'windowsRegistryValue') {
     Read-AllowedRegistrySetting ([string]$req.setting)
   } elseif ($mode -eq 'setWindowsRegistryValue') {
@@ -2061,6 +2095,31 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       vssAvailable: result.vssAvailable === true || String(result.vssAvailable).toLowerCase() === "true",
       shadowCopies,
       shadowStorage,
+    };
+  }
+
+  async getWindowsSessions(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsSessions"), {});
+    const toText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, 200);
+    const toKind = (value: unknown): WindowsSessionInfo["sessionKind"] => {
+      const kind = String(value ?? "").toLowerCase();
+      return kind === "interactive" || kind === "rdp" || kind === "cached" ? kind : "other";
+    };
+    const sessions = (Array.isArray(result.sessions) ? result.sessions : []).slice(0, 100).map((item) => {
+      const session = asObject<Record<string, unknown>>(item, {});
+      const logonType = Number(session.logonType);
+      return {
+        logonId: String(session.logonId ?? "").slice(0, 64),
+        username: toText(session.username),
+        domain: toText(session.domain),
+        logonType: Number.isFinite(logonType) ? Math.round(logonType) : null,
+        sessionKind: toKind(session.sessionKind),
+        startTime: toText(session.startTime),
+      };
+    }).filter((session) => session.logonId.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      sessions,
     };
   }
 
