@@ -79,6 +79,7 @@ export type {
   WindowsRegistryConnector,
   WindowsRegistrySetting,
   WindowsRegistryValueState,
+  WindowsVssInventory,
   WindowsVolumesInventory,
 } from "./server-connector.js";
 

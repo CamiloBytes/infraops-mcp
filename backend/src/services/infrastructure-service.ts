@@ -47,6 +47,7 @@ import {
   type WindowsFirewallPolicy,
   type WindowsHotfixesInventory,
   type WindowsVolumesInventory,
+  type WindowsVssInventory,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
 import { connectorSupports } from "../interfaces/server-connector.js";
@@ -966,6 +967,13 @@ export class InfrastructureService {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.firewall_policy", {}, async (connector, server, credentials) => {
       if (typeof connector.getWindowsFirewallPolicy !== "function") return { supported: false, profiles: [], rules: [], truncated: false };
       return connector.getWindowsFirewallPolicy(server, credentials);
+    });
+  }
+
+  async windowsVss(user: User, serverId: string): Promise<WindowsVssInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.vss", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsVssInventory !== "function") return { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] };
+      return connector.getWindowsVssInventory(server, credentials);
     });
   }
 

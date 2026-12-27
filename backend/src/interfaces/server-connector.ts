@@ -535,6 +535,28 @@ export interface WindowsFirewallPolicy {
   truncated: boolean;
 }
 
+export interface WindowsShadowCopyInfo {
+  id: string;
+  volume: string | null;
+  deviceObject: string | null;
+  installedAt: string | null;
+}
+
+export interface WindowsShadowStorageInfo {
+  volume: string | null;
+  diffVolume: string | null;
+  usedBytes: number | null;
+  allocatedBytes: number | null;
+  maxBytes: number | null;
+}
+
+export interface WindowsVssInventory {
+  supported: boolean;
+  vssAvailable: boolean;
+  shadowCopies: WindowsShadowCopyInfo[];
+  shadowStorage: WindowsShadowStorageInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -550,6 +572,7 @@ export interface ServerInventoryConnector {
   getWindowsVolumes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory>;
   getWindowsHotfixes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory>;
   getWindowsFirewallPolicy?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy>;
+  getWindowsVssInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {

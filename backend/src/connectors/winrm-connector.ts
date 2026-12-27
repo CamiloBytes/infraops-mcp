@@ -89,6 +89,7 @@ import type {
   WindowsServiceAction,
   WindowsServiceStartupType,
   WindowsServiceState,
+  WindowsVssInventory,
   WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
 import { validateNetworkProbe } from "../network-probe.js";
@@ -141,7 +142,7 @@ export type WinRmMode =
   | "windowsUpdateStatus" | "installWindowsUpdates"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
-  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy"
+  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy" | "windowsVss"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -1180,6 +1181,36 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       }
     })
     [pscustomobject]@{ supported = $true; profiles = @($profiles); rules = @($rules); truncated = $truncated }
+  } elseif ($mode -eq 'windowsVss') {
+    $vssAvailable = $true
+    $shadowCopies = @()
+    $shadowStorage = @()
+    try {
+      $shadowCopies = @(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop | Sort-Object InstallDate -Descending | Select-Object -First 50 | ForEach-Object {
+        $installedAt = $null
+        try {
+          if ($_.InstallDate) { $installedAt = [Management.ManagementDateTimeConverter]::ToDateTime([string]$_.InstallDate).ToUniversalTime().ToString('o') }
+        } catch {
+          $installedAt = if ($_.InstallDate) { [string]$_.InstallDate } else { $null }
+        }
+        [pscustomobject]@{
+          id = [string]$_.ID
+          volume = if ($_.Volume) { [string]$_.Volume } else { $null }
+          deviceObject = if ($_.DeviceObject) { [string]$_.DeviceObject } else { $null }
+          installedAt = $installedAt
+        }
+      })
+      $shadowStorage = @(Get-CimInstance Win32_ShadowStorage -ErrorAction Stop | Select-Object -First 50 | ForEach-Object {
+        [pscustomobject]@{
+          volume = if ($_.Volume) { [string]$_.Volume } else { $null }
+          diffVolume = if ($_.DiffVolume) { [string]$_.DiffVolume } else { $null }
+          usedBytes = if ($null -ne $_.UsedSpace) { [int64]$_.UsedSpace } else { $null }
+          allocatedBytes = if ($null -ne $_.AllocatedSpace) { [int64]$_.AllocatedSpace } else { $null }
+          maxBytes = if ($null -ne $_.MaxSpace) { [int64]$_.MaxSpace } else { $null }
+        }
+      })
+    } catch { $vssAvailable = $false }
+    [pscustomobject]@{ supported = $true; vssAvailable = $vssAvailable; shadowCopies = @($shadowCopies); shadowStorage = @($shadowStorage) }
   } elseif ($mode -eq 'windowsRegistryValue') {
     Read-AllowedRegistrySetting ([string]$req.setting)
   } elseif ($mode -eq 'setWindowsRegistryValue') {
@@ -1995,6 +2026,41 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       profiles,
       rules,
       truncated: result.truncated === true || String(result.truncated).toLowerCase() === "true",
+    };
+  }
+
+  async getWindowsVssInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsVss"), {});
+    const toNumber = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric) : null;
+    };
+    const toText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, 300);
+    const shadowCopies = (Array.isArray(result.shadowCopies) ? result.shadowCopies : []).slice(0, 50).map((item) => {
+      const copy = asObject<Record<string, unknown>>(item, {});
+      return {
+        id: String(copy.id ?? "").slice(0, 200),
+        volume: toText(copy.volume),
+        deviceObject: toText(copy.deviceObject),
+        installedAt: toText(copy.installedAt),
+      };
+    }).filter((copy) => copy.id.length > 0);
+    const shadowStorage = (Array.isArray(result.shadowStorage) ? result.shadowStorage : []).slice(0, 50).map((item) => {
+      const storage = asObject<Record<string, unknown>>(item, {});
+      return {
+        volume: toText(storage.volume),
+        diffVolume: toText(storage.diffVolume),
+        usedBytes: toNumber(storage.usedBytes),
+        allocatedBytes: toNumber(storage.allocatedBytes),
+        maxBytes: toNumber(storage.maxBytes),
+      };
+    });
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      vssAvailable: result.vssAvailable === true || String(result.vssAvailable).toLowerCase() === "true",
+      shadowCopies,
+      shadowStorage,
     };
   }
 

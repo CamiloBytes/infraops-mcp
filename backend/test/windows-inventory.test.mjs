@@ -93,6 +93,25 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         truncated: false,
       };
     }
+    if (mode === "windowsVss") {
+      return {
+        supported: true,
+        vssAvailable: true,
+        shadowCopies: [{
+          id: "{shadow-1}",
+          volume: "\\\\?\\Volume{1}\\",
+          deviceObject: "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1",
+          installedAt: "2026-12-27T01:00:00.000Z",
+        }],
+        shadowStorage: [{
+          volume: "\\\\?\\Volume{1}\\",
+          diffVolume: "\\\\?\\Volume{2}\\",
+          usedBytes: 1024,
+          allocatedBytes: 2048,
+          maxBytes: 4096,
+        }],
+      };
+    }
     throw new Error(`modo no esperado: ${mode}`);
   });
   const repository = {
@@ -152,7 +171,25 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
     profile: "Any",
     description: "Permite WinRM",
   }]);
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy"]);
+  const vss = await service.windowsVss(admin, windows.id);
+  assert.deepEqual(vss, {
+    supported: true,
+    vssAvailable: true,
+    shadowCopies: [{
+      id: "{shadow-1}",
+      volume: "\\\\?\\Volume{1}\\",
+      deviceObject: "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1",
+      installedAt: "2026-12-27T01:00:00.000Z",
+    }],
+    shadowStorage: [{
+      volume: "\\\\?\\Volume{1}\\",
+      diffVolume: "\\\\?\\Volume{2}\\",
+      usedBytes: 1024,
+      allocatedBytes: 2048,
+      maxBytes: 4096,
+    }],
+  });
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -167,13 +204,18 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const policyAudit = audits.find((event) => event.details.operation === "windows.firewall_policy");
   assert.equal(policyAudit.eventType, "server.inventory.operation");
   assert.equal(policyAudit.details.connector, "winrm");
+  const vssAudit = audits.find((event) => event.details.operation === "windows.vss");
+  assert.equal(vssAudit.eventType, "server.inventory.operation");
+  assert.equal(vssAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
   assert.deepEqual(await service.windowsHotfixes(admin, linux.id), { supported: false, hotfixes: [] });
   assert.deepEqual(await service.windowsFirewallPolicy(admin, linux.id), { supported: false, profiles: [], rules: [], truncated: false });
+  assert.deepEqual(await service.windowsVss(admin, linux.id), { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.firewall_policy" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.vss" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });

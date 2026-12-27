@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario VSS de Windows (bloque 2AE)
+
+### Objetivo
+
+Agregar la tool de solo lectura `servers.windows_vss` para consultar copias de sombra y almacenamiento del Servicio de Instantáneas de Volumen (VSS) en Windows, como base para la cobertura de backups locales.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `WindowsShadowCopyInfo`, `WindowsShadowStorageInfo`, `WindowsVssInventory` y método opcional `getWindowsVssInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/winrm-connector.ts`: modo `windowsVss` con `Win32_ShadowCopy` (máximo 50, fechas convertidas desde `ManagementDateTimeConverter`) y `Win32_ShadowStorage` (máximo 50, uso/asignación/máximo); si la consulta falla devuelve `vssAvailable=false`.
+- `backend/src/services/infrastructure-service.ts` y `backend/src/capabilities/registry.ts`: método `windowsVss` vía `ConnectorInvocation.invoke` con preset `inventory`; tool `servers.windows_vss` con permiso `servers:inventory:read` y `supported=false` en conectores sin soporte.
+- `backend/test/windows-inventory.test.mjs` y `backend/test/capabilities.test.mjs`: normalización, auditoría `server.inventory.operation` con operación `windows.vss`, fallback SSH y registro de la tool.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 121 pruebas totales, 116 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario IIS ampliado con aplicaciones y directorio de logs (bloque 2AD)
 
 ### Objetivo

@@ -434,6 +434,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsFirewallPolicy(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_vss",
+    description: "Consulta VSS en Windows: copias de sombra recientes y almacenamiento de instantáneas (tamaño usado, asignado y máximo). En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar VSS en Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsVss(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",
