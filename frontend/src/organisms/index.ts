@@ -4,5 +4,6 @@ export { ActivityList } from "./ActivityList";
 export { CloudConnectionForm } from "./CloudConnectionForm";
 export { CloudDiscovery } from "./CloudDiscovery";
 export { CloudRequests } from "./CloudRequests";
+export { FileRootCard } from "./FileRootCard";
 export { ServerFormModal } from "./ServerFormModal";
 export { RoleGuide, UserPolicyRow } from "./UserPolicyTable";

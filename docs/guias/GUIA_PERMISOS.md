@@ -38,7 +38,12 @@ La misma función (`hasPermission` en `contracts/src/index.ts`) alimenta el `can
 | `servers:exec` | Ejecutar `servers.run_command` por MCP (comandos enumerados de diagnóstico y nginx). Requiere además rol Root o Admin. | Sí | Sí | — | — |
 | `servers:terminal` | Abrir la terminal SSH web. Requiere además rol Root o Admin, `servers:read`, `servers:connect` y alcance. No está disponible por MCP. | Sí | Sí | — | — |
 | `servers:connect` | Comprobar la conexión con el servidor. | Sí | Sí | Sí | Sí |
-| `services:read` | Listar los servicios del servidor. | Sí | Sí | Sí | Sí |
+| `servers:diagnostics:read` | Consultar por MCP el diagnóstico de solo lectura: información del sistema, puertos en escucha, proceso por puerto, procesos, discos, logs permitidos (`tail_log`, `search_logs`, `log_sources`), usuarios del sistema y red. | Sí | Sí | Sí | — |
+| `servers:files:read` | Explorar archivos y carpetas por MCP dentro de las raíces permitidas (`list_directory`, `read_text`, `search_files`, `get_permissions`, `list_shares`, `disk_usage` con `path`). | Sí | Sí | Sí | — |
+| `servers:files:write` | Solicitar la creación de carpetas en raíces permitidas (`create_folder`). Cada solicitud requiere aprobación de otra persona con este permiso. | Sí | Sí | — | — |
+| `servers:shares:manage` | Solicitar carpetas compartidas y cambios de permisos (`create_shared_folder`, `set_permissions`). Cada solicitud requiere aprobación de otra persona con este permiso. | Sí | Sí | — | — |
+| `servers:inventory:read` | Consultar inventario de seguridad y cumplimiento por MCP: certificados, paquetes y actualizaciones pendientes, reglas de firewall, tareas programadas, reinicio pendiente, sincronización horaria y conexiones activas. | Sí | Sí | Sí | — |
+| `services:read` | Listar los servicios del servidor (estado, arranque y PID cuando está disponible). | Sí | Sí | Sí | Sí |
 | `users:read` | Abrir **Usuarios y roles** y consultar usuarios. | Sí | Sí | — | — |
 | `users:write` | Cambiar el rol y el alcance de usuarios desde **Usuarios y roles**. | Sí | Sí | — | — |
 | `actions:request` | Solicitar iniciar, detener o reiniciar un servicio. | Sí | Sí | Sí | — |
@@ -56,9 +61,13 @@ La misma función (`hasPermission` en `contracts/src/index.ts`) alimenta el `can
 Notas:
 
 - **Root** parte del comodín `*`: tiene todos los permisos, incluidos los que se agreguen en el futuro.
-- **Admin** trae los 20 permisos por defecto, también los críticos y `cloud:configure`.
-- **Operador** parte de los permisos de consulta y conexión más `actions:request`, `cloud:read` y `cloud:request`.
-- **Lector** solo consulta: inventario, salud, servicios, conexión e instancias cloud.
+- **Admin** trae los 25 permisos por defecto, también los críticos, `servers:diagnostics:read`, `servers:files:read`, `servers:files:write`, `servers:shares:manage`, `servers:inventory:read` y `cloud:configure`.
+- **Operador** parte de los permisos de consulta y conexión más `servers:diagnostics:read`, `servers:files:read`, `servers:inventory:read`, `actions:request`, `cloud:read` y `cloud:request`. No puede escribir archivos ni compartidos sin excepción.
+- **Lector** solo consulta: inventario, salud, servicios, conexión e instancias cloud; no incluye diagnóstico, archivos ni inventario ampliado por defecto.
+- Los permisos de lectura ampliados se pueden conceder a un Lector con una excepción de usuario o de rol; también se pueden retirar a un Operador o Admin.
+- `servers.tail_log` solo lee servicios systemd, archivos de log de la lista permitida o registros de eventos de Windows (`Application`, `System` y `Security`), nunca rutas arbitrarias.
+- Las operaciones de archivos se limitan a las raíces permitidas del servidor (`fileRoots`, configurable por un admin; por defecto `/var/www`, `/srv`, `/opt` y `/etc/nginx` en Linux; `C:\inetpub` y `C:\Shares` en Windows). `servers.read_text` bloquea archivos sensibles como `.env`, llaves privadas y almacenes de credenciales.
+- Las solicitudes de `create_folder`, `create_shared_folder` y `set_permissions` quedan pendientes en **Aprobaciones** y las ejecuta otra persona con el permiso correspondiente; el solicitante no puede aprobar su propia solicitud.
 - La terminal SSH y `servers.run_command` exigen **rol Root o Admin** además del permiso. Dar `servers:terminal` o `servers:exec` a un Operador no habilita esas operaciones.
 - Aprobar una solicitud, de servicio o cloud, exige ser una persona distinta de quien la solicitó, aunque se tenga `actions:approve` o `cloud:approve`.
 

@@ -51,6 +51,12 @@ deploy:1000:/home/deploy:/bin/bash
 root:0
 deploy:1000`;
 
+const journalFixture = `2026-12-26T10:00:00+00:00 srv-prod-01 nginx[1234]: started
+2026-12-26T10:00:01+00:00 srv-prod-01 nginx[1234]: listening on 0.0.0.0:80`;
+
+const fileLogFixture = `2026/12/26 10:00:00 [error] 1234#0: upstream timed out
+2026/12/26 10:00:01 [warn] 1234#0: low workers`;
+
 const networkFixture = `--INFRAOPS-INTERFACES--
 1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever
 2: eth0@if15    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0\\       valid_lft forever preferred_lft forever
@@ -71,6 +77,8 @@ function fixtureOutput(command) {
   if (command === "ss -tlnpH | head -n 200") return portsFixture;
   if (command.includes("--sort=-pcpu") || command.includes("--sort=-rss")) return processesFixture;
   if (command.startsWith("df -hP")) return diskFixture;
+  if (command === "journalctl -u nginx -n 20 --no-pager -o short-iso") return journalFixture;
+  if (command === "tail -n 2 -- '/var/log/nginx/error.log'") return fileLogFixture;
   if (command.includes("--INFRAOPS-USERS--")) return usersFixture;
   if (command.includes("--INFRAOPS-INTERFACES--")) return networkFixture;
   return undefined;
@@ -178,6 +186,21 @@ test("SSH: operaciones de diagnóstico usan comandos fijos y devuelven datos nor
       { filesystem: "/dev/sdb1", mountPoint: "/var/lib/data", size: "200G", used: "50G", available: "150G", usePercent: "25%" },
     ]);
 
+    assert.deepEqual(await connector.tailLog(server, credentials, { kind: "unit", value: "nginx", lines: 20 }), {
+      source: "unit:nginx",
+      lines: [
+        "2026-12-26T10:00:00+00:00 srv-prod-01 nginx[1234]: started",
+        "2026-12-26T10:00:01+00:00 srv-prod-01 nginx[1234]: listening on 0.0.0.0:80",
+      ],
+    });
+    assert.deepEqual(await connector.tailLog(server, credentials, { kind: "file", value: "/var/log/nginx/error.log", lines: 2 }), {
+      source: "file:/var/log/nginx/error.log",
+      lines: [
+        "2026/12/26 10:00:00 [error] 1234#0: upstream timed out",
+        "2026/12/26 10:00:01 [warn] 1234#0: low workers",
+      ],
+    });
+
     assert.deepEqual(await connector.systemUsers(server, credentials), {
       users: [
         { username: "root", uid: 0, home: "/root", shell: "/bin/bash", enabled: null, description: null },
@@ -208,10 +231,16 @@ test("SSH: operaciones de diagnóstico usan comandos fijos y devuelven datos nor
     assert.equal(commands.length, commandCount);
     await assert.rejects(connector.listProcesses(server, credentials, { limit: 101 }), /entero entre 1 y 100/);
     await assert.rejects(connector.listProcesses(server, credentials, { sortBy: "disk" }), /cpu o memory/);
+    await assert.rejects(connector.tailLog(server, credentials, { kind: "file", value: "/etc/passwd", lines: 10 }), /lista permitida/);
+    await assert.rejects(connector.tailLog(server, credentials, { kind: "unit", value: "nginx; id", lines: 10 }), /unidad de servicio no es válida/);
+    await assert.rejects(connector.tailLog(server, credentials, { kind: "unit", value: "nginx", lines: 201 }), /entero entre 1 y 200/);
+    await assert.rejects(connector.tailLog(server, credentials, { kind: "eventlog", value: "System", lines: 10 }), /no admite registros de eventos/);
     assert.equal(commands.length, commandCount);
     assert.ok(commands.includes('ss -tlnpH "sport = :3000" | head -n 20'));
     assert.ok(commands.some((command) => command.includes("ps -o user=,args= -p 4321")));
     assert.ok(commands.some((command) => command.includes("--sort=-rss")));
+    assert.ok(commands.includes("journalctl -u nginx -n 20 --no-pager -o short-iso"));
+    assert.ok(commands.includes("tail -n 2 -- '/var/log/nginx/error.log'"));
   } finally {
     for (const client of clients) client.end();
     await new Promise((resolve) => ssh.close(resolve));
@@ -251,6 +280,7 @@ test("WinRM: operaciones de diagnóstico normalizan respuestas y validan el puer
       { user: null, pid: 2200, cpuPercent: 8, memoryPercent: null, memoryMb: 40.5, name: "svchost", command: null },
     ],
     diskUsage: { filesystem: "C:", mountPoint: "C:\\", size: "100.0 GiB", used: "42.0 GiB", available: "58.0 GiB", usePercent: "42%" },
+    tailLog: { source: "eventlog:System", lines: ["2026-12-26T10:00:00.0000000Z [Error] Service Control Manager 7031: stopped", "2026-12-26T10:00:01.0000000Z [Information] Service Control Manager 7036: running"] },
     users: {
       users: [{ username: "Administrator", uid: null, home: null, shell: null, enabled: true, description: "Built-in admin" }],
       groups: [{ name: "Administradores", gid: null }],
@@ -287,6 +317,7 @@ test("WinRM: operaciones de diagnóstico normalizan respuestas y validan el puer
   const byMemory = await connector.listProcesses(server, credentials, { sortBy: "memory", limit: 1 });
   assert.deepEqual(byMemory.map((process) => process.pid), [4]);
   assert.deepEqual(await connector.diskUsage(server, credentials), [fixtures.diskUsage]);
+  assert.deepEqual(await connector.tailLog(server, credentials, { kind: "eventlog", value: "system", lines: 5 }), fixtures.tailLog);
   assert.deepEqual(await connector.systemUsers(server, credentials), fixtures.users);
   assert.deepEqual(await connector.networkInfo(server, credentials), {
     interfaces: [{ name: "Ethernet", family: "ipv4", address: "10.0.0.8/24" }],
@@ -297,9 +328,13 @@ test("WinRM: operaciones de diagnóstico normalizan respuestas y validan el puer
   assert.deepEqual(calls.at(-1), ["network", {}]);
   assert.ok(calls.some(([mode, extra]) => mode === "processByPort" && extra.port === "3389"));
   assert.ok(calls.some(([mode, extra]) => mode === "processes" && extra.sortBy === "memory"));
+  assert.ok(calls.some(([mode, extra]) => mode === "tailLog" && extra.logName === "System" && extra.lines === "5"));
 
   const callCount = calls.length;
   await assert.rejects(connector.processByPort(server, credentials, 65536), /entero entre 1 y 65535/);
   await assert.rejects(connector.processByPort(server, credentials, "3389; id"), /entero entre 1 y 65535/);
+  await assert.rejects(connector.tailLog(server, credentials, { kind: "eventlog", value: "Setup", lines: 5 }), /lista permitida/);
+  await assert.rejects(connector.tailLog(server, credentials, { kind: "file", value: "/var/log/syslog", lines: 5 }), /solo admite registros de eventos/);
+  await assert.rejects(connector.tailLog(server, credentials, { kind: "eventlog", value: "System", lines: 0 }), /entero entre 1 y 200/);
   assert.equal(calls.length, callCount);
 });

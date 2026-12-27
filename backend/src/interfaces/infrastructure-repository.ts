@@ -1,8 +1,17 @@
-import type { ActionRequest, ActionStatus, AuditEvent, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 
 export type AuditDetails = Record<string, string | number | boolean | null>;
 export type AuditEntry = Omit<AuditEvent, "detailsJson"> & { details: unknown };
+
+export interface AuditFilter {
+  eventType?: string;
+  actor?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+}
 
 export interface ServerScope {
   allowedServerIds: string[] | null;
@@ -15,6 +24,9 @@ export interface ActionFilter extends ServerScope {
 export interface ActionActor extends ServerScope {
   id: string;
 }
+
+export type FileChangeFilter = ActionFilter;
+export type FileChangeActor = ActionActor;
 
 export interface LocalUserCredentials {
   user: User;
@@ -46,8 +58,13 @@ export interface InfrastructureRepository {
   getAction(id: string, filter: ActionFilter): Promise<ActionRequest | null>;
   decideAction(id: string, actor: ActionActor, decision: "approved" | "rejected"): Promise<ActionRequest | null>;
   finishAction(id: string, status: Extract<ActionStatus, "succeeded" | "failed">, result: string): Promise<void>;
+  createFileChange(input: { serverId: string; operation: FileChangeOperation; params: Record<string, unknown>; requestedBy: User }): Promise<FileChangeRequest>;
+  listFileChanges(filter: FileChangeFilter): Promise<FileChangeRequest[]>;
+  getFileChange(id: string, filter: FileChangeFilter): Promise<FileChangeRequest | null>;
+  decideFileChange(id: string, actor: FileChangeActor, decision: Extract<FileChangeStatus, "approved" | "rejected">): Promise<FileChangeRequest | null>;
+  finishFileChange(id: string, status: Extract<FileChangeStatus, "succeeded" | "failed">, result: string): Promise<void>;
   addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details?: AuditDetails): Promise<void>;
-  listAudit(limit?: number): Promise<AuditEntry[]>;
+  listAudit(limit?: number, filter?: AuditFilter): Promise<AuditEntry[]>;
   createApiToken(userId: string, tokenHash: string, label: string): Promise<{ id: string; label: string; createdAt: string }>;
   findApiToken(tokenHash: string): Promise<ApiTokenOwner | null>;
   touchApiToken(id: string): Promise<boolean>;

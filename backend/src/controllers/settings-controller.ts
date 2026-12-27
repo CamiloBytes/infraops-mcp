@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import { z } from "zod";
 import { allPermissions, criticalPermissions, defaultPermissionFor, defaultRolePermissions, roles, type Permission, type Role } from "@infraops/contracts";
-import type { AuthenticationService } from "../services/index.js";
+import type { AuthenticationService, InfrastructureService } from "../services/index.js";
 import { AccessError, MissingEntityError, ValidationError, getRolePermissionOverrides, setRolePermissionOverrides } from "../services/index.js";
 import { requireAuthentication, requirePermission, rateLimit } from "../middleware/index.js";
 import type { InfrastructureRepository } from "../interfaces/index.js";
@@ -35,6 +35,12 @@ const rolePermissionSchema = z.object({
   permission: permissionNameSchema,
   enabled: z.boolean(),
 });
+
+const fileRootsSchema = z.object({
+  fileRoots: z.array(z.string()).max(20, "Puedes configurar como máximo 20 raíces permitidas."),
+});
+
+const serverIdSchema = z.string().uuid("Identificador de servidor no válido.");
 
 /**
  * Valida que la clave privada PEM corresponda al certificado PEM.
@@ -75,6 +81,7 @@ export function registerSettingsController(
   router: Router,
   repository: InfrastructureRepository,
   _authentication: AuthenticationService,
+  infrastructure: InfrastructureService,
 ): void {
   const requireAuth = requireAuthentication(repository);
 
@@ -127,6 +134,27 @@ export function registerSettingsController(
 
       await repository.addAudit(request.user!.id, "settings.certificate.updated", "settings", "certificates", { mode: "custom" });
       response.json({ ok: true, certFile: stored.certFile, keyFile: stored.keyFile });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  // --- Raíces permitidas para archivos ---
+  router.get("/api/settings/file-roots", requireAuth, requirePermission("servers:write"), async (request, response, next) => {
+    try {
+      const servers = await infrastructure.listFileRootSettings(request.user!);
+      response.json({ servers });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.put("/api/settings/file-roots/:serverId", requireAuth, requirePermission("servers:write"), rateLimit(30, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const input = fileRootsSchema.parse(request.body);
+      const serverId = serverIdSchema.parse(request.params.serverId);
+      const server = await infrastructure.updateServerFileRoots(request.user!, serverId, input.fileRoots);
+      response.json({ server });
     } catch (error) {
       if (!response.headersSent) next(error);
     }

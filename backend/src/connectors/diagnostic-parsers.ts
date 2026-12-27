@@ -1,6 +1,12 @@
+import { allowedLogFiles, allowedWindowsEventLogs } from "../interfaces/server-connector.js";
+import { validateLogFilters } from "./operations-parsers.js";
+import { validateSearchLimits, validateSearchPattern } from "./operations-parsers.js";
 import type {
   DiskUsageEntry,
   ListeningPort,
+  LogSearchQuery,
+  LogTail,
+  LogTailQuery,
   NetworkInfo,
   PortProcessInfo,
   ProcessInfo,
@@ -11,6 +17,10 @@ import type {
 
 export const DEFAULT_PROCESS_LIMIT = 25;
 export const MAX_PROCESS_LIMIT = 100;
+export const DEFAULT_LOG_LINES = 50;
+export const MAX_LOG_LINES = 200;
+const MAX_LOG_LINE_LENGTH = 1000;
+const serviceUnitPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.@:-]{0,127}$/;
 
 export interface NormalizedProcessQuery {
   limit: number;
@@ -79,6 +89,81 @@ export function normalizeProcessQuery(query: ProcessQuery = {}): NormalizedProce
     throw new Error("El filtro de procesos no es válido");
   }
   return { limit, sortBy, filter };
+}
+
+export function normalizeLogQuery(query: LogTailQuery): LogTailQuery & { lines: number } {
+  const lines = query.lines ?? DEFAULT_LOG_LINES;
+  if (!Number.isInteger(lines) || lines < 1 || lines > MAX_LOG_LINES) {
+    throw new Error(`El número de líneas debe ser un entero entre 1 y ${MAX_LOG_LINES}`);
+  }
+  validateLogFilters(query.level, query.since);
+  if (query.kind === "file" && (query.level !== undefined || query.since !== undefined)) {
+    throw new Error("Los filtros level y since solo están disponibles para unit o logName");
+  }
+  const filter = {
+    ...(query.level !== undefined ? { level: query.level } : {}),
+    ...(query.since !== undefined ? { since: query.since } : {}),
+  };
+  if (query.kind === "unit") {
+    if (!serviceUnitPattern.test(query.value)) throw new Error("La unidad de servicio no es válida");
+    return { kind: "unit", value: query.value, lines, ...filter };
+  }
+  if (query.kind === "file") {
+    if (!(allowedLogFiles as readonly string[]).includes(query.value)) {
+      throw new Error("El archivo de log no está en la lista permitida");
+    }
+    return { kind: "file", value: query.value, lines };
+  }
+  if (query.kind === "eventlog") {
+    const canonical = allowedWindowsEventLogs.find((name) => name.toLowerCase() === query.value.toLowerCase());
+    if (!canonical) throw new Error("El registro de eventos no está en la lista permitida");
+    return { kind: "eventlog", value: canonical, lines, ...filter };
+  }
+  throw new Error("El origen de log no es válido");
+}
+
+export type NormalizedLogSearchQuery = LogSearchQuery & { lines: number; maxMatches: number; pattern: string };
+
+export function normalizeSearchQuery(query: LogSearchQuery): NormalizedLogSearchQuery {
+  const logQuery = normalizeLogQuery({ kind: query.kind, value: query.value, lines: query.lines, level: query.level, since: query.since });
+  const pattern = validateSearchPattern(query.pattern);
+  const limits = validateSearchLimits(query.lines, query.maxMatches);
+  return {
+    kind: logQuery.kind,
+    value: logQuery.value,
+    lines: limits.lines,
+    maxMatches: limits.maxMatches,
+    pattern,
+    ...(logQuery.level ? { level: logQuery.level } : {}),
+    ...(logQuery.since ? { since: logQuery.since } : {}),
+  };
+}
+
+function clampLogLine(line: string): string {
+  return line.length > MAX_LOG_LINE_LENGTH ? `${line.slice(0, MAX_LOG_LINE_LENGTH)}…` : line;
+}
+
+function trimTrailingEmptyLines(lines: string[]): string[] {
+  const result = [...lines];
+  while (result.length > 0 && result[result.length - 1] === "") result.pop();
+  return result;
+}
+
+export function parseLogTail(raw: string, source: string, maxLines: number): LogTail {
+  const lines = trimTrailingEmptyLines(raw.split(/\r?\n/).map(clampLogLine));
+  return { source, lines: lines.slice(-maxLines) };
+}
+
+export function normalizeLogTail(raw: unknown, fallbackSource: string, maxLines: number): LogTail {
+  const data = asRecord(raw);
+  const source = nullableText(data.source) ?? fallbackSource;
+  const lines = asArray(data.lines)
+    .flatMap((item) => {
+      const line = nullableText(item);
+      return line === null ? [] : [clampLogLine(line)];
+    })
+    .slice(-maxLines);
+  return { source, lines };
 }
 
 export function applyProcessQuery(processes: ProcessInfo[], query: NormalizedProcessQuery): ProcessInfo[] {

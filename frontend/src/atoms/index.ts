@@ -1,5 +1,8 @@
 export { Status } from "./Status";
+export { BackButton } from "./BackButton";
 export { Badge, type BadgeTone } from "./Badge";
+export { Skeleton } from "./Skeleton";
+export { SlidingIndicator } from "./SlidingIndicator";
 export { Button, type ButtonVariant } from "./Button";
 export { ButtonLink } from "./ButtonLink";
 export { Field } from "./Field";

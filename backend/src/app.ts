@@ -78,7 +78,7 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   const router = express.Router();
   registerAuthController(router, repository, authentication);
   registerMcpController(router, authentication, infrastructure, cloud);
-  registerSettingsController(router, repository, authentication);
+  registerSettingsController(router, repository, authentication, infrastructure);
   app.use(router);
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
   app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {

@@ -23,12 +23,15 @@ export interface PublicServer {
   location: ServerLocation;
   port: number;
   tags: string[];
+  fileRoots: string[];
   createdAt: string;
   credentialConfigured: boolean;
 }
 
 export type ServiceAction = "start" | "stop" | "restart";
 export type ActionStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed";
+export type FileChangeOperation = "create_folder" | "create_shared_folder" | "set_permissions";
+export type FileChangeStatus = ActionStatus;
 
 export type CloudProvider = "aws" | "azure";
 export type CloudAction = "start" | "stop" | "restart";
@@ -100,6 +103,21 @@ export interface ActionRequest {
   result: string | null;
 }
 
+export interface FileChangeRequest {
+  id: string;
+  serverId: string;
+  serverName: string;
+  operation: FileChangeOperation;
+  paramsJson: string;
+  requestedBy: string;
+  requestedByName: string;
+  approvedBy: string | null;
+  status: FileChangeStatus;
+  createdAt: string;
+  finishedAt: string | null;
+  result: string | null;
+}
+
 export interface HealthSnapshot {
   hostname: string;
   os: string;
@@ -113,6 +131,10 @@ export interface ServiceInfo {
   name: string;
   state: string;
   description?: string;
+  enabled?: boolean | null;
+  startupType?: string | null;
+  pid?: number | null;
+  memoryMb?: number | null;
 }
 
 export type PublicUser = Omit<User, "permissionOverrides"> & {
@@ -139,6 +161,11 @@ export const allPermissions = [
   "servers:exec",
   "servers:terminal",
   "servers:connect",
+  "servers:diagnostics:read",
+  "servers:files:read",
+  "servers:files:write",
+  "servers:shares:manage",
+  "servers:inventory:read",
   "services:read",
   "users:read",
   "users:write",
@@ -161,8 +188,8 @@ export const criticalPermissions: readonly Permission[] = ["settings:manage", "p
 
 export const defaultRolePermissions: Record<Role, readonly string[]> = {
   root: ["*"],
-  admin: ["servers:read", "servers:write", "servers:health", "servers:exec", "servers:terminal", "services:read", "servers:connect", "users:read", "users:write", "actions:request", "actions:approve", "audit:read", "cloud:read", "cloud:discover", "cloud:import", "cloud:request", "cloud:approve", "cloud:configure", "settings:manage", "permissions:manage"],
-  operator: ["servers:read", "servers:health", "services:read", "servers:connect", "actions:request", "cloud:read", "cloud:request"],
+  admin: ["servers:read", "servers:write", "servers:health", "servers:exec", "servers:terminal", "services:read", "servers:connect", "servers:diagnostics:read", "servers:files:read", "servers:files:write", "servers:shares:manage", "servers:inventory:read", "users:read", "users:write", "actions:request", "actions:approve", "audit:read", "cloud:read", "cloud:discover", "cloud:import", "cloud:request", "cloud:approve", "cloud:configure", "settings:manage", "permissions:manage"],
+  operator: ["servers:read", "servers:health", "services:read", "servers:connect", "servers:diagnostics:read", "servers:files:read", "servers:inventory:read", "actions:request", "cloud:read", "cloud:request"],
   reader: ["servers:read", "servers:health", "services:read", "servers:connect", "cloud:read"],
 };
 

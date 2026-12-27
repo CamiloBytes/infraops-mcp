@@ -1,8 +1,10 @@
 import { useEffect, useRef, type FormEvent } from "react";
+import { motion } from "motion/react";
 import type { CloudProvider } from "@infraops/contracts";
 import type { CloudConnectionFormField, CloudConnectionFormValues } from "../validation";
 import { TextField } from "../molecules";
 import { Button, Field, Select } from "../atoms";
+import { modalMotion } from "../motion";
 
 export function CloudConnectionForm({ form, saving, error, onFieldChange, onProviderChange, onAuthModeChange, onSubmit, onClose }: {
   form: CloudConnectionFormValues;
@@ -17,17 +19,18 @@ export function CloudConnectionForm({ form, saving, error, onFieldChange, onProv
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
 
-  return <dialog ref={dialog} className="m-auto w-[min(860px,calc(100vw-32px))] max-h-[90dvh] rounded-2xl border border-line bg-paper p-0 text-ink shadow-[0_30px_100px_rgba(9,29,34,0.34)] [&::backdrop]:bg-[rgba(9,29,34,0.65)] [&::backdrop]:backdrop-blur-md" aria-labelledby="cloud-connection-title" onCancel={(event) => {
+  return <dialog ref={dialog} className="m-auto w-[min(860px,calc(100vw-32px))] max-h-[90dvh] overflow-hidden rounded-2xl border border-line bg-paper p-0 text-ink shadow-[0_30px_100px_rgba(9,29,34,0.34)] [&::backdrop]:bg-[rgba(9,29,34,0.65)] [&::backdrop]:backdrop-blur-md" aria-labelledby="cloud-connection-title" onCancel={(event) => {
     event.preventDefault();
     if (!saving) onClose();
   }}>
-    <form onSubmit={onSubmit} autoComplete="off" className="flex max-h-[90dvh] flex-col">
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-paper px-7 py-5">
+    <motion.form {...modalMotion} onSubmit={onSubmit} autoComplete="off" className="flex max-h-[90dvh] flex-col">
+      <div className="flex shrink-0 items-center justify-between border-b border-line bg-paper px-7 py-5">
         <h2 id="cloud-connection-title" className="m-0 font-display text-2xl font-bold">Añadir conexión AWS o Azure</h2>
-        <button type="button" className="grid size-9 place-items-center rounded-full bg-bg text-xl text-muted" disabled={saving} aria-label="Cerrar formulario" onClick={onClose}>×</button>
+        <button type="button" className="grid size-9 place-items-center rounded-full bg-bg text-xl text-muted transition hover:bg-brand-soft hover:text-brand" disabled={saving} aria-label="Cerrar formulario" onClick={onClose}>×</button>
       </div>
 
-      <fieldset disabled={saving} className="flex-1 overflow-y-auto px-7 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-7 py-4 [scrollbar-gutter:stable]">
+        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <TextField label="Nombre de la conexión" value={form.name} required maxLength={100} autoFocus onChange={(event) => onFieldChange("name", event.target.value)} placeholder="Producción" />
           <Field label="Proveedor">
@@ -61,14 +64,15 @@ export function CloudConnectionForm({ form, saving, error, onFieldChange, onProv
             {form.authMode === "secret" && <TextField label="Valor del secreto de aplicación" type="password" required value={form.clientSecret ?? ""} maxLength={4096} autoComplete="new-password" onChange={(event) => onFieldChange("clientSecret", event.target.value)} hint="Introduce el valor del secreto, no su identificador." />}
           </>}
         </div>
-      </fieldset>
+        </fieldset>
+      </div>
 
       <p className="mx-7 mt-4 rounded-lg border-l-2 border-brand bg-brand-soft px-3 py-2.5 text-[12px] leading-relaxed text-muted">Las credenciales se guardan cifradas. Al guardar se valida el formato; Descubrir comprobará el acceso real al proveedor. Las identidades de backend deben estar disponibles donde corre InfraOps.</p>
       {error && <p className="mx-7 mt-3 text-[12px] text-[#a34435]" role="alert">{error}</p>}
-      <div className="sticky bottom-0 z-10 mt-5 flex justify-end gap-2 border-t border-line bg-paper px-7 py-4 shadow-[0_-10px_24px_rgba(17,52,53,0.04)]">
+      <div className="flex shrink-0 justify-end gap-2 border-t border-line bg-paper px-7 py-4 shadow-[0_-10px_24px_rgba(17,52,53,0.04)]">
         <Button variant="outline" disabled={saving} onClick={onClose}>Cancelar</Button>
         <Button variant="primary" type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar conexión"}</Button>
       </div>
-    </form>
+    </motion.form>
   </dialog>;
 }

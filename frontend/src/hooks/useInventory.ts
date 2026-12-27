@@ -3,6 +3,7 @@ import type { PublicServer } from "@infraops/contracts";
 import { ApiError, gql } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
+import { useFeedback } from "../providers/FeedbackProvider";
 import { emptyForm, serverSchema, type ServerForm } from "../validation";
 
 const query = "query { servers { id name host os connector location port tags credentialConfigured createdAt } }";
@@ -23,6 +24,7 @@ function registrationInput({ id: _id, tags, username, password, privateKey, pass
 
 export function useInventory(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
+  const { confirm } = useFeedback();
   const [revision, refresh] = useRevision();
   const result = useQuery<{ servers: PublicServer[] }>(query, enabled, revision, onExpired);
   const [form, setForm] = useState<ServerForm | null>(null);
@@ -69,7 +71,14 @@ export function useInventory(enabled: boolean, feedback: SessionFeedback) {
   }
 
   async function remove(server: PublicServer): Promise<boolean> {
-    if (!window.confirm(`¿Eliminar ${server.name} del inventario?`)) return false;
+    const confirmed = await confirm({
+      title: `¿Eliminar ${server.name}?`,
+      description: "Se retirará del inventario y dejará de estar disponible para operaciones por MCP y panel.",
+      confirmLabel: "Eliminar servidor",
+      cancelLabel: "Conservar",
+      tone: "danger",
+    });
+    if (!confirmed) return false;
     try {
       const result = await gql<{ deleteServer: boolean }>(`mutation($id: ID!) { deleteServer(id: $id) }`, { id: server.id });
       if (!result.deleteServer) throw new ApiError("El servidor ya no está disponible.", "NOT_FOUND");

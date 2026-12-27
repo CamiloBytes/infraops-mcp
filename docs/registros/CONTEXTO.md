@@ -1,5 +1,268 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Evitar salto por cambio de altura de contenido y suavizar indicadores
+
+### Objetivo
+
+Eliminar el salto visual al cambiar pestañas de Configuración cuando las páginas tienen distinta altura y evitar que el indicador se mueva junto con el contenido; hacer que el indicador deslizante siga siendo suave y uniforme sin importar la distancia.
+
+### Archivos involucrados
+
+- `frontend/src/styles.css`: `scrollbar-gutter: stable` en `html` para que la aparición/desaparición de scrollbar no desplace el ancho de la página al cambiar de pestaña.
+- `frontend/src/templates/DashboardLayout.tsx`: la transición global de contenido usa solo opacidad (sin desplazamiento vertical) y se omite en `/configuracion/*`; las pestañas permanecen inmóviles mientras `SettingsRoute` anima solo el contenido inferior.
+- `frontend/src/routes/settings.tsx`: contenedor del `Outlet` con altura mínima y entrada suave (`opacity` + `y` pequeño) keyed por ruta; la barra de pestañas queda fuera de esa animación.
+- `frontend/src/motion.ts`: duración de pastilla deslizante `0.38 s`.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: nota del ajuste.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `frontend/test/ui-standards.test.mjs`: 2 aprobadas, 0 fallidas.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Indicadores deslizantes por medición y scroll estable del modal
+
+### Objetivo
+
+Corregir el salto de las pestañas de Configuración y del menú lateral reemplazando `layoutId` por un indicador único medido que se desplaza y estira suavemente; normalizar la duración sin importar la distancia; y hacer que el cuerpo del modal de servidor tenga scroll interno real con el pie fijo.
+
+### Archivos involucrados
+
+- `frontend/src/hooks/useSlidingIndicator.ts` (nuevo): mide pestaña/ítem activo y contenedor con `ResizeObserver`, devuelve posición y tamaño del indicador.
+- `frontend/src/atoms/SlidingIndicator.tsx` (nuevo): indicador absoluto animado con `motion` (`x`, `y`, `width`, `height`, opacidad).
+- `frontend/src/motion.ts`: `slidingTransition` con duración fija de `0.34 s`.
+- `frontend/src/routes/settings.tsx`: pestañas de Configuración con indicador medido que se estira y sigue la pestaña activa.
+- `frontend/src/templates/DashboardLayout.tsx`: `SidebarNav` con indicador medido para el menú lateral; transición de contenido mantenida.
+- `frontend/src/organisms/ServerFormModal.tsx` y `CloudConnectionForm.tsx`: contenedor de scroll separado del `fieldset`, `scrollbar-gutter:stable`, pie/encabezado fijos y cuerpo desplazable.
+- `frontend/test/ui-standards.test.mjs`: comprueba indicadores medidos y scroll del modal.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: ajuste posterior registrado.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Ajuste de modal SSH, indicadores deslizantes y transiciones de página
+
+### Objetivo
+
+Corregir el formulario de servidor para que todos los campos SSH sean visibles sin redimensionar la llave; hacer que el indicador activo de las pestañas de Configuración y del menú lateral se desplace con `layoutId`; y suavizar la navegación/carga de páginas con `motion`.
+
+### Archivos involucrados
+
+- `frontend/src/organisms/ServerFormModal.tsx`: distribución compacta en dos columnas; contraseña/passphrase en la misma fila; llave privada con altura reducida; huella y etiquetas visibles; scroll interno conservado.
+- `frontend/src/routes/settings.tsx`: indicador deslizante `layoutId="settings-active-tab"` en pestañas de Configuración.
+- `frontend/src/templates/DashboardLayout.tsx`: indicador deslizante por ámbito en menú lateral (`layoutId`), animación de contenido al cambiar de ruta con `useAnimationControls` y `useReducedMotion`.
+- `frontend/src/molecules/QueryPage.tsx`: transición `AnimatePresence` entre carga, error y datos.
+- `frontend/test/ui-standards.test.mjs`: comprueba indicadores `layoutId` y transición de contenido.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: nota de ajuste posterior.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Implementación de mejora de interfaz, alertas y animaciones
+
+### Objetivo
+
+Ejecutar el plan `PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: corregir el formulario de servidor Linux, reemplazar alertas nativas por diálogos y toasts accesibles, unificar navegación de retorno, mejorar responsive/estados de carga y añadir animaciones con `motion`.
+
+### Archivos involucrados
+
+- `frontend/package.json` y `pnpm-lock.yaml`: dependencias `@radix-ui/react-dialog`, `@radix-ui/react-alert-dialog` y `sonner`.
+- `frontend/src/providers/FeedbackProvider.tsx`: proveedor global de confirmaciones (`AlertDialog`), formularios de entrada (`Dialog`) y notificaciones (`Toaster`); hook `useFeedback`.
+- `frontend/src/main.tsx`: `MotionConfig reducedMotion="user"` y `FeedbackProvider` en la raíz.
+- `frontend/src/motion.ts`: tokens/variantes de movimiento (`modalMotion`, `overlayMotion`, `pageMotion`, `listItemMotion`).
+- `frontend/src/organisms/ServerFormModal.tsx` y `CloudConnectionForm.tsx`: layout flex con `min-h-0`, scroll interno estable, footer fijo, campos SSH agrupados y animados, `resize-y` acotado.
+- `frontend/src/hooks/useInventory.ts`, `useMcpAccess.ts`, `useCloudInventory.ts`, `useCloudApprovals.ts`, `useApprovals.ts`: reemplazo de `window.confirm`/`window.prompt` por `useFeedback` con confirmaciones/prompts propios y estados de envío.
+- `frontend/src/routes/settings.tsx` y `pages/Dashboard.tsx`: feedback global real para Configuración, toasts centralizados y `SettingsRoute` estable.
+- `frontend/src/atoms/BackButton.tsx`, `Skeleton.tsx`, `atoms/index.ts`: navegación de retorno, esqueleto de carga y exportaciones.
+- `frontend/src/molecules/Headings.tsx`, `QueryPage.tsx`: animación de encabezados, soporte de retorno y skeleton de carga.
+- `frontend/src/templates/DashboardLayout.tsx`: navegación móvil con drawer animado, overlay, Escape y cierre al cambiar de ruta.
+- `frontend/src/pages/ServerDetailsPage.tsx`, `CloudPage.tsx`, `FileRootsPage.tsx`, `PermissionsPage.tsx`, `RolePermissionsPage.tsx`: botones/encabezados de retorno consistentes, skeletons y animación de tarjetas.
+- `frontend/src/organisms/FileRootCard.tsx`: confirmación propia al restablecer raíces.
+- `frontend/src/ui.ts`, `atoms/Input.tsx`, `Select.tsx`, `TextArea.tsx`: foco visible/transiciones consistentes.
+- `frontend/test/ui-standards.test.mjs` (nuevo): comprueba ausencia de diálogos nativos y presencia de base de movimiento/feedback/layout estable.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: estado actualizado.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto (backend y frontend).
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin `window.alert`, `window.confirm` ni `window.prompt` en `frontend/src`.
+- Revisión visual manual en navegador pendiente de confirmación del usuario. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan de mejora de interfaz, alertas y animaciones por partes
+
+### Objetivo
+
+Crear un plan ejecutable por partes para mejorar toda la interfaz del panel, corregir el defecto del formulario de servidor Linux (campos de passphrase y huella SSH ocultos hasta redimensionar el textarea de llave), reemplazar `window.confirm`/`window.prompt` por diálogos y notificaciones con librería accesible, estandarizar navegación/retorno, añadir estados de carga/error y aplicar animaciones suaves con `motion`.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md` (nuevo): diagnóstico concreto del código actual, decisiones de librerías (Radix UI AlertDialog/Dialog + Sonner sobre `motion` existente), siete partes de ejecución (0–6), archivos previsibles, criterios de aceptación, pruebas y riesgos.
+- `docs/planes/PLAN_SUB_07_EXPERIENCIA_PANEL_INTEGRACIONES_DISENO.md`: referencia al plan de ejecución detallado.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Plan dividido en partes secuenciales con validación entre cada una; no se modificó código de frontend en esta tarea.
+- Hallazgos verificados en el código: 6 usos de `window.confirm`/`window.prompt` en hooks, `motion` solo aplicado al toast del panel, diálogo nativo con área desplazable sin `min-h-0` en `ServerFormModal` y botones de retorno inconsistentes.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan maestro de cobertura empresarial y limpieza de planes obsoletos
+
+### Objetivo
+
+Incorporar al repositorio el plan maestro y sus ocho subplanes de cobertura empresarial (plataforma/seguridad, operaciones Windows, Linux, observabilidad/analítica, red/almacenamiento/respaldo/PKI, nube/virtualización/contenedores, experiencia/diseño e identidad/AD al final), y retirar los planes anteriores ya completados o reemplazados para dejar una única hoja de ruta vigente.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md` (nuevo, movido desde el directorio de planificación): visión, principios, línea base actual, personas, orden de fases, arquitectura objetivo, estándares de aceptación y riesgos.
+- `docs/planes/PLAN_SUB_01_PLATAFORMA_SEGURIDAD_ESCALA.md` … `docs/planes/PLAN_SUB_08_IDENTIDAD_DIRECTORIO_AD.md` (nuevos): subplanes detallados en orden de ejecución, con AD/identidad como última fase.
+- Planes retirados de `docs/planes/`: `PLAN_ADMINISTRACION_MCP.md`, `PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `PLAN_DASHBOARD.md`, `PLAN_DISENO_FRONTEND.md`, `PLAN_GIT.md`, `PLAN_INSTALADOR_CERTIFICADOS.md`, `PLAN_MCP_DISPONIBILIDAD.md`, `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `PLAN_REFACTOR_FRONTEND.md`, `PLAN_TERMINAL_WEB.md`, `PLAN_TIPOGRAFIA_FRONTEND.md` y `PLAN_UI_MODULAR.md`; su historial permanece en este registro.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `docs/planes` contiene únicamente el plan maestro y sus ocho subplanes vigentes.
+- Las referencias internas del plan maestro apuntan a los nombres `PLAN_SUB_*.md` existentes.
+- El directorio temporal de planificación de OpenCode quedó sin copias duplicadas.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Configuración de raíces permitidas (`fileRoots`) desde la vista
+
+### Objetivo
+
+Permitir que un administrador configure las raíces permitidas de archivos por servidor desde **Configuración → Carpetas permitidas**, sin reenviar credenciales, con validación por sistema operativo, alcance, auditoría y sin exponer rutas fuera de la allowlist.
+
+### Archivos involucrados
+
+- `backend/src/services/infrastructure-service.ts`: métodos `listFileRootSettings` y `updateServerFileRoots`; vista de raíces configuradas/efectivas/predeterminadas, validación reutilizada (`normalizeFileRoots`), actualización sin alterar credenciales y auditoría `server.file_roots.updated` (sin secretos).
+- `backend/src/controllers/settings-controller.ts`: `GET /api/settings/file-roots` y `PUT /api/settings/file-roots/:serverId` con permiso `servers:write`, validación Zod y rate limit.
+- `backend/src/app.ts`: inyección de `InfrastructureService` en el controlador de configuración.
+- `frontend/src/validation.ts`: `parseFileRootsText` para validar y normalizar rutas Windows/Linux en el cliente.
+- `frontend/src/hooks/useFileRoots.ts` y `frontend/src/hooks/index.ts`: carga con cancelación, estado de guardado por servidor y actualización de raíces.
+- `frontend/src/organisms/FileRootCard.tsx` y `frontend/src/organisms/index.ts`: tarjeta por servidor con rutas efectivas, editor, guardar y restablecer predeterminadas.
+- `frontend/src/pages/FileRootsPage.tsx` y `frontend/src/pages/index.ts`: página de configuración con permisos `settings:manage` y `servers:write`.
+- `frontend/src/routes/settings.tsx` y `frontend/src/routes/Router.tsx`: pestaña **Carpetas permitidas** y ruta `/configuracion/archivos`, más el fallback SPA existente `/configuracion/:section`.
+- `backend/test/settings-file-roots.test.mjs` (nuevo): listado, normalización, credenciales intactas, auditoría, validación de rutas Windows/Linux, permisos y alcance.
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto en contratos, backend y frontend.
+- `pnpm lint`: sin errores.
+- `pnpm test` (con `OPENSSL_BIN`): 66 pruebas, 62 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 4 pruebas nuevas de `backend/test/settings-file-roots.test.mjs`.
+- Pruebas dirigidas `backend/test/settings-file-roots.test.mjs`: 4 aprobadas; `frontend/test/dev-proxy.test.mjs`: 1 aprobada.
+- `git diff --check`: solo avisos esperados de conversión LF/CRLF en Windows.
+- La vista permite dejar la lista vacía para volver a las raíces predeterminadas del SO; los cambios quedan auditados. El plan de animaciones y diseño visual queda pendiente para una tarea posterior. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Fix WinRM `spawn ENAMETOOLONG` tras añadir diagnósticos
+
+### Objetivo
+
+Corregir el fallo de todas las operaciones WinRM (`health`, `services`, diagnósticos) en Windows Server después de ampliar el script PowerShell del conector: `spawn ENAMETOOLONG` al superar el límite de línea de comandos de Windows.
+
+### Causa
+
+El script PowerShell embebido en `winrm-connector.ts` creció hasta 25,662 caracteres; al codificarlo en UTF-16LE/Base64 para `-EncodedCommand` ocupaba 68,432 caracteres, por encima del máximo de Windows (~32,767). El proceso Node fallaba al lanzar PowerShell antes de conectar por WinRM.
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: se eliminó `-EncodedCommand`; el script se escribe con BOM UTF-8 en un archivo temporal exclusivo (`infraops-winrm-*/winrm.ps1`) y se ejecuta con `-File` (con `-ExecutionPolicy Bypass` en Windows). El temporal se elimina al cerrar/fallar y se propaga el error de creación.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- Pruebas dirigidas `diagnostics.test.mjs` y `mcp-diagnostics.test.mjs`: 7 aprobadas, 0 fallidas.
+- Prueba manual del conector compilado contra un host local sin WinRM: el proceso lanza PowerShell y devuelve error de conexión remota (ya no `ENAMETOOLONG`), sin dejar directorios temporales.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 6 (documentación y validación final)
+
+### Objetivo
+
+Cerrar el plan con la guía de operaciones MCP actualizada a 5A–5C (archivos/compartidos, logs/auditoría e inventario), enlazarla desde la documentación principal y registrar la validación final.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_MCP_OPERACIONES.md` (nuevo): catálogo completo de las 42 herramientas MCP agrupadas por inventario/servicios, diagnóstico, archivos/permisos/compartidos, logs/auditoría, inventario de cumplimiento, nube y resumen; tabla de permisos, casos de uso, allowlists `fileRoots`, límites, aprobaciones, diferencias Linux/Windows, errores frecuentes y verificación rápida.
+- `README.md` y `docs/guias/MANUAL_USUARIO.md`: enlace a la guía de operaciones MCP.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`: estado **completado**, Fase 6 detallada (5A–5C) y pendientes de validación marcados.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- `pnpm db:validate`: esquema válido.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 62 pruebas, 58 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Enlaces relativos de la guía nueva y documentos enlazados: sin destinos rotos. Sin secretos registrados.
+- Plan `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` cerrado (Fases 1–6 completadas).
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 5 (archivos/compartidos, logs/auditoría e inventario)
+
+### Objetivo
+
+Implementar la ampliación de la Fase 5 propuesta tras la investigación: 5A archivos, permisos y carpetas compartidas con allowlist y aprobaciones; 5B búsqueda de logs y auditoría por MCP; 5C inventario de seguridad/cumplimiento y resumen consolidado.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: permisos `servers:files:read`, `servers:files:write`, `servers:shares:manage` y `servers:inventory:read` (Root/Admin/Operador según perfil), tipo `FileChangeRequest`, `fileRoots` en `PublicServer` y campos opcionales en `ServiceInfo`.
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261226010000_file_changes/migration.sql`: columna `servers.file_roots` y tabla/enums `file_change_requests`.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos de archivos, logs, inventario y cambios; interfaces `ServerFilesConnector` y `ServerInventoryConnector`; `tailLog` con `level`/`since`, `searchLogs` y `logSources` en `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts` y `backend/src/connectors/operations-parsers.ts`: parsers, normalizadores y validaciones de archivos, logs, inventario, allowlists y límites.
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: implementación SSH (SFTP/SSH) y WinRM (PowerShell 5.1) de archivos, permisos, recursos compartidos, logs y las ocho consultas de inventario; `services.list` ampliado.
+- `backend/src/services/infrastructure-service.ts`: allowlist `fileRoots` por servidor (con valores por defecto), resolución de rutas sin `..`, bloqueo de archivos sensibles, validación OS-specific, auditoría `server.files.*`, `server.inventory.*`, `file.change.*`, `audit.searched`; métodos de lectura, solicitud, aprobación y ejecución de cambios de archivos, `searchLogs`, `logSources`, `searchAudit` y `overview`.
+- `backend/src/controllers/mcp-controller.ts`: herramientas `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares`, `servers.create_folder`, `servers.create_shared_folder`, `servers.set_permissions`, `servers.search_logs`, `servers.log_sources`, `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync`, `servers.list_connections`, `audit.search` e `infra.overview`; `servers.disk_usage` acepta `path`.
+- `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/models/prisma-infrastructure-repository.ts`: persistencia y filtros de `file_change_requests`, `fileRoots`, consultas de auditoría con filtros y `ServerStorageInput`.
+- `backend/src/graphql/schema.ts`, `backend/src/controllers/graphql-controller.ts`: `FileChangeRequest`, `fileChanges`, `decideFileChange`, `Server.fileRoots` y `ServerInput.fileRoots`.
+- Frontend: `frontend/src/hooks/useApprovals.ts`, `frontend/src/pages/DashboardPages.tsx`, `frontend/src/routes/panel.tsx`: consulta de cambios de archivos y sección **Archivos y permisos** con aprobación/rechazo en **Aprobaciones**.
+- Pruebas: `backend/test/mcp-files-inventory.test.mjs` (nuevo), `backend/test/operations.test.mjs` (nuevo), `backend/test/mcp-diagnostics.test.mjs` (herramientas registradas), `backend/test/diagnostics.test.mjs` (ajuste de comando citado).
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_PERMISOS.md`, `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck` y `pnpm build`: correctos en contracts, backend y frontend.
+- Script PowerShell validado con el parser de `powershell.exe`: `SYNTAX_OK` (4694 tokens).
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 62 pruebas, 58 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Requiere aplicar la migración `20261226010000_file_changes` (`pnpm db:deploy`) antes de usar la nueva versión. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 4 (herramientas MCP de diagnóstico)
+
+### Objetivo
+
+Exponer las operaciones de diagnóstico de solo lectura como herramientas MCP con permiso y alcance, validación, auditoría y pruebas, incluyendo `servers.tail_log` con orígenes permitidos.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: nuevo permiso `servers:diagnostics:read` en `allPermissions` y en los valores por defecto de Admin y Operador (Root lo hereda de `*`; Lector no lo trae por defecto y puede recibirlo por excepción).
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `LogTailQuery`/`LogTail`, allowlist inicial de archivos de log y registros de eventos de Windows, y `tailLog` en `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts`: normalización de log, allowlist y validación de líneas (`1..200`, 50 por defecto).
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: `tailLog` en Linux (`journalctl -u` o `tail` sobre archivo permitido) y Windows (`Get-WinEvent` sobre `Application`, `System` o `Security`).
+- `backend/src/services/infrastructure-service.ts`: métodos de diagnóstico con permiso `servers:diagnostics:read`, alcance, validación Zod de parámetros y auditoría `server.diagnostic.operation`, `server.diagnostic.denied` y `server.diagnostic.failed` (sin salida ni credenciales); `findPort`, `listProcesses` y `tailLog` registran solo metadatos acotados.
+- `backend/src/controllers/mcp-controller.ts`: herramientas `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.list_system_users` y `servers.network_info`.
+- `backend/test/mcp-diagnostics.test.mjs` (nuevo): contratos, permisos, alcance, validación, auditoría, sanitización de errores y registro/llamada de herramientas MCP; `backend/test/diagnostics.test.mjs` ampliado con `tailLog` SSH y WinRM.
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_PERMISOS.md`, `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- Script PowerShell validado con el parser de `powershell.exe`: `SYNTAX_OK`.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 53 pruebas, 49 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 5 pruebas nuevas de `backend/test/mcp-diagnostics.test.mjs` y las pruebas ampliadas de `backend/test/diagnostics.test.mjs`.
+- Fase 4 completada. Pendientes del plan: Fase 5 (explorador de archivos y carpetas compartidas con allowlists por servidor y aprobaciones) y Fase 6 (guía de operaciones MCP y validación final). Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Plan operaciones MCP: Fase 3 (conectores de diagnóstico)
 
 ### Objetivo

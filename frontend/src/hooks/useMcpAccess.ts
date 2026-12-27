@@ -3,11 +3,13 @@ import type { ApiToken } from "@infraops/contracts";
 import { ApiError, gql } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
+import { useFeedback } from "../providers/FeedbackProvider";
 
 const query = "query { apiTokens { id label createdAt lastUsedAt } }";
 
 export function useMcpAccess(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
+  const { prompt, confirm } = useFeedback();
   const [revision, refresh] = useRevision();
   const result = useQuery<{ apiTokens: ApiToken[] }>(query, enabled, revision, onExpired);
   const [token, setToken] = useState("");
@@ -19,7 +21,16 @@ export function useMcpAccess(enabled: boolean, feedback: SessionFeedback) {
   }, [enabled]);
 
   async function create() {
-    const label = window.prompt("Nombre para el token, por ejemplo: cliente de IA")?.trim();
+    if (creation.current && !creation.current.signal.aborted) return;
+    const label = await prompt({
+      title: "Crear token MCP",
+      description: "Usa un nombre que identifique el cliente o la persona que consumirá el token. Solo se mostrará una vez.",
+      label: "Nombre del token",
+      placeholder: "cliente de IA",
+      required: true,
+      maxLength: 80,
+      confirmLabel: "Crear token",
+    });
     if (!label || (creation.current && !creation.current.signal.aborted)) return;
     const operation = new AbortController();
     creation.current = operation;
@@ -39,7 +50,14 @@ export function useMcpAccess(enabled: boolean, feedback: SessionFeedback) {
   }
 
   async function revoke(id: string) {
-    if (!window.confirm("Este token dejará de funcionar inmediatamente. ¿Revocarlo?")) return;
+    const confirmed = await confirm({
+      title: "Revocar token MCP",
+      description: "Este token dejará de funcionar inmediatamente y no se podrá recuperar.",
+      confirmLabel: "Revocar token",
+      cancelLabel: "Conservar",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     try {
       const result = await gql<{ revokeApiToken: boolean }>(`mutation($id: ID!) { revokeApiToken(id: $id) }`, { id });
       if (!result.revokeApiToken) throw new ApiError("El token ya no está disponible.", "NOT_FOUND");

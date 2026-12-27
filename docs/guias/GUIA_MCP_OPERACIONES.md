@@ -1,0 +1,229 @@
+# Guía de operaciones MCP de InfraOps
+
+Esta guía explica cómo usar las herramientas MCP de InfraOps para diagnosticar y operar servidores Linux (SSH) y Windows (WinRM) desde un cliente compatible, qué permisos exige cada operación y cómo funcionan las allowlists, los límites y las aprobaciones. Para el modelo de permisos, consulta la [guía de permisos](GUIA_PERMISOS.md); para el uso general del panel, el [manual de usuario](MANUAL_USUARIO.md).
+
+## Antes de empezar
+
+1. En el panel abre **Acceso MCP** y crea un token personal. Copia el token cuando aparezca: no volverá a mostrarse.
+2. Configura en el cliente MCP el endpoint `https://<instalación>/mcp` sobre HTTPS y la cabecera `Authorization: Bearer <token>`.
+3. Las herramientas usan **los permisos efectivos y el alcance** de la persona dueña del token en cada llamada. Si sus permisos o alcance cambian, el token aplica los nuevos valores de inmediato.
+4. Antes de operar sobre un servidor, llama a `servers.list` y usa su `id`.
+
+Los tokens no otorgan permisos propios: para autorizar una operación se necesitan el permiso indicado en cada tabla y alcance sobre el servidor (`allowedServerIds`). Las operaciones de escritura de archivos y permisos **no se ejecutan directamente**: crean una solicitud pendiente que debe aprobar otra persona en el panel.
+
+## Permisos y herramientas
+
+| Permiso | Herramientas principales |
+| --- | --- |
+| `servers:read` | `servers.list`, `servers.list_files`, `servers.download_file` e `infra.overview` (inventario). |
+| `servers:connect` | Comprobación de conexión desde el panel (GraphQL `checkServerConnection`); no es una herramienta MCP propia. |
+| `servers:health` | `servers.health`. |
+| `servers:write` / `servers:exec` | `servers.write_file`, `servers.deploy` / `servers.run_command` (además Root/Admin para `run_command`). |
+| `servers:diagnostics:read` | `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users` y `servers.network_info`. |
+| `servers:files:read` | `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con `path`. |
+| `servers:files:write` | `servers.create_folder` (solicitud + aprobación). |
+| `servers:shares:manage` | `servers.create_shared_folder` y `servers.set_permissions` (solicitud + aprobación). |
+| `servers:inventory:read` | `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`. |
+| `services:read` | `services.list`. |
+| `actions:request` / `actions:approve` | `services.request_action` / `actions.list` y seguimiento de aprobaciones. |
+| `cloud:read` / `cloud:request` | `cloud.instances`, `cloud.refresh`, `cloud.actions` / `cloud.request_action`. |
+| `audit:read` | `audit.search`. |
+
+Las herramientas que no aparecen en esta tabla (`servers.list`, `services.request_action`, `cloud.*`, etc.) conservan la política descrita en el [manual de usuario](MANUAL_USUARIO.md) y la [guía de nube](GUIA_NUBE.md).
+
+## Catálogo de herramientas
+
+### Inventario, salud y servicios
+
+| Herramienta | Qué hace | Permiso y notas |
+| --- | --- | --- |
+| `servers.list` | Lista los servidores dentro del alcance del usuario. | `servers:read`. |
+| `servers.health` | Consulta hostname, SO, uptime, carga, memoria y disco raíz. | `servers:health` + alcance; `servers.system_info` ofrece más detalle de CPU, kernel y arquitectura con `servers:diagnostics:read`. |
+| `services.list` | Lista servicios del host con estado, descripción, arranque, habilitado y PID cuando está disponible. | `services:read` + alcance. |
+| `services.request_action` | Crea una solicitud pendiente para iniciar, detener o reiniciar un servicio. | `actions:request`; otra persona la aprueba en el panel. |
+| `actions.list` | Lista las solicitudes de servicio visibles para el usuario. | Sin permiso especial; filtra por alcance y por solicitante salvo `actions:approve`. |
+
+### Diagnóstico de solo lectura
+
+| Herramienta | Qué hace | Permiso y límites |
+| --- | --- | --- |
+| `servers.system_info` | Hostname, SO, kernel, arquitectura, uptime, carga, CPU y memoria. | `servers:diagnostics:read`. |
+| `servers.listening_ports` | Puertos TCP en escucha con proceso y PID si están disponibles. | `servers:diagnostics:read`; máximo 200. |
+| `servers.find_port` | Proceso, PID, usuario, comando y directorio de trabajo de un puerto TCP (`port` obligatorio). | `servers:diagnostics:read`; `port` entre 1 y 65535. |
+| `servers.list_processes` | Top de procesos por CPU o memoria, con filtro opcional por nombre, comando o usuario. | `servers:diagnostics:read`; `limit` 25 por defecto, máximo 100; `sortBy` `cpu` o `memory`. |
+| `servers.disk_usage` | Sin `path` devuelve los sistemas de archivos; con `path` devuelve el tamaño acotado de una carpeta permitida. | Sistemas de archivos: `servers:diagnostics:read`; con `path`: `servers:files:read` y ruta dentro de `fileRoots`. |
+| `servers.tail_log` | Últimas líneas de un log permitido. Linux: `unit` (systemd) o `path` de la allowlist; Windows: `logName` (`Application`, `System`, `Security`). | `servers:diagnostics:read`; máximo 200 líneas, 50 por defecto; `level` y `since` solo para `unit` o `logName`. |
+| `servers.search_logs` | Busca un texto literal (sin distinguir mayúsculas) en las últimas líneas de un log permitido y devuelve coincidencias con número de línea. | `servers:diagnostics:read`; `pattern` 1–100 caracteres, `lines` máximo 2000, `maxMatches` máximo 100. |
+| `servers.log_sources` | Lista archivos de log permitidos y servicios systemd activos (Linux) o registros de eventos disponibles (Windows). | `servers:diagnostics:read`. |
+| `servers.list_system_users` | Usuarios y grupos del sistema operativo, no cuentas de InfraOps. | `servers:diagnostics:read`; máximo 200. |
+| `servers.network_info` | Interfaces, rutas y servidores DNS. | `servers:diagnostics:read`. |
+
+Las consultas de diagnóstico tienen tiempo máximo (15 s en SSH y 25 s en WinRM) y salida acotada (64 KiB en SSH y 256 KiB en WinRM). Las operaciones quedan auditadas como `server.diagnostic.operation`, `server.diagnostic.denied` o `server.diagnostic.failed` sin guardar la salida ni credenciales.
+
+### Archivos, permisos y recursos compartidos
+
+| Herramienta | Qué hace | Permiso y límites |
+| --- | --- | --- |
+| `servers.list_directory` | Lista archivos y carpetas de una ruta permitida. | `servers:files:read`; máximo 200 entradas, 100 por defecto. |
+| `servers.read_text` | Lee un archivo de texto UTF-8 de hasta 64 KiB (marca `truncated` si hay más). | `servers:files:read`; bloquea nombres sensibles (`.env`, llaves privadas, `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`, etc.). |
+| `servers.search_files` | Busca archivos o carpetas por nombre dentro de una ruta permitida, de forma acotada y sin seguir enlaces simbólicos. | `servers:files:read`; máximo 200 resultados, 50 por defecto. |
+| `servers.get_permissions` | Devuelve propietario, grupo, modo y ACL de una ruta. En Windows, propietario, grupo y reglas ACL. | `servers:files:read`. |
+| `servers.list_shares` | Lista recursos compartidos: SMB en Windows y secciones de Samba en Linux. | `servers:files:read`. |
+| `servers.create_folder` | Crea una solicitud pendiente para crear una carpeta. | `servers:files:write`; aprobación posterior obligatoria. |
+| `servers.create_shared_folder` | Crea una solicitud de carpeta compartida. Linux: `mode`, `owner`, `group`; Windows: `shareName`, `principal`, `access` (`read`, `modify`, `full`) creando recurso SMB y ACL NTFS. | `servers:shares:manage`; aprobación posterior obligatoria. |
+| `servers.set_permissions` | Crea una solicitud de cambio de permisos. Linux: `mode` octal, `owner`, `group`, `recursive`. Windows: `owner`, `acl` (`principal`, `rights`, `access`), `recursive`. | `servers:shares:manage`; aprobación posterior obligatoria. |
+
+Todas las rutas se resuelven contra `fileRoots` del servidor. Por defecto Linux permite `/var/www`, `/srv`, `/opt` y `/etc/nginx`; Windows permite `C:\inetpub` y `C:\Shares`. Un admin puede definir raíces concretas desde **Configuración → Carpetas permitidas** o al crear/actualizar un servidor con el campo `fileRoots` en `createServer`/`updateServer`; la vista de configuración guarda sin reenviar credenciales y audita `server.file_roots.updated`. Se rechazan rutas relativas, `..`, enlaces simbólicos y rutas fuera de la allowlist. Las lecturas y cambios de archivos se auditan como `server.files.operation`, `server.files.denied`, `server.files.failed` y `file.change.*` sin guardar contenido.
+
+### Logs y auditoría
+
+| Herramienta | Qué hace | Permiso |
+| --- | --- | --- |
+| `servers.search_logs` | Búsqueda literal en logs permitidos. | `servers:diagnostics:read`. |
+| `servers.log_sources` | Fuentes de log disponibles y permitidas. | `servers:diagnostics:read`. |
+| `audit.search` | Consulta eventos de auditoría con filtros `eventType`, `actor`, `targetType`, `targetId`, `from`, `to` y `limit` (máximo 200). | `audit:read`. |
+
+`audit.search` devuelve los eventos con `detailsJson`; la propia consulta queda registrada como `audit.searched`. Ejemplos de eventos: `role.permission.updated`, `user.permission.updated`, `server.file_roots.updated`, `file.change.requested`, `file.change.approved`, `file.change.rejected`, `file.change.succeeded`, `file.change.failed`, `action.approved`, `action.rejected`, `server.diagnostic.operation` y `server.inventory.operation`.
+
+### Inventario de seguridad y cumplimiento
+
+| Herramienta | Qué hace | Permiso y notas |
+| --- | --- | --- |
+| `servers.list_certificates` | Lista certificados TLS y su vencimiento (`validTo`, `daysRemaining`). Linux: archivos `.crt`/`.pem` en rutas comunes (`/etc/ssl`, `/etc/letsencrypt`, `/etc/pki/tls`, `/etc/nginx`). Windows: almacenes `LocalMachine\My` y `LocalMachine\Root`. | `servers:inventory:read`. |
+| `servers.list_packages` | Lista paquetes instalados (`dpkg-query`/`rpm` en Linux; programas del registro en Windows), con `filter` y `limit` (máximo 200). | `servers:inventory:read`. |
+| `servers.pending_updates` | Actualizaciones pendientes (`apt`/`dnf` en Linux; Windows Update en Windows). | `servers:inventory:read`. |
+| `servers.list_firewall_rules` | Reglas de firewall activas (`ufw`, `firewall-cmd`, `nft` o `iptables` en Linux; Windows Firewall en Windows). | `servers:inventory:read`; `limit` máximo 200. |
+| `servers.list_scheduled_tasks` | Tareas programadas (cron y systemd timers en Linux; Task Scheduler en Windows). | `servers:inventory:read`; `limit` máximo 200. |
+| `servers.reboot_required` | Indica si el servidor requiere reinicio y los motivos detectados. | `servers:inventory:read`. |
+| `servers.time_sync` | Estado de sincronización horaria (NTP) y zona horaria. | `servers:inventory:read`. |
+| `servers.list_connections` | Conexiones TCP activas con dirección, puerto, estado y proceso cuando está disponible. | `servers:inventory:read`; `limit` máximo 200. |
+
+Las consultas de inventario auditán `server.inventory.operation`, `server.inventory.denied` y `server.inventory.failed` con operación, resultado y duración, sin guardar la salida ni secretos.
+
+### Nube, resumen y administración existente
+
+| Herramienta | Qué hace | Permiso |
+| --- | --- | --- |
+| `cloud.instances` | Lista instancias AWS/Azure importadas dentro del alcance. | `cloud:read`. |
+| `cloud.refresh` | Actualiza el estado de una instancia autorizada. | `cloud:read` + alcance. |
+| `cloud.request_action` | Solicita encender, apagar o reiniciar una instancia; requiere aprobación en el panel. | `cloud:request`. |
+| `cloud.actions` | Consulta solicitudes cloud visibles. | `cloud:read`. |
+| `infra.overview` | Resumen consolidado: inventario de servidores, solicitudes visibles, conteos y nube (instancias y solicitudes) si hay `cloud:read`. | Sin permiso propio; cada sección respeta permisos y alcance. |
+| `servers.list_files`, `servers.download_file` | Listan y descargan archivos de `/var/www/infraops-demo` (máximo 100 archivos, 1 MiB). | `servers:read` + alcance; SSH. |
+| `servers.write_file`, `servers.deploy` | Escriben o publican solo `/var/www/infraops-demo/index.html` (UTF-8, máximo 1 MiB). | `servers:write` + alcance; SSH. |
+| `servers.run_command` | Ejecuta operaciones enumeradas (`hostname`, `uptime`, `disk_usage`, `memory_usage`, `nginx_*`), sin shell libre. | Root/Admin + `servers:exec`; SSH. |
+
+## Casos de uso
+
+### «¿Qué corre en el puerto 3000 y dónde está?»
+
+1. `servers.list` para obtener el `id` del servidor.
+2. `servers.find_port` con `{ serverId, port: 3000 }`.
+3. La respuesta incluye `address`, `process`, `pid`, `user`, `command` y `workingDirectory`. Si el proceso no es visible por permisos del usuario remoto, esos campos pueden venir vacíos.
+4. Para contexto adicional usa `servers.system_info`, `servers.listening_ports`, `servers.list_processes` o `servers.tail_log`.
+
+Requiere `servers:diagnostics:read` y alcance sobre el servidor.
+
+### «¿Por qué está fallando un servicio?»
+
+1. `services.list` para localizar el servicio y su estado.
+2. `servers.tail_log` con `unit: "<nombre>.service"`, `lines: 100`, `level: "error"` y opcionalmente `since` en ISO 8601.
+3. Si necesitas buscar un texto concreto, `servers.search_logs` con `pattern` y el mismo origen.
+4. En Linux también puedes consultar `servers.log_sources` para ver servicios activos y archivos de log permitidos.
+
+### «¿Quién tiene acceso a esta carpeta?»
+
+1. `servers.get_permissions` con `{ serverId, path }`.
+2. En Linux devuelve propietario, grupo, modo y líneas de ACL; en Windows, propietario y reglas ACL.
+3. Para recursos compartidos usa `servers.list_shares` y, si hace falta, `servers.list_directory` o `servers.search_files` para localizar la ruta.
+
+### «Crear una carpeta compartida con permisos»
+
+1. El solicitante usa `servers.create_shared_folder` con la ruta y los parámetros del sistema operativo:
+   - Linux: `path`, `mode`, `owner`, `group`.
+   - Windows: `path`, `shareName`, `principal`, `access`.
+2. La herramienta devuelve una solicitud `pending`; no ejecuta nada todavía.
+3. Otra persona con `servers:shares:manage` entra en **Aprobaciones → Archivos y permisos** y pulsa **Aprobar** o **Rechazar**. Nadie puede aprobar su propia solicitud.
+4. Al aprobar se ejecuta en el servidor y la solicitud queda `succeeded` o `failed`; todo queda auditado (`file.change.*`).
+
+### «¿Qué certificados están por vencer?»
+
+1. `servers.list_certificates` sobre el servidor autorizado.
+2. Revisa `subject`, `issuer`, `validTo` y `daysRemaining`; en Linux `source` indica el archivo y en Windows el almacén.
+
+### «¿Qué servidores tienen parches o reinicio pendiente?»
+
+1. `servers.list` para recorrer el inventario permitido.
+2. Por cada servidor: `servers.pending_updates`, `servers.reboot_required` y, si necesitas detalle, `servers.list_packages` con filtro.
+3. Complementa con `servers.time_sync` para detectar problemas de hora.
+
+### «¿Qué cambió y quién lo aprobó?»
+
+1. `audit.search` con filtros como `eventType: "file.change.approved"`, `eventType: "action.approved"` o `actor`.
+2. Usa `from` y `to` en ISO 8601 para acotar el periodo.
+3. Combina con `actions.list`, `infra.overview` o `servers.tail_log` / `servers.search_logs` según el incidente.
+
+### «¿Cómo está mi inventario y qué hay pendiente?»
+
+1. `infra.overview` devuelve conteos y listas respetando permisos y alcance.
+2. Completa con `servers.health`, `services.list` y las consultas de inventario de seguridad permitidas.
+
+### «¿Hay conexiones o reglas de firewall inesperadas?»
+
+1. `servers.list_connections`, `servers.listening_ports` y `servers.list_firewall_rules`.
+2. Revisa también `servers.list_system_users` y `servers.list_shares` para auditar accesos.
+
+## Seguridad, allowlists y aprobaciones
+
+- **Allowlist de archivos (`fileRoots`)**: por defecto Linux `/var/www`, `/srv`, `/opt`, `/etc/nginx`; Windows `C:\inetpub`, `C:\Shares`. Se puede configurar por servidor con `fileRoots` en `createServer`/`updateServer`. Las rutas fuera de la allowlist, con `..` o con enlaces simbólicos se rechazan.
+- **Archivos sensibles**: `read_text` bloquea por nombre `.env`, `id_rsa`, `id_ed25519`, `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`, `.jks` y similares. Otros archivos fuera de la allowlist no son accesibles.
+- **Logs**: solo se leen archivos de la allowlist inicial (`/var/log/syslog`, `/var/log/messages`, `/var/log/auth.log`, `/var/log/secure`, logs de nginx/apache), unidades systemd o registros de eventos `Application`, `System` y `Security`. No se aceptan rutas arbitrarias.
+- **Límites**: todas las listas están acotadas, las conexiones tienen timeout y la salida máxima es 64 KiB en SSH y 256 KiB en WinRM. El texto de `read_text` se limita a 64 KiB y las líneas de log a 1000 caracteres.
+- **Aprobaciones**: `create_folder`, `create_shared_folder` y `set_permissions` crean una solicitud en `file_change_requests`. Requieren una segunda persona con el permiso adecuado y alcance sobre el servidor; el solicitante no puede aprobarla. La UI de **Aprobaciones** muestra la sección **Archivos y permisos**.
+- **Auditoría**: las operaciones y denegaciones se registran sin contraseñas, tokens, contenido de archivos ni salida de logs. Los tokens MCP aplican siempre el permiso efectivo de su dueño (usuario → rol → defecto).
+- **Sin shell libre**: las herramientas usan comandos fijos o argumentos validados; no existe ejecución de shell arbitraria.
+
+## Diferencias Linux y Windows
+
+| Capacidad | Linux (SSH) | Windows (WinRM/PowerShell) |
+| --- | --- | --- |
+| Archivos | SFTP/SSH, sin seguir enlaces simbólicos | PowerShell y .NET con `GetFullPath` y comprobación de reparse points |
+| Permisos | `stat` y `getfacl`; cambios con `chmod`/`chown` | `Get-Acl`; cambios con `owner` y `icacls` (`acl`) |
+| Compartidos | Secciones de Samba (`testparm -s`) | `Get-SmbShare`, `Get-SmbShareAccess`; creación con `New-SmbShare` + `icacls` |
+| Logs | `journalctl` y archivos permitidos | `Get-WinEvent` en `Application`, `System`, `Security` |
+| Certificados | Archivos `.crt`/`.pem` en rutas comunes | Almacenes `LocalMachine\My` y `LocalMachine\Root` |
+| Paquetes y parches | `dpkg-query`/`rpm`, `apt`/`dnf` | Registro de programas y Windows Update |
+| Firewall | `ufw`, `firewall-cmd`, `nft`, `iptables` | `Get-NetFirewallRule` |
+| Tareas programadas | `crontab` y `systemctl list-timers` | `Get-ScheduledTask` |
+| Conexiones | `ss -tnpH` | `Get-NetTCPConnection` |
+| Hora | `timedatectl` | `w32tm` y `Get-TimeZone` |
+
+Algunas operaciones requieren privilegios en el host remoto: por ejemplo, crear un recurso SMB o leer el registro de eventos `Security` en Windows suele requerir permisos de administrador; en Linux, leer ciertos logs o ejecutar operaciones administrativas puede depender de los permisos del usuario SSH o de `sudo` configurado.
+
+## Errores frecuentes
+
+| Situación | Causa probable | Qué hacer |
+| --- | --- | --- |
+| `No tienes permiso para esta operación` | Falta el permiso efectivo para la herramienta. | Revisa **Roles y permisos** y **Permisos por usuario** en Configuración. |
+| `No tienes acceso a este servidor` | El servidor está fuera del alcance del usuario/token. | Ajusta el alcance en **Usuarios y roles**. |
+| `La ruta no está dentro de las raíces permitidas` | La ruta no pertenece a `fileRoots` o contiene `..`. | Usa una ruta dentro de las raíces configuradas; pide a un admin que amplíe `fileRoots` si hace falta. |
+| `El archivo está protegido por su nombre sensible` | Intento de leer `.env`, llaves o credenciales. | No leas secretos por MCP; usa el gestor de secretos correspondiente. |
+| `La solicitud ya fue revisada` / aprobación propia rechazada | La solicitud ya no está pendiente o la persona solicitante intenta aprobarla. | Pide la revisión a otra persona autorizada. |
+| `El conector no admite operaciones de ...` | El servidor usa un conector sin esa capacidad o la configuración está incompleta. | Verifica el conector (`ssh`/`winrm`) y la versión desplegada. |
+| `No se pudo completar la operación de diagnóstico/archivos/inventario` | Fallo de red, timeout, permisos remotos o error del conector. | Revisa conectividad, credenciales y privilegios en el host; consulta la auditoría del servidor. |
+| `El archivo no es texto UTF-8 válido` | El archivo es binario o no es UTF-8. | Usa una herramienta específica o revisa el archivo en el host. |
+| `La respuesta ... superó el tamaño permitido` | La salida remota excede el límite. | Reduce el límite, filtra o consulta un rango menor. |
+
+## Verificación rápida
+
+Con el backend compilado y la migración aplicada (`pnpm db:deploy`), el flujo mínimo para validar una instalación es:
+
+1. Crear un token en **Acceso MCP**.
+2. Ejecutar `servers.list` y `services.list` con un servidor dentro del alcance.
+3. Ejecutar `servers.find_port` con el puerto de un servicio conocido.
+4. Ejecutar `servers.log_sources` y `servers.search_logs` con un patrón conocido.
+5. Ejecutar `servers.list_directory` sobre una ruta permitida.
+6. Solicitar `servers.create_folder` y aprobarlo con otra cuenta en **Aprobaciones**.
+7. Consultar `audit.search` filtrando por `file.change.approved` o `file.change.succeeded`.
+
+Para pruebas de autorización y alcance, consulta `backend/test/mcp-diagnostics.test.mjs`, `backend/test/mcp-files-inventory.test.mjs`, `backend/test/operations.test.mjs` y `backend/test/diagnostics.test.mjs`.
