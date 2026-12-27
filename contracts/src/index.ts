@@ -75,6 +75,9 @@ export interface OperationParamsProperty {
   minLength?: number;
   maxLength?: number;
   pattern?: string;
+  items?: OperationParamsProperty;
+  minItems?: number;
+  maxItems?: number;
 }
 
 export interface OperationParamsSchema {

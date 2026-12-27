@@ -49,12 +49,37 @@ test("la base global incluye movimiento reducido, notificaciones y campos SSH co
 
 test("el formulario de operaciones controladas se genera desde paramsSchema del catálogo", () => {
   const operations = readFileSync(join(sourceRoot, "organisms", "ServerOperations.tsx"), "utf8");
+  const presentation = readFileSync(join(sourceRoot, "operations.ts"), "utf8");
   const details = readFileSync(join(sourceRoot, "pages", "ServerDetailsPage.tsx"), "utf8");
-  assert.match(operations, /paramsSchema/);
+  assert.match(presentation, /paramsSchema/);
+  assert.match(operations, /operationFormFields/);
+  assert.match(operations, /buildOperationParams/);
   assert.match(operations, /\/api\/operations\/catalog/);
   assert.match(operations, /\/api\/operations/);
   assert.match(operations, /useFeedback/);
   assert.match(details, /<ServerOperations/);
+});
+
+test("las operaciones comparten presentación, acciones y carga de datos en el frontend", () => {
+  const module = readFileSync(join(sourceRoot, "operations.ts"), "utf8");
+  const dashboard = readFileSync(join(sourceRoot, "pages", "DashboardPages.tsx"), "utf8");
+  const history = readFileSync(join(sourceRoot, "pages", "OperationsHistoryPage.tsx"), "utf8");
+  const windows = readFileSync(join(sourceRoot, "pages", "OperationWindowsPage.tsx"), "utf8");
+  const approvals = readFileSync(join(sourceRoot, "hooks", "useApprovals.ts"), "utf8");
+  const resource = readFileSync(join(sourceRoot, "hooks", "usePanelResource.ts"), "utf8");
+  assert.match(module, /interpretOperation/);
+  assert.match(module, /operationActions/);
+  assert.match(module, /operationFormFields/);
+  assert.match(module, /buildOperationParams/);
+  assert.match(module, /runConfirmedMutation/);
+  assert.match(dashboard, /interpretOperation/);
+  assert.match(dashboard, /operationActions/);
+  assert.match(history, /usePanelResource/);
+  assert.match(history, /interpretOperation/);
+  assert.match(windows, /usePanelResource/);
+  assert.match(approvals, /runConfirmedMutation/);
+  assert.match(resource, /AbortController/);
+  assert.match(resource, /UNAUTHENTICATED/);
 });
 
 test("la configuración permite administrar ventanas de mantenimiento y congelamiento", () => {

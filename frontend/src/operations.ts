@@ -1,0 +1,279 @@
+import type { OperationCatalogEntry, OperationParamsProperty, OperationRequest } from "@infraops/contracts";
+
+const fieldLabels: Record<string, string> = {
+  ruleName: "Nombre",
+  enabled: "Estado",
+  taskName: "Nombre de la tarea",
+  taskPath: "Ruta de la tarea",
+  serviceName: "Nombre del servicio",
+  action: "Acción",
+  startupType: "Tipo de inicio",
+  direction: "Dirección",
+  protocol: "Protocolo",
+  localPort: "Puerto local (opcional)",
+  profile: "Perfil",
+  group: "Grupo local",
+  member: "Usuario local",
+  key: "Parámetro",
+  value: "Valor",
+  unitName: "Unidad systemd",
+  kbArticleIds: "Actualizaciones KB",
+};
+
+const optionLabels: Record<string, string> = {
+  start: "Iniciar",
+  stop: "Detener",
+  restart: "Reiniciar",
+  reload: "Recargar",
+  automatic: "Automática",
+  manual: "Manual",
+  disabled: "Deshabilitada",
+  inbound: "Entrante",
+  outbound: "Saliente",
+  allow: "Permitir",
+  block: "Bloquear",
+  tcp: "TCP",
+  udp: "UDP",
+  icmpv4: "ICMPv4",
+  any: "Todos",
+  domain: "Dominio",
+  private: "Privada",
+  public: "Pública",
+  remote_desktop_users: "Usuarios de escritorio remoto",
+  remote_management_users: "Usuarios de administración remota",
+};
+
+export const operationRiskLabels: Record<OperationCatalogEntry["risk"], string> = {
+  read: "Lectura",
+  change_reversible: "Cambio reversible",
+  change_critical: "Cambio crítico",
+};
+
+export function operationFieldLabel(name: string): string {
+  return fieldLabels[name] ?? name.replace(/([a-z])([A-Z])/g, "$1 $2");
+}
+
+export function operationOptionLabel(option: string): string {
+  return optionLabels[option] ?? option;
+}
+
+export interface OperationPlan {
+  summary?: string;
+  target?: string;
+  before?: unknown;
+  requested?: unknown;
+}
+
+export function parseOperationPlan(item: OperationRequest): OperationPlan {
+  try {
+    return JSON.parse(item.planJson) as OperationPlan;
+  } catch {
+    return {};
+  }
+}
+
+export interface OperationInterpretation {
+  plan: OperationPlan;
+  summary: string;
+  resultText: string;
+  resultKind: "none" | "verified" | "failed" | "raw";
+  rollback: string | null;
+}
+
+export function interpretOperation(item: OperationRequest): OperationInterpretation {
+  const plan = parseOperationPlan(item);
+  const summary = plan.summary ?? item.operationId;
+  if (!item.result) {
+    return { plan, summary, resultText: "", resultKind: "none", rollback: null };
+  }
+  try {
+    const result = JSON.parse(item.result) as { error?: string; rollback?: string; verified?: boolean };
+    if (result.error) {
+      const rollback = result.rollback && result.rollback !== "not_needed" ? result.rollback : null;
+      return {
+        plan,
+        summary,
+        resultText: `${result.error}${rollback ? ` · rollback: ${rollback}` : ""}`,
+        resultKind: "failed",
+        rollback,
+      };
+    }
+    if (result.verified) {
+      return { plan, summary, resultText: "Verificado", resultKind: "verified", rollback: null };
+    }
+  } catch {
+    // Resultado no JSON: se muestra el texto original.
+  }
+  return { plan, summary, resultText: item.result, resultKind: "raw", rollback: null };
+}
+
+export function operationResultLabel(item: OperationRequest): string {
+  return interpretOperation(item).resultText;
+}
+
+export function formatOperationValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "boolean") return value ? "sí" : "no";
+  return String(value);
+}
+
+export interface OperationPermissionSnapshot {
+  canApprove: boolean;
+  canRequest: boolean;
+}
+
+export interface OperationAllowedActions {
+  approve: boolean;
+  reject: boolean;
+  cancel: boolean;
+  cancelLabel: string;
+  retry: boolean;
+}
+
+export function operationActions(
+  item: OperationRequest,
+  viewerId: string,
+  permissions: OperationPermissionSnapshot,
+): OperationAllowedActions {
+  const own = item.requestedBy === viewerId;
+  const pending = item.status === "pending";
+  const queued = item.status === "queued";
+  const canReview = pending && permissions.canApprove && !own;
+  return {
+    approve: canReview,
+    reject: canReview,
+    cancel: own && (pending || queued),
+    cancelLabel: queued ? "Cancelar en cola" : "Cancelar",
+    retry: item.status === "failed" && own && permissions.canRequest,
+  };
+}
+
+export type OperationFormFieldKind = "select" | "boolean" | "list" | "text";
+
+export interface OperationFormField {
+  name: string;
+  label: string;
+  required: boolean;
+  kind: OperationFormFieldKind;
+  property: OperationParamsProperty;
+  placeholder?: string;
+  hint?: string;
+}
+
+function fieldKind(property: OperationParamsProperty): OperationFormFieldKind {
+  if (property.enum?.length) return "select";
+  if (property.type === "boolean") return "boolean";
+  if (property.type === "array") return "list";
+  return "text";
+}
+
+export function operationFormFields(operation: OperationCatalogEntry): OperationFormField[] {
+  const requiredFields = new Set(operation.paramsSchema.required ?? []);
+  return Object.entries(operation.paramsSchema.properties).map(([name, property]) => {
+    const kind = fieldKind(property);
+    const isKbList = kind === "list" && (name.toLowerCase().includes("kb") || Boolean(property.items?.pattern?.includes("KB")));
+    return {
+      name,
+      label: operationFieldLabel(name),
+      required: requiredFields.has(name),
+      kind,
+      property,
+      ...(kind === "list"
+        ? {
+          placeholder: isKbList ? "KB5031234, KB5035678" : "Valores separados por coma o salto de línea",
+          hint: isKbList ? "Escribe uno o varios KB separados por coma o salto de línea." : "Separa los valores con coma o salto de línea.",
+        }
+        : kind === "text" && property.pattern
+          ? { placeholder: "Valor validado" }
+          : {}),
+    };
+  });
+}
+
+export function initialOperationValues(operation: OperationCatalogEntry | undefined): Record<string, string> {
+  if (!operation) return {};
+  const values: Record<string, string> = {};
+  for (const field of operationFormFields(operation)) {
+    if (field.kind === "select") values[field.name] = field.property.enum?.[0] ?? "";
+    else if (field.kind === "boolean") values[field.name] = "true";
+    else values[field.name] = "";
+  }
+  return values;
+}
+
+export function parseOperationListValue(raw: string): string[] {
+  return raw.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean);
+}
+
+export type OperationParamsBuildResult =
+  | { ok: true; params: Record<string, unknown> }
+  | { ok: false; message: string };
+
+export function buildOperationParams(
+  operation: OperationCatalogEntry,
+  values: Record<string, string>,
+): OperationParamsBuildResult {
+  const params: Record<string, unknown> = {};
+  for (const field of operationFormFields(operation)) {
+    const raw = values[field.name] ?? "";
+    if (field.kind === "boolean") {
+      params[field.name] = raw === "true";
+      continue;
+    }
+    if (field.kind === "select") {
+      if (raw !== "" || field.required) params[field.name] = raw;
+      continue;
+    }
+    if (field.kind === "list") {
+      const items = parseOperationListValue(raw);
+      if (items.length === 0) {
+        if (field.required) return { ok: false, message: `Indica al menos un valor para ${field.label}.` };
+        continue;
+      }
+      const minItems = field.property.minItems;
+      const maxItems = field.property.maxItems;
+      if (minItems !== undefined && items.length < minItems) {
+        return { ok: false, message: `Indica al menos ${minItems} valores para ${field.label}.` };
+      }
+      if (maxItems !== undefined && items.length > maxItems) {
+        return { ok: false, message: `No puedes indicar más de ${maxItems} valores para ${field.label}.` };
+      }
+      params[field.name] = items;
+      continue;
+    }
+    const value = raw.trim();
+    if (value !== "" || field.required) params[field.name] = value;
+  }
+  return { ok: true, params };
+}
+
+export interface ConfirmOptions {
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "default" | "danger";
+}
+
+export interface ConfirmedMutationOptions<Result> {
+  confirm: (options: ConfirmOptions) => Promise<boolean>;
+  confirmation: ConfirmOptions;
+  mutate: () => Promise<Result>;
+  toast: (message: string, error?: boolean) => void;
+  message: (result: Result) => { text: string; error?: boolean };
+  refresh: () => void;
+  handleError: (error: unknown) => void;
+}
+
+export async function runConfirmedMutation<Result>(options: ConfirmedMutationOptions<Result>): Promise<void> {
+  const confirmed = await options.confirm(options.confirmation);
+  if (!confirmed) return;
+  try {
+    const result = await options.mutate();
+    const feedback = options.message(result);
+    options.toast(feedback.text, feedback.error === true);
+    options.refresh();
+  } catch (error) {
+    options.handleError(error);
+  }
+}

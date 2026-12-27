@@ -6,6 +6,7 @@ export { cloudActionLabel, cloudInstanceFields, cloudInventoryQuery, useCloudInv
 export { useFileRoots, type FileRootServer } from "./useFileRoots";
 export { useInventory } from "./useInventory";
 export { useMcpAccess } from "./useMcpAccess";
+export { usePanelResource, type PanelResource } from "./usePanelResource";
 export { useQuery } from "./useQuery";
 export { useReadiness, type ReadinessStatus } from "./useReadiness";
 export { useRevision, type SessionFeedback } from "./useRevision";

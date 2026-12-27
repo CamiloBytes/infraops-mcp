@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: presentación de operaciones en frontend y soporte de listas en formulario dinámico (candidato 6 + fix)
+
+### Objetivo
+
+Centralizar en un module de frontend la interpretación de `OperationRequest`, las acciones permitidas, el mapeo de `paramsSchema` al formulario, el flujo confirmar→mutar→avisar→refrescar y la carga REST con cancelación/expiración; además permitir solicitar `windows.update.install` con lista de KB desde el panel.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `contracts/src/index.ts`: `OperationParamsProperty` incluye `items`, `minItems` y `maxItems` para describir arrays del JSON Schema.
+- `frontend/src/operations.ts` (nuevo module): `interpretOperation` (plan, resumen, resultado, rollback), `operationActions`, `operationFormFields`, `initialOperationValues`, `parseOperationListValue`, `buildOperationParams` (soporta `array` como lista separada por coma/espacio/salto de línea con `minItems`/`maxItems`) y `runConfirmedMutation`.
+- `frontend/src/hooks/usePanelResource.ts` (nuevo hook): carga REST compartida con `AbortController`, expiración de sesión, error y `reload`.
+- `frontend/src/pages/DashboardPages.tsx`, `frontend/src/pages/OperationsHistoryPage.tsx`, `frontend/src/pages/OperationWindowsPage.tsx` y `frontend/src/hooks/useApprovals.ts`: usan el module, el hook y el flujo compartido; se eliminaron helpers duplicados.
+- `frontend/src/organisms/ServerOperations.tsx`: elimina etiquetas/labels duplicados, renderiza campos `list` con `TextArea` y envía `params` validados por `buildOperationParams`; el formulario ya soporta `kbArticleIds` de `windows.update.install`.
+- `frontend/test/operations.test.mjs` y `frontend/test/ui-standards.test.mjs`: pruebas puras del module (interpretación, permisos, arrays, mutación confirmada) y verificación estática de uso compartido.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 117 pruebas totales, 112 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- `node --test frontend/test/*.test.mjs`: 12 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: capacidades declaradas de conectores e invocación unificada (refactors de arquitectura, candidatos 2 y 3)
 
 ### Objetivo

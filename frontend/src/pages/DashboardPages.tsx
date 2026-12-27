@@ -6,6 +6,7 @@ import { ActivityList, RoleGuide, UserPolicyRow } from "../organisms";
 import { EmptyState, PageHeading, SectionHeading, RequestError } from "../molecules";
 import { Badge, Button, ButtonLink, Panel, Status } from "../atoms";
 import { date, serverLocationLabels } from "../format";
+import { interpretOperation, operationActions } from "../operations";
 import type { ApiError } from "../api";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
@@ -170,27 +171,6 @@ function canDecideFileChange(user: PublicUser, operation: FileChangeOperation) {
   return operation === "create_folder" ? can(user, "servers:files:write") : can(user, "servers:shares:manage");
 }
 
-function operationSummary(item: OperationRequest) {
-  try {
-    const plan = JSON.parse(item.planJson) as { summary?: string; before?: unknown; requested?: unknown };
-    return plan.summary ?? item.operationId;
-  } catch {
-    return item.operationId;
-  }
-}
-
-function operationResultLabel(item: OperationRequest) {
-  if (!item.result) return "";
-  try {
-    const result = JSON.parse(item.result) as { error?: string; rollback?: string; verified?: boolean };
-    if (result.error) return `${result.error}${result.rollback && result.rollback !== "not_needed" ? ` · rollback: ${result.rollback}` : ""}`;
-    if (result.verified) return "Verificado";
-    return item.result;
-  } catch {
-    return item.result;
-  }
-}
-
 export function ActionsPage({ actions, fileChanges, operations, pending, canApprove, user, decideAction, decideFileChange, decideOperation, cancelOperation, retryOperation }: {
   actions: ActionRequest[];
   fileChanges: FileChangeRequest[];
@@ -205,6 +185,7 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
   retryOperation: (id: string) => Promise<void>;
 }) {
   const [decisionId, setDecisionId] = useState<string | null>(null);
+  const canRequestOperation = can(user, "actions:request");
   async function decide(id: string, approve: boolean) {
     setDecisionId(id);
     try { await decideAction(id, approve); }
@@ -261,32 +242,36 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
       <h2 className="mb-3 font-display text-xl font-bold tracking-tight text-ink">Operaciones controladas</h2>
       <div className={table.wrap}><table className={table.root}>
         <thead><tr><th className={table.th}>Operación</th><th className={table.th}>Servidor</th><th className={table.th}>Solicitó</th><th className={table.th}>Estado</th><th className={table.th}>Fecha</th><th className={table.th} /></tr></thead>
-        <tbody>{operations.map((item) => <tr key={item.id}>
-          <td className={table.td}><div className="font-semibold text-ink">{operationSummary(item)}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div>
-            {(item.ticket || item.justification || item.breakGlass) && <div className="mt-1 max-w-[320px] break-words text-[11px] text-muted">
-              {item.breakGlass && <span className="mr-1 font-semibold text-[#b66339]">Break-glass</span>}
-              {item.ticket && <span className="font-medium text-ink">Ticket {item.ticket}</span>}
-              {item.ticket && item.justification ? " · " : ""}
-              {item.justification}
-            </div>}</td>
-          <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
-          <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
-          <td className={table.td}>{item.status === "pending" || item.status === "queued"
-            ? <div className="flex flex-wrap items-center gap-1.5">
-              {item.status === "pending" && canApprove && item.requestedBy !== user.id && <>
-                <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button>
-                <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, false)}>Rechazar</Button>
-              </>}
-              {item.requestedBy === user.id && <Button variant="outline" disabled={decisionId !== null} onClick={() => cancelOp(item.id)}>{decisionId === item.id ? "Procesando…" : item.status === "queued" ? "Cancelar en cola" : "Cancelar"}</Button>}
-              {item.status === "queued" && <span className="text-[11px] font-semibold text-[#3f6da8]">En cola</span>}
-            </div>
-            : item.status === "failed" && item.requestedBy === user.id && can(user, "actions:request")
-              ? <div className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" disabled={decisionId !== null} onClick={() => retryOp(item.id)}>{decisionId === item.id ? "Procesando…" : "Reintentar"}</Button>
-                <span className="text-[11px] text-muted">{operationResultLabel(item)}</span>
+        <tbody>{operations.map((item) => {
+          const view = interpretOperation(item);
+          const allowed = operationActions(item, user.id, { canApprove, canRequest: canRequestOperation });
+          return <tr key={item.id}>
+            <td className={table.td}><div className="font-semibold text-ink">{view.summary}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div>
+              {(item.ticket || item.justification || item.breakGlass) && <div className="mt-1 max-w-[320px] break-words text-[11px] text-muted">
+                {item.breakGlass && <span className="mr-1 font-semibold text-[#b66339]">Break-glass</span>}
+                {item.ticket && <span className="font-medium text-ink">Ticket {item.ticket}</span>}
+                {item.ticket && item.justification ? " · " : ""}
+                {item.justification}
+              </div>}</td>
+            <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
+            <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
+            <td className={table.td}>{item.status === "pending" || item.status === "queued"
+              ? <div className="flex flex-wrap items-center gap-1.5">
+                {allowed.approve && <>
+                  <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button>
+                  <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, false)}>Rechazar</Button>
+                </>}
+                {allowed.cancel && <Button variant="outline" disabled={decisionId !== null} onClick={() => cancelOp(item.id)}>{decisionId === item.id ? "Procesando…" : allowed.cancelLabel}</Button>}
+                {item.status === "queued" && <span className="text-[11px] font-semibold text-[#3f6da8]">En cola</span>}
               </div>
-              : operationResultLabel(item)}</td>
-        </tr>)}</tbody>
+              : allowed.retry
+                ? <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" disabled={decisionId !== null} onClick={() => retryOp(item.id)}>{decisionId === item.id ? "Procesando…" : "Reintentar"}</Button>
+                  <span className="text-[11px] text-muted">{view.resultText}</span>
+                </div>
+                : view.resultText}</td>
+          </tr>;
+        })}</tbody>
       </table>{!operations.length && <EmptyState title="No hay operaciones controladas" text="Las solicitudes de firewall, tareas, sysctl y systemd aparecerán aquí." />}</div>
     </div>
   </>;

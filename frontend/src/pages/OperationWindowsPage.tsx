@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { OperationWindow, OperationWindowKind, PublicUser } from "@infraops/contracts";
 import { ApiError, request } from "../api";
 import { Badge, Button, Field, Input, Panel, Select } from "../atoms";
 import { EmptyState } from "../molecules";
 import { useFeedback } from "../providers/FeedbackProvider";
 import { useInventory, type SessionFeedback } from "../hooks";
+import { usePanelResource } from "../hooks/usePanelResource";
 import { can } from "../permissions";
 import { cx, table } from "../ui";
 
@@ -31,63 +32,44 @@ export function OperationWindowsPage({ user, feedback }: { user: PublicUser; fee
   const { confirm } = useFeedback();
   const inventory = useInventory(allowed && can(user, "servers:read"), feedback);
   const servers = inventory.result.status === "ready" ? inventory.result.data.servers : [];
-  const [windows, setWindows] = useState<OperationWindow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const resource = usePanelResource<{ windows: OperationWindow[] }>(
+    allowed ? "/api/operations/windows" : null,
+    feedback.onExpired,
+    "No se pudieron cargar las ventanas de operación.",
+  );
+  const windows = resource.data?.windows ?? [];
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [kind, setKind] = useState<OperationWindowKind>("maintenance");
   const [serverId, setServerId] = useState("");
   const [startsAt, setStartsAt] = useState(() => toLocalInput(new Date()));
   const [endsAt, setEndsAt] = useState(() => toLocalInput(new Date(Date.now() + 60 * 60 * 1000)));
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    if (!allowed) return;
-    setLoading(true);
-    setError("");
-    try {
-      const data = await request<{ windows: OperationWindow[] }>("/api/operations/windows", { signal });
-      setWindows(data.windows);
-    } catch (failure) {
-      if (signal?.aborted) return;
-      if (failure instanceof ApiError && failure.code === "UNAUTHENTICATED") feedback.onExpired();
-      else setError(failure instanceof Error ? failure.message : "No se pudieron cargar las ventanas de operación.");
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [allowed, feedback]);
-
-  useEffect(() => {
-    if (!allowed) return;
-    const controller = new AbortController();
-    load(controller.signal).catch(() => undefined);
-    return () => controller.abort();
-  }, [allowed, load]);
-
   if (!allowed) {
     return <EmptyState title="Acceso denegado" text="Tu cuenta necesita settings:manage para administrar ventanas de operación." />;
   }
+  const loading = resource.loading;
+  const error = resource.error;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("El nombre de la ventana es obligatorio.");
+      resource.setError("El nombre de la ventana es obligatorio.");
       return;
     }
     const startDate = new Date(startsAt);
     const endDate = new Date(endsAt);
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-      setError("Indica fechas de inicio y fin válidas.");
+      resource.setError("Indica fechas de inicio y fin válidas.");
       return;
     }
     if (endDate.getTime() <= startDate.getTime()) {
-      setError("La ventana debe terminar después de iniciar.");
+      resource.setError("La ventana debe terminar después de iniciar.");
       return;
     }
     setSaving(true);
-    setError("");
     try {
       await request<{ window: OperationWindow }>("/api/operations/windows", {
         method: "POST",
@@ -103,12 +85,12 @@ export function OperationWindowsPage({ user, feedback }: { user: PublicUser; fee
       setName("");
       setStartsAt(toLocalInput(new Date()));
       setEndsAt(toLocalInput(new Date(Date.now() + 60 * 60 * 1000)));
-      await load();
+      await resource.reload();
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "UNAUTHENTICATED") feedback.onExpired();
       else {
         const message = failure instanceof Error ? failure.message : "No se pudo crear la ventana de operación.";
-        setError(message);
+        resource.setError(message);
         feedback.showToast(message, true);
       }
     } finally {
@@ -128,16 +110,15 @@ export function OperationWindowsPage({ user, feedback }: { user: PublicUser; fee
     });
     if (!confirmed) return;
     setDeletingId(window.id);
-    setError("");
     try {
       await request<{ deleted: boolean }>(`/api/operations/windows/${window.id}`, { method: "DELETE" });
       feedback.showToast("Ventana de operación eliminada");
-      await load();
+      await resource.reload();
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "UNAUTHENTICATED") feedback.onExpired();
       else {
         const message = failure instanceof Error ? failure.message : "No se pudo eliminar la ventana.";
-        setError(message);
+        resource.setError(message);
         feedback.showToast(message, true);
       }
     } finally {
