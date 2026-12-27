@@ -41,6 +41,10 @@ const scheduledTaskSchema = z.object({
   taskPath: z.string().trim().min(1).max(260).refine((value) => value.startsWith("\\") && value.endsWith("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f*?]/.test(value), "La ruta de la tarea debe ser absoluta y terminar en \\."),
   enabled: z.boolean(),
 }).strict();
+const scheduledTaskRunSchema = z.object({
+  taskName: z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200).refine(noWildcards, "El nombre de la tarea no puede contener comodines ni caracteres de control."),
+  taskPath: z.string().trim().min(1).max(260).refine((value) => value.startsWith("\\") && value.endsWith("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f*?]/.test(value), "La ruta de la tarea debe ser absoluta y terminar en \\."),
+}).strict();
 
 const windowsServiceControlSchema = z.object({
   serviceName: windowsServiceNameSchema,
@@ -156,6 +160,23 @@ export const operationCatalog = [
     maxAttempts: 2,
     schema: scheduledTaskSchema,
     summarize: (params: { taskName: string; taskPath: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} tarea "${params.taskPath}${params.taskName}"`,
+  },
+  {
+    id: "windows.scheduled_task.run",
+    version: 1,
+    title: "Ejecutar tarea programada ahora",
+    description: "Inicia inmediatamente una tarea programada existente y habilitada con Start-ScheduledTask. No es reversible: no se puede deshacer una ejecución ya iniciada. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    schema: scheduledTaskRunSchema,
+    summarize: (params: { taskName: string; taskPath: string }) => `Ejecutar ahora tarea "${params.taskPath}${params.taskName}"`,
   },
   {
     id: "windows.service.control",
@@ -368,4 +389,8 @@ export type OperationDefinition = (typeof operationCatalog)[number];
 
 export function getOperationDefinition(id: string): OperationDefinition | null {
   return operationCatalog.find((operation) => operation.id === id) ?? null;
+}
+
+export function operationSupportsRollback(id: string): boolean {
+  return id !== "windows.scheduled_task.run";
 }

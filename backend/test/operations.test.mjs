@@ -250,12 +250,14 @@ function makeConnector() {
   let rdpEnabled = true;
   let iisSiteState = "started";
   let iisAppPoolState = "started";
+  let scheduledTaskEnabled = true;
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
     failNextSystemdSet(value) { failNextSystemdSet = value; },
     failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
+    setScheduledTaskEnabledState(value) { scheduledTaskEnabled = value; },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
@@ -352,11 +354,20 @@ function makeConnector() {
     },
     async getScheduledTaskState(_server, _credentials, taskName, taskPath) {
       calls.push(["getScheduledTaskState", taskName, taskPath]);
-      return { taskName, taskPath, state: "Ready", enabled: true };
+      return { taskName, taskPath, state: scheduledTaskEnabled ? "Ready" : "Disabled", enabled: scheduledTaskEnabled };
     },
     async setScheduledTaskEnabled(_server, _credentials, taskName, taskPath, enabled) {
       calls.push(["setScheduledTaskEnabled", taskName, taskPath, enabled]);
+      scheduledTaskEnabled = enabled;
       return { taskName, taskPath, state: enabled ? "Ready" : "Disabled", enabled };
+    },
+    async getScheduledTaskRunState(_server, _credentials, taskName, taskPath) {
+      calls.push(["getScheduledTaskRunState", taskName, taskPath]);
+      return { taskName, taskPath, state: scheduledTaskEnabled ? "Ready" : "Disabled", enabled: scheduledTaskEnabled };
+    },
+    async runScheduledTask(_server, _credentials, taskName, taskPath) {
+      calls.push(["runScheduledTask", taskName, taskPath]);
+      return { taskName, taskPath, state: "Ready", enabled: true };
     },
     async getSysctlValue(_server, _credentials, key) {
       calls.push(["getSysctlValue", key]);
@@ -449,8 +460,9 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 14);
-    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && entry.paramsSchema?.type === "object"));
+    assert.equal(catalog.json.operations.length, 15);
+    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -626,6 +638,25 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(rejected.status, 200);
     assert.equal(rejected.json.data.rejectOperation.status, "rejected");
     assert.ok(!connector.calls.some((call) => call[0] === "setScheduledTaskEnabled"));
+
+    connector.setScheduledTaskEnabledState(false);
+    const runDisabledTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.run", serverId: windowsServer.id, params: { taskName: "Tarea", taskPath: "\\" } },
+    });
+    assert.equal(runDisabledTask.status, 400);
+    assert.match(runDisabledTask.json.error, /no está habilitada/);
+    connector.setScheduledTaskEnabledState(true);
+    const runTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.run", serverId: windowsServer.id, params: { taskName: "Tarea", taskPath: "\\" } },
+    });
+    assert.equal(runTask.status, 201);
+    assert.equal(JSON.parse(runTask.json.operation.planJson).before, "available");
+    const taskRun = await request(`/api/operations/${runTask.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(taskRun.status, 200);
+    assert.equal(taskRun.json.operation.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "runScheduledTask" && call[1] === "Tarea" && call[2] === "\\"));
 
     const cancelRequest = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -1081,6 +1112,26 @@ test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () =
   assert.deepEqual(modes.map((entry) => entry.mode), ["iisSiteState", "setIisSiteState", "iisAppPoolState", "setIisAppPoolState"]);
   await assert.rejects(() => connector.getIisSiteState(serverRecord, credentials, "Default Web Site*"), /no es válido/);
   await assert.rejects(() => connector.setIisAppPoolState(serverRecord, credentials, "DefaultAppPool", "recycled"), /no es válido/);
+});
+
+test("WinRM: ejecución de tarea programada normaliza estado y valida ruta", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "scheduledTaskRunState") return { taskName: "Tarea", taskPath: "\\", state: "Ready", enabled: true };
+    if (mode === "runScheduledTask") return { taskName: "Tarea", taskPath: "\\", state: "Ready", enabled: true };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const state = await connector.getScheduledTaskRunState(serverRecord, credentials, "Tarea", "\\");
+  assert.deepEqual(state, { taskName: "Tarea", taskPath: "\\", state: "Ready", enabled: true });
+  const ran = await connector.runScheduledTask(serverRecord, credentials, "Tarea", "\\");
+  assert.equal(ran.enabled, true);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["scheduledTaskRunState", "runScheduledTask"]);
+  await assert.rejects(() => connector.runScheduledTask(serverRecord, credentials, "Tarea*", "\\"), /no es válido/);
+  await assert.rejects(() => connector.runScheduledTask(serverRecord, credentials, "Tarea", "no-absoluta"), /no es válida/);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

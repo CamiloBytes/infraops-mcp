@@ -97,7 +97,7 @@ export type WinRmMode =
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "createFirewallRule" | "deleteFirewallRule"
-  | "scheduledTaskState" | "setScheduledTask"
+  | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -728,7 +728,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     Set-NetFirewallRule -InputObject $rules[0] -Enabled $(if ($enabled) { 'True' } else { 'False' }) -ErrorAction Stop
     $verify = Get-NetFirewallRule -InputObject $rules[0]
     [pscustomobject]@{ name = [string]$verify.DisplayName; enabled = ([string]$verify.Enabled -eq 'True') }
-  } elseif ($mode -eq 'scheduledTaskState') {
+  } elseif ($mode -eq 'scheduledTaskState' -or $mode -eq 'scheduledTaskRunState') {
     $taskName = [string]$req.taskName
     $taskPath = [string]$req.taskPath
     $tasks = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
@@ -750,6 +750,21 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     if ($tasks.Count -gt 1) { throw 'La tarea programada es ambigua' }
     if ($enabled) { Enable-ScheduledTask -InputObject $tasks[0] -ErrorAction Stop | Out-Null }
     else { Disable-ScheduledTask -InputObject $tasks[0] -ErrorAction Stop | Out-Null }
+    $verify = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{
+      taskName = [string]$verify.TaskName
+      taskPath = [string]$verify.TaskPath
+      state = [string]$verify.State
+      enabled = ([string]$verify.State -ne 'Disabled')
+    }
+  } elseif ($mode -eq 'runScheduledTask') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
+    if ($tasks.Count -eq 0) { throw 'Tarea programada no encontrada' }
+    if ($tasks.Count -gt 1) { throw 'La tarea programada es ambigua' }
+    if ([string]$tasks[0].State -eq 'Disabled') { throw 'La tarea programada está deshabilitada' }
+    Start-ScheduledTask -InputObject $tasks[0] -ErrorAction Stop
     $verify = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop | Select-Object -First 1
     [pscustomobject]@{
       taskName = [string]$verify.TaskName
@@ -1124,6 +1139,30 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     this.validateOperationName(taskName, "El nombre de la tarea programada");
     this.validateTaskPath(taskPath);
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setScheduledTask", { taskName, taskPath, enabled }), {});
+    return {
+      taskName: String(result.taskName ?? taskName),
+      taskPath: String(result.taskPath ?? taskPath),
+      state: String(result.state ?? "Unknown"),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+    };
+  }
+
+  async getScheduledTaskRunState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "scheduledTaskRunState", { taskName, taskPath }), {});
+    return {
+      taskName: String(result.taskName ?? taskName),
+      taskPath: String(result.taskPath ?? taskPath),
+      state: String(result.state ?? "Unknown"),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+    };
+  }
+
+  async runScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "runScheduledTask", { taskName, taskPath }), {});
     return {
       taskName: String(result.taskName ?? taskName),
       taskPath: String(result.taskPath ?? taskPath),

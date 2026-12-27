@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: ejecución controlada de tareas programadas (bloque 2L)
+
+### Objetivo
+
+Permitir ejecutar inmediatamente una tarea programada habilitada con aprobación, dejando explícito que es una operación crítica no reversible y sin reintentos automáticos.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operación `windows.scheduled_task.run` (`change_critical`, `maxAttempts: 1`, validación de tarea/ruta) y helper `operationSupportsRollback` (catálogo con 15 operaciones).
+- `backend/src/interfaces/server-connector.ts` y `backend/src/connectors/winrm-connector.ts`: modos `scheduledTaskRunState`/`runScheduledTask` con `Get-ScheduledTask`/`Start-ScheduledTask`, bloqueo de tareas deshabilitadas y normalización.
+- `backend/src/services/infrastructure-service.ts`: preflight rechaza tareas no habilitadas, ejecución, verificación, `supportsRollback: false` y `rollback: "not_supported"` al fallar; el catálogo expone `supportsRollback`.
+- `contracts/src/index.ts` y `frontend/src/organisms/ServerOperations.tsx`: campo `supportsRollback` y aviso **Sin rollback automático** en el formulario.
+- `backend/test/operations.test.mjs`: catálogo de 15 operaciones, rechazo de tarea deshabilitada, ejecución aprobada y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 13 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: control de sitios y pools IIS (bloque 2K)
 
 ### Objetivo

@@ -181,7 +181,7 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
       </Field>
       {selected && <div className="rounded-xl bg-brand-soft px-4 py-3 text-[12px] leading-relaxed text-muted">
         <p className="m-0 text-ink">{selected.description}</p>
-        <p className="m-0 mt-1">{riskLabels[selected.risk]} · Aprobación obligatoria · Timeout {Math.round(selected.timeoutMs / 1000)} s</p>
+        <p className="m-0 mt-1">{riskLabels[selected.risk]} · Aprobación obligatoria · Timeout {Math.round(selected.timeoutMs / 1000)} s{selected.supportsRollback === false ? " · Sin rollback automático" : ""}</p>
       </div>}
       {selected && <div className="grid gap-3 sm:grid-cols-2">
         {Object.entries(selected.paramsSchema.properties).map(([name, property]) => {

@@ -51,7 +51,7 @@ import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionC
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
-import { getOperationDefinition, operationCatalog, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
+import { getOperationDefinition, operationCatalog, operationSupportsRollback, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -1197,6 +1197,7 @@ export class InfrastructureService {
       supportsDryRun: operation.supportsDryRun,
       timeoutMs: operation.timeoutMs,
       maxAttempts: operation.maxAttempts,
+      supportsRollback: operationSupportsRollback(operation.id),
       allowed: can(user, operation.permission),
       paramsSchema: z.toJSONSchema(operation.schema),
     }));
@@ -1305,6 +1306,8 @@ export class InfrastructureService {
       supported = typeof connector.getIisAppPoolState === "function" && typeof connector.setIisAppPoolState === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
+    } else if (operationId === "windows.scheduled_task.run") {
+      supported = typeof connector.getScheduledTaskRunState === "function" && typeof connector.runScheduledTask === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
       supported = typeof connector.getScheduledTaskState === "function" && typeof connector.setScheduledTaskEnabled === "function";
     } else if (operationId === "linux.sysctl.set") {
@@ -1326,11 +1329,20 @@ export class InfrastructureService {
     if (operationId === "windows.firewall.rule.create") return "present";
     if (operationId === "windows.local_group.member.add") return true;
     if (operationId === "windows.local_group.member.remove") return false;
+    if (operationId === "windows.scheduled_task.run") return "available";
     if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
     return Boolean(params.enabled);
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.scheduled_task.run") {
+      const taskName = String(params.taskName);
+      const taskPath = String(params.taskPath);
+      if (typeof connector.getScheduledTaskRunState !== "function") throw new ConnectorError("El conector no admite ejecución de tareas programadas");
+      const state = await connector.getScheduledTaskRunState(server, credentials, taskName, taskPath);
+      const available = state.enabled && state.state !== "Disabled";
+      return { value: available ? "available" : "disabled", target: `scheduled_task:${taskPath}${taskName}` };
+    }
     if (operationId === "windows.iis.site.set_state") {
       const siteName = String(params.siteName);
       if (typeof connector.getIisSiteState !== "function") throw new ConnectorError("El conector no admite sitios IIS");
@@ -1434,6 +1446,12 @@ export class InfrastructureService {
   }
 
   private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
+    if (operationId === "windows.scheduled_task.run") {
+      if (revert) return;
+      if (typeof connector.runScheduledTask !== "function") throw new ConnectorError("El conector no admite ejecución de tareas programadas");
+      await connector.runScheduledTask(server, credentials, String(params.taskName), String(params.taskPath));
+      return;
+    }
     if (operationId === "windows.iis.site.set_state") {
       if (typeof connector.setIisSiteState !== "function") throw new ConnectorError("El conector no admite sitios IIS");
       const state = String(value);
@@ -1567,6 +1585,9 @@ export class InfrastructureService {
     }
     if (definition.id === "windows.firewall.rule.create" && state.value === "present") {
       throw new ValidationError("Ya existe una regla de firewall con ese nombre");
+    }
+    if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
+      throw new ValidationError("La tarea programada no está habilitada");
     }
     const requestedValue = this.operationRequestedValue(definition.id, params);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
@@ -1779,7 +1800,7 @@ export class InfrastructureService {
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
     let previousValue: string | boolean | undefined;
     let target = "";
-    let rollback: "not_needed" | "succeeded" | "failed" = "not_needed";
+    let rollback: "not_needed" | "not_supported" | "succeeded" | "failed" = "not_needed";
     try {
       const before = await withTimeout(
         this.readOperationState(connector, server, credentials, definition.id, params),
@@ -1816,15 +1837,19 @@ export class InfrastructureService {
       };
     } catch (error) {
       if (previousValue !== undefined) {
-        try {
-          await withTimeout(
-            this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true),
-            timeoutMs,
-            "Tiempo de rollback de la operación agotado",
-          );
-          rollback = "succeeded";
-        } catch {
-          rollback = "failed";
+        if (operationSupportsRollback(definition.id)) {
+          try {
+            await withTimeout(
+              this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true),
+              timeoutMs,
+              "Tiempo de rollback de la operación agotado",
+            );
+            rollback = "succeeded";
+          } catch {
+            rollback = "failed";
+          }
+        } else {
+          rollback = "not_supported";
         }
       }
       const detail = error instanceof Error ? error.message : String(error);

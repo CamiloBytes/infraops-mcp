@@ -97,6 +97,7 @@ export interface OperationCatalogEntry {
   supportsDryRun: boolean;
   timeoutMs: number;
   maxAttempts: number;
+  supportsRollback: boolean;
   allowed: boolean;
   paramsSchema: OperationParamsSchema;
 }
