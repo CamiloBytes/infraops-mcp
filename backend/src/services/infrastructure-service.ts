@@ -1322,6 +1322,11 @@ export class InfrastructureService {
       supported = typeof connector.getIisAppPoolState === "function" && typeof connector.setIisAppPoolState === "function";
     } else if (operationId === "windows.iis.app_pool.recycle") {
       supported = typeof connector.getIisAppPoolState === "function" && typeof connector.recycleIisAppPool === "function";
+    } else if (operationId === "windows.firewall.rule.update") {
+      supported = typeof connector.firewallRuleExists === "function"
+        && typeof connector.getFirewallRuleSnapshot === "function"
+        && typeof connector.updateFirewallRule === "function"
+        && typeof connector.restoreFirewallRule === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function"
         && typeof connector.setFirewallRuleEnabled === "function"
@@ -1341,11 +1346,17 @@ export class InfrastructureService {
     return connector as ServerOperationConnector;
   }
 
-  private operationRequestedValue(operationId: OperationId, params: Record<string, unknown>): string | boolean {
+  private operationRequestedValue(operationId: OperationId, params: Record<string, unknown>, currentValue?: string | boolean): string | boolean {
     if (operationId === "linux.sysctl.set") return String(params.value);
     if (operationId === "linux.systemd.unit.set_active") return String(params.action) !== "stop";
     if (operationId === "windows.service.control") return String(params.action) === "stop" ? "stopped" : "running";
     if (operationId === "windows.service.set_start_mode") return String(params.startupType);
+    if (operationId === "windows.firewall.rule.update") {
+      const [currentAction, currentProfile] = String(currentValue ?? "").split("|");
+      const nextAction = params.action !== undefined ? String(params.action) : currentAction;
+      const nextProfile = params.profile !== undefined ? String(params.profile) : currentProfile;
+      return `${nextAction}|${nextProfile}`;
+    }
     if (operationId === "windows.firewall.rule.create") return "present";
     if (operationId === "windows.firewall.rule.delete") return "absent";
     if (operationId === "windows.local_group.member.add") return true;
@@ -1374,13 +1385,17 @@ export class InfrastructureService {
     });
   }
 
-  private isCriticalFirewallAllowRule(snapshot: FirewallRuleSnapshot, serverPort: number): boolean {
+  private firewallRuleCoversCriticalInbound(snapshot: FirewallRuleSnapshot, serverPort: number): boolean {
     const direction = (snapshot.direction ?? "").toLowerCase();
-    const action = (snapshot.action ?? "").toLowerCase();
     const protocol = (snapshot.protocol ?? "").toLowerCase();
-    if (!direction.includes("inbound") || action !== "allow") return false;
+    if (!direction.includes("inbound")) return false;
     if (protocol && !protocol.includes("tcp") && !protocol.includes("any")) return false;
     return this.portSpecCoversCritical(snapshot.localPort, this.criticalFirewallPorts(serverPort));
+  }
+
+  private isCriticalFirewallAllowRule(snapshot: FirewallRuleSnapshot, serverPort: number): boolean {
+    const action = (snapshot.action ?? "").toLowerCase();
+    return action === "allow" && this.firewallRuleCoversCriticalInbound(snapshot, serverPort);
   }
 
   private assertSafeFirewallContext(operationId: OperationId, params: Record<string, unknown>, state: { snapshot?: unknown }, serverPort: number): void {
@@ -1394,6 +1409,13 @@ export class InfrastructureService {
         if (this.portSpecCoversCritical(localPort, this.criticalFirewallPorts(serverPort))) {
           throw new ValidationError("No se puede crear una regla de bloqueo entrante que cubra un puerto de acceso crítico (WinRM/RDP)");
         }
+      }
+      return;
+    }
+    if (operationId === "windows.firewall.rule.update") {
+      const snapshot = state.snapshot as FirewallRuleSnapshot | undefined;
+      if (snapshot && params.action === "block" && this.firewallRuleCoversCriticalInbound(snapshot, serverPort)) {
+        throw new ValidationError("No se puede cambiar a bloqueo una regla que cubre un puerto de acceso crítico (WinRM/RDP)");
       }
       return;
     }
@@ -1489,6 +1511,18 @@ export class InfrastructureService {
         throw new Error(`El servicio ${serviceName} tiene un modo de inicio no reversible`);
       }
       return { value: state.startMode as string | boolean, target: `service:${serviceName}` };
+    }
+    if (operationId === "windows.firewall.rule.update") {
+      const ruleName = String(params.ruleName);
+      if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite actualización de reglas de firewall");
+      const state = await connector.firewallRuleExists(server, credentials, ruleName);
+      if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
+      if (!state.exists) return { value: "absent", target: `firewall:${ruleName}` };
+      if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
+      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
+      const action = (snapshot.action ?? "").toLowerCase();
+      const profile = (snapshot.profile ?? "").toLowerCase();
+      return { value: `${action}|${profile}`, target: `firewall:${ruleName}`, snapshot };
     }
     if (operationId === "windows.firewall.rule.set_enabled") {
       const ruleName = String(params.ruleName);
@@ -1625,6 +1659,21 @@ export class InfrastructureService {
       await connector.setWindowsServiceStartupType(server, credentials, String(params.serviceName), startupType);
       return;
     }
+    if (operationId === "windows.firewall.rule.update") {
+      const ruleName = String(params.ruleName);
+      if (revert) {
+        if (!stateSnapshot || typeof stateSnapshot !== "object") throw new ConnectorError("No hay snapshot para revertir la regla de firewall");
+        if (typeof connector.restoreFirewallRule !== "function") throw new ConnectorError("El conector no admite restauración de reglas de firewall");
+        await connector.restoreFirewallRule(server, credentials, stateSnapshot as FirewallRuleSnapshot);
+        return;
+      }
+      if (typeof connector.updateFirewallRule !== "function") throw new ConnectorError("El conector no admite actualización de reglas de firewall");
+      await connector.updateFirewallRule(server, credentials, ruleName, {
+        ...(params.action !== undefined ? { action: params.action as "allow" | "block" } : {}),
+        ...(params.profile !== undefined ? { profile: params.profile as "any" | "domain" | "private" | "public" } : {}),
+      });
+      return;
+    }
     if (operationId === "windows.firewall.rule.set_enabled") {
       if (typeof connector.setFirewallRuleEnabled !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
       await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), value === true);
@@ -1697,6 +1746,9 @@ export class InfrastructureService {
     if (definition.id === "windows.firewall.rule.delete" && state.value !== "present") {
       throw new ValidationError("La regla de firewall no existe");
     }
+    if (definition.id === "windows.firewall.rule.update" && state.value === "absent") {
+      throw new ValidationError("La regla de firewall no existe");
+    }
     if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
       throw new ValidationError("La tarea programada no está habilitada");
     }
@@ -1704,7 +1756,7 @@ export class InfrastructureService {
       throw new ValidationError("El pool IIS debe estar iniciado para reciclarse");
     }
     this.assertSafeFirewallContext(definition.id, params, state, server.port);
-    const requestedValue = this.operationRequestedValue(definition.id, params);
+    const requestedValue = this.operationRequestedValue(definition.id, params, state.value);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
     const plan = {
       operationId: definition.id,
@@ -1912,7 +1964,9 @@ export class InfrastructureService {
     const parsed = definition.schema.safeParse(rawParams);
     if (!parsed.success) return failed("Parámetros inválidos", baseAudit);
     const params = parsed.data as Record<string, unknown>;
-    const requestedValue = this.operationRequestedValue(definition.id, params);
+    let requestedValue = definition.id === "windows.firewall.rule.update"
+      ? ("" as string | boolean)
+      : this.operationRequestedValue(definition.id, params);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
     let previousValue: string | boolean | undefined;
     let previousSnapshot: unknown;
@@ -1925,6 +1979,7 @@ export class InfrastructureService {
         "Tiempo de lectura del estado inicial agotado",
       );
       this.assertSafeFirewallContext(definition.id, params, before, server.port);
+      if (definition.id === "windows.firewall.rule.update") requestedValue = this.operationRequestedValue(definition.id, params, before.value);
       previousValue = before.value;
       previousSnapshot = before.snapshot;
       target = before.target;

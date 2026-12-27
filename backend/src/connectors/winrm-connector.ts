@@ -13,6 +13,7 @@ import type {
   FirewallRuleCreateRequest,
   FirewallRuleInfo,
   FirewallRuleSnapshot,
+  FirewallRuleUpdateRequest,
   FolderUsage,
   IisAppPoolInfo,
   IisAppPoolState,
@@ -102,7 +103,7 @@ export type WinRmMode =
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network" | "networkProbe"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
-  | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
+  | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "updateFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
@@ -684,6 +685,15 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $ruleName = [string]$snap.name
     $existing = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
     if ($existing.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    if ($existing.Count -eq 1) {
+      $current = $existing[0]
+      $changed = @{}
+      if ([string]$current.Action -ne [string]$snap.action) { $changed['Action'] = [string]$snap.action }
+      if ([string]$current.Profile -ne [string]$snap.profile) { $changed['Profile'] = [string]$snap.profile }
+      $wantEnabled = [string]([bool]$snap.enabled)
+      if (([string]$current.Enabled -eq 'True') -ne [bool]$snap.enabled) { $changed['Enabled'] = $(if ([bool]$snap.enabled) { 'True' } else { 'False' }) }
+      if ($changed.Count -gt 0) { Set-NetFirewallRule -InputObject $current @changed -ErrorAction Stop }
+    }
     if ($existing.Count -eq 0) {
       $ruleParams = @{
         DisplayName = $ruleName
@@ -722,6 +732,33 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     New-NetFirewallRule @ruleParams -ErrorAction Stop | Out-Null
     $verify = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
     if ($verify.Count -ne 1) { throw 'No se pudo verificar la regla de firewall creada' }
+    [pscustomobject]@{
+      name = [string]$verify[0].DisplayName
+      enabled = ([string]$verify[0].Enabled -eq 'True')
+      profile = [string]$verify[0].Profile
+      direction = [string]$verify[0].Direction
+      action = [string]$verify[0].Action
+    }
+  } elseif ($mode -eq 'updateFirewallRule') {
+    $ruleName = [string]$req.ruleName
+    $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($rules.Count -eq 0) { throw 'Regla de firewall no encontrada' }
+    if ($rules.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    $changes = @{ InputObject = $rules[0] }
+    $action = [string]$req.action
+    if ($action -eq 'allow') { $changes['Action'] = 'Allow' }
+    elseif ($action -eq 'block') { $changes['Action'] = 'Block' }
+    elseif ($action -ne '') { throw 'Acción de regla no válida' }
+    $profile = [string]$req.profile
+    if ($profile -eq 'any') { $changes['Profile'] = 'Any' }
+    elseif ($profile -eq 'domain') { $changes['Profile'] = 'Domain' }
+    elseif ($profile -eq 'private') { $changes['Profile'] = 'Private' }
+    elseif ($profile -eq 'public') { $changes['Profile'] = 'Public' }
+    elseif ($profile -ne '') { throw 'Perfil de regla no válido' }
+    if ($changes.Keys.Count -le 1) { throw 'No se indicaron cambios para la regla de firewall' }
+    Set-NetFirewallRule @changes -ErrorAction Stop
+    $verify = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($verify.Count -ne 1) { throw 'No se pudo verificar la regla de firewall actualizada' }
     [pscustomobject]@{
       name = [string]$verify[0].DisplayName
       enabled = ([string]$verify[0].Enabled -eq 'True')
@@ -1127,6 +1164,25 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       profile: result.profile === null || result.profile === undefined ? String(input.profile) : String(result.profile),
       direction: result.direction === null || result.direction === undefined ? String(input.direction) : String(result.direction),
       action: result.action === null || result.action === undefined ? String(input.action) : String(result.action),
+    };
+  }
+
+  async updateFirewallRule(server: ServerRecord, credentials: ServerCredentials, ruleName: string, changes: FirewallRuleUpdateRequest): Promise<FirewallRuleState> {
+    this.validateOperationName(ruleName, "El nombre de la regla de firewall");
+    if (changes.action === undefined && changes.profile === undefined) throw new Error("Indica al menos un cambio de la regla de firewall");
+    if (changes.action !== undefined && changes.action !== "allow" && changes.action !== "block") throw new Error("La acción de la regla no es válida");
+    if (changes.profile !== undefined && !["any", "domain", "private", "public"].includes(changes.profile)) throw new Error("El perfil de la regla no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "updateFirewallRule", {
+      ruleName,
+      ...(changes.action !== undefined ? { action: changes.action } : {}),
+      ...(changes.profile !== undefined ? { profile: changes.profile } : {}),
+    }), {});
+    return {
+      name: String(result.name ?? ruleName),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+      profile: result.profile === null || result.profile === undefined ? null : String(result.profile),
+      direction: result.direction === null || result.direction === undefined ? null : String(result.direction),
+      action: result.action === null || result.action === undefined ? null : String(result.action),
     };
   }
 

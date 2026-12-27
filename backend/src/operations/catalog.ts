@@ -20,6 +20,13 @@ const firewallRuleSchema = z.object({
 const firewallRuleDeleteSchema = z.object({
   ruleName: firewallRuleNameSchema,
 }).strict();
+const firewallRuleUpdateSchema = z.object({
+  ruleName: firewallRuleNameSchema,
+  action: z.enum(["allow", "block"], { message: "La acción debe ser allow o block." }).optional(),
+  profile: z.enum(["any", "domain", "private", "public"], { message: "El perfil debe ser any, domain, private o public." }).optional(),
+}).strict().refine((value) => value.action !== undefined || value.profile !== undefined, {
+  message: "Indica al menos una propiedad a modificar (action o profile).",
+});
 const firewallRuleCreateSchema = z.object({
   ruleName: firewallRuleNameSchema,
   direction: z.enum(["inbound", "outbound"], { message: "La dirección debe ser inbound o outbound." }),
@@ -166,6 +173,23 @@ export const operationCatalog = [
     maxAttempts: 1,
     schema: firewallRuleDeleteSchema,
     summarize: (params: { ruleName: string }) => `Eliminar regla de firewall "${params.ruleName}"`,
+  },
+  {
+    id: "windows.firewall.rule.update",
+    version: 1,
+    title: "Modificar acción o perfil de regla de firewall",
+    description: "Cambia la acción (allow/block) o el perfil de una regla existente de Windows Firewall guardando snapshot para rollback. Protege puertos críticos de administración. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 2,
+    schema: firewallRuleUpdateSchema,
+    summarize: (params: { ruleName: string; action?: string; profile?: string }) => `Modificar regla de firewall "${params.ruleName}"${params.action ? ` a acción ${params.action}` : ""}${params.profile ? ` con perfil ${params.profile}` : ""}`,
   },
   {
     id: "windows.scheduled_task.set_enabled",

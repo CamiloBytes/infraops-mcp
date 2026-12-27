@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: modificación controlada de reglas de firewall (bloque 2Q)
+
+### Objetivo
+
+Permitir modificar acción (`allow`/`block`) o perfil de una regla existente de Windows Firewall con snapshot, verificación y rollback, protegiendo el acceso de administración.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operación `windows.firewall.rule.update` (catálogo con 18 operaciones, `maxAttempts: 2`, reversible).
+- `backend/src/interfaces/server-connector.ts`: tipo `FirewallRuleUpdateRequest` y método `updateFirewallRule`.
+- `backend/src/connectors/winrm-connector.ts`: modo `updateFirewallRule` con `Set-NetFirewallRule`; restauración de snapshot existente aplicando solo propiedades cambiadas.
+- `backend/src/services/infrastructure-service.ts`: verificación canónica `<action>|<profile>`, snapshot/rollback, guarda contra cambiar a bloqueo reglas que cubran puertos críticos y soporte de valor solicitado dependiente del estado previo.
+- `backend/test/operations.test.mjs`: catálogo de 18 operaciones, rechazo sin cambios, actualización acción/perfil, bloqueo de cambio crítico a bloqueo, rollback y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 10 pruebas aprobadas en el archivo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario IIS de sitios, bindings y pools (bloque 2P)
 
 ### Objetivo

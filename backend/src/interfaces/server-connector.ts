@@ -398,6 +398,11 @@ export interface ServerInventoryConnector {
   getIisInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory>;
 }
 
+export interface FirewallRuleUpdateRequest {
+  action?: "allow" | "block";
+  profile?: "any" | "domain" | "private" | "public";
+}
+
 export interface FirewallRuleState {
   name: string;
   enabled: boolean;
@@ -506,6 +511,7 @@ export interface ServerOperationConnector {
   firewallRuleExists?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }>;
   getFirewallRuleSnapshot?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleSnapshot>;
   createFirewallRule?(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState>;
+  updateFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string, changes: FirewallRuleUpdateRequest): Promise<FirewallRuleState>;
   deleteFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void>;
   restoreFirewallRule?(server: ServerRecord, credentials: ServerCredentials, snapshot: FirewallRuleSnapshot): Promise<FirewallRuleState>;
   getLocalGroupMemberState?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string): Promise<LocalGroupMemberState>;
