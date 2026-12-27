@@ -253,6 +253,7 @@ function makeConnector() {
   let iisSiteState = "started";
   let iisAppPoolState = "started";
   let scheduledTaskEnabled = true;
+  let windowsProcess = { pid: 4321, name: "notepad.exe", exists: true };
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -262,6 +263,7 @@ function makeConnector() {
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
     setScheduledTaskEnabledState(value) { scheduledTaskEnabled = value; },
+    setWindowsProcessState(value) { windowsProcess = value ? { ...value } : null; },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
@@ -429,6 +431,19 @@ function makeConnector() {
       calls.push(["runScheduledTask", taskName, taskPath]);
       return { taskName, taskPath, state: "Ready", enabled: true };
     },
+    async getWindowsProcessState(_server, _credentials, pid) {
+      calls.push(["getWindowsProcessState", pid]);
+      if (!windowsProcess || windowsProcess.pid !== pid || !windowsProcess.exists) return { pid, name: null, exists: false };
+      return { pid, name: windowsProcess.name, exists: true };
+    },
+    async terminateWindowsProcess(_server, _credentials, pid, expectedName) {
+      calls.push(["terminateWindowsProcess", pid, expectedName]);
+      if (!windowsProcess || windowsProcess.pid !== pid || !windowsProcess.exists || !windowsProcess.name || windowsProcess.name.toLowerCase() !== expectedName.toLowerCase()) {
+        throw new Error("El proceso no coincide");
+      }
+      windowsProcess = { pid, name: null, exists: false };
+      return { pid, name: null, exists: false };
+    },
     async getSysctlValue(_server, _credentials, key) {
       calls.push(["getSysctlValue", key]);
       return { key, value: sysctlValue };
@@ -520,12 +535,13 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 18);
+    assert.equal(catalog.json.operations.length, 19);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.update" && entry.supportsRollback === true && entry.maxAttempts === 2));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.app_pool.recycle" && entry.supportsRollback === false && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.process.terminate" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -974,6 +990,42 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedFirewallUpdate.json.operation.status, "failed");
     assert.equal(JSON.parse(failedFirewallUpdate.json.operation.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "restoreFirewallRule" && call[1] === "Regla Update"));
+
+    const protectedProcess = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.process.terminate", serverId: windowsServer.id, params: { pid: 4, processName: "lsass.exe" } },
+    });
+    assert.equal(protectedProcess.status, 400);
+    const invalidPid = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.process.terminate", serverId: windowsServer.id, params: { pid: 0, processName: "notepad.exe" } },
+    });
+    assert.equal(invalidPid.status, 400);
+    connector.setWindowsProcessState({ pid: 4321, name: "notepad.exe", exists: true });
+    const mismatchedProcess = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.process.terminate", serverId: windowsServer.id, params: { pid: 4321, processName: "calc.exe" } },
+    });
+    assert.equal(mismatchedProcess.status, 400);
+    assert.match(mismatchedProcess.json.error, /PID no corresponde/);
+    const missingProcess = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.process.terminate", serverId: windowsServer.id, params: { pid: 9999, processName: "notepad.exe" } },
+    });
+    assert.equal(missingProcess.status, 400);
+    assert.match(missingProcess.json.error, /no existe/);
+    const terminateProcess = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.process.terminate", serverId: windowsServer.id, params: { pid: 4321, processName: "notepad.exe" } },
+    });
+    assert.equal(terminateProcess.status, 201);
+    assert.equal(JSON.parse(terminateProcess.json.operation.planJson).before, "present");
+    assert.equal(JSON.parse(terminateProcess.json.operation.planJson).requested, "absent");
+    const terminatedProcess = await request(`/api/operations/${terminateProcess.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(terminatedProcess.status, 200);
+    assert.equal(terminatedProcess.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(terminatedProcess.json.operation.result).observed, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "terminateWindowsProcess" && call[1] === 4321 && call[2] === "notepad.exe"));
 
     const retryNonFailed = await request(`/api/operations/${firewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
     assert.equal(retryNonFailed.status, 400);
@@ -1464,6 +1516,30 @@ test("WinRM: snapshot y restauración de regla de firewall normalizan campos", a
   await assert.rejects(() => connector.updateFirewallRule(serverRecord, credentials, "Abrir HTTPS", {}), /al menos un cambio/);
   await assert.rejects(() => connector.updateFirewallRule(serverRecord, credentials, "Abrir HTTPS", { profile: "invalid" }), /perfil/);
   await assert.rejects(() => connector.restoreFirewallRule(serverRecord, credentials, { name: "Regla", enabled: true, direction: null, action: null, profile: null, protocol: null, localPort: null, remoteAddress: null, program: null, service: null, description: null }), /no es válido/);
+});
+
+test("WinRM: terminación de proceso valida PID, nombre y existencia", async () => {
+  let alive = true;
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsProcessState") return alive ? { pid: extra.pid, exists: true, name: "notepad.exe" } : { pid: extra.pid, exists: false, name: null };
+    if (mode === "terminateWindowsProcess") {
+      alive = false;
+      return { pid: extra.pid, exists: false, name: null };
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const state = await connector.getWindowsProcessState(serverRecord, credentials, 4321);
+  assert.deepEqual(state, { pid: 4321, exists: true, name: "notepad.exe" });
+  await assert.rejects(() => connector.terminateWindowsProcess(serverRecord, credentials, 4321, "calc.exe"), /PID no corresponde/);
+  await assert.rejects(() => connector.terminateWindowsProcess(serverRecord, credentials, 4321, "lsass.exe"), /no es válido/);
+  await assert.rejects(() => connector.getWindowsProcessState(serverRecord, credentials, 0), /PID/);
+  const terminated = await connector.terminateWindowsProcess(serverRecord, credentials, 4321, "notepad.exe");
+  assert.equal(terminated.exists, false);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsProcessState", "windowsProcessState", "windowsProcessState", "terminateWindowsProcess"]);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

@@ -526,6 +526,12 @@ export interface LocalUserEnabledState {
   enabled: boolean;
 }
 
+export interface WindowsProcessState {
+  pid: number;
+  name: string | null;
+  exists: boolean;
+}
+
 export interface RdpEnabledState {
   enabled: boolean;
 }
@@ -550,6 +556,8 @@ export interface ServerOperationConnector {
   recycleIisAppPool?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
   getScheduledTaskRunState?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
   runScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  getWindowsProcessState?(server: ServerRecord, credentials: ServerCredentials, pid: number): Promise<WindowsProcessState>;
+  terminateWindowsProcess?(server: ServerRecord, credentials: ServerCredentials, pid: number, expectedName: string): Promise<WindowsProcessState>;
   getLocalUserEnabledState?(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
   setLocalUserEnabled?(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
   getRdpEnabledState?(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;

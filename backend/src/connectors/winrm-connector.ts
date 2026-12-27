@@ -56,6 +56,7 @@ import type {
   WindowsLicenseInfo,
   WindowsOsDetails,
   WindowsPhysicalDiskInfo,
+  WindowsProcessState,
   FirewallRuleState,
   ScheduledTaskState,
   SetPermissionsRequest,
@@ -69,7 +70,7 @@ import type {
 } from "../interfaces/server-connector.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { config } from "../config.js";
-import { isProtectedWindowsLocalUser, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
+import { isProtectedWindowsLocalUser, isProtectedWindowsProcess, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
 import {
   applyProcessQuery,
   normalizeDiskUsage,
@@ -111,6 +112,7 @@ export type WinRmMode =
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections" | "windowsDetails"
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "updateFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
+  | "windowsProcessState" | "terminateWindowsProcess"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -903,6 +905,19 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
     [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
+  } elseif ($mode -eq 'windowsProcessState') {
+    $pidValue = [int]$req.pid
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $proc) { [pscustomobject]@{ pid = $pidValue; exists = $false; name = $null } }
+    else { [pscustomobject]@{ pid = $pidValue; exists = $true; name = [string]$proc.Name } }
+  } elseif ($mode -eq 'terminateWindowsProcess') {
+    $pidValue = [int]$req.pid
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction Stop | Select-Object -First 1
+    if ($null -eq $proc) { throw 'Proceso no encontrado' }
+    Stop-Process -Id $pidValue -Force -ErrorAction Stop
+    $remaining = Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $remaining) { [pscustomobject]@{ pid = $pidValue; exists = $false; name = $null } }
+    else { [pscustomobject]@{ pid = $pidValue; exists = $true; name = [string]$remaining.Name } }
   } elseif ($mode -eq 'firewallRuleState') {
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
@@ -1113,6 +1128,40 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   private validateOperationName(value: string, label: string): void {
     if (!value || value.length > 200 || /[\u0000-\u001f\u007f*?]/.test(value)) throw new Error(`${label} no es válido`);
+  }
+
+  private validateWindowsProcessPid(pid: number): void {
+    if (!Number.isInteger(pid) || pid < 1 || pid > 2147483647) throw new Error("El PID del proceso no es válido");
+  }
+
+  private validateWindowsProcessName(processName: string): void {
+    if (!/^[A-Za-z0-9_.() -]{1,260}$/.test(processName) || /[\u0000-\u001f\u007f*?]/.test(processName) || isProtectedWindowsProcess(processName)) {
+      throw new Error("El nombre del proceso no es válido");
+    }
+  }
+
+  private normalizeWindowsProcessState(result: Record<string, unknown>, pid: number): WindowsProcessState {
+    return {
+      pid,
+      exists: result.exists === true || String(result.exists).toLowerCase() === "true",
+      name: result.name === null || result.name === undefined || result.name === "" ? null : String(result.name),
+    };
+  }
+
+  async getWindowsProcessState(server: ServerRecord, credentials: ServerCredentials, pid: number): Promise<WindowsProcessState> {
+    this.validateWindowsProcessPid(pid);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsProcessState", { pid }), {});
+    return this.normalizeWindowsProcessState(result, pid);
+  }
+
+  async terminateWindowsProcess(server: ServerRecord, credentials: ServerCredentials, pid: number, expectedName: string): Promise<WindowsProcessState> {
+    this.validateWindowsProcessPid(pid);
+    this.validateWindowsProcessName(expectedName);
+    const current = await this.getWindowsProcessState(server, credentials, pid);
+    if (!current.exists) throw new Error("El proceso no existe");
+    if (!current.name || current.name.toLowerCase() !== expectedName.toLowerCase()) throw new Error("El PID no corresponde al proceso indicado");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "terminateWindowsProcess", { pid }), {});
+    return this.normalizeWindowsProcessState(result, pid);
   }
 
   private validateWindowsServiceName(serviceName: string): void {

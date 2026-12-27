@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: terminación crítica de procesos Windows (bloque 2V)
+
+### Objetivo
+
+Permitir terminar un proceso Windows por PID con aprobación crítica, verificación de nombre para evitar reutilización de PID y denylist de procesos críticos.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operación `windows.process.terminate` (`change_critical`, `maxAttempts: 1`, `supportsRollback: false`), esquema PID/nombre y helper `isProtectedWindowsProcess`; catálogo con 19 operaciones.
+- `backend/src/interfaces/server-connector.ts` y `backend/src/connectors/winrm-connector.ts`: modos `windowsProcessState`/`terminateWindowsProcess` con `Win32_Process` y `Stop-Process -Force`; validación de PID/nombre/protegidos y doble verificación de coincidencia.
+- `backend/src/services/infrastructure-service.ts`: preflight exige existencia y nombre coincidente; revalidación antes de ejecutar; verificación posterior ausente; sin rollback ni reintentos.
+- `backend/test/operations.test.mjs`: catálogo de 19 operaciones, bloqueo de `lsass.exe`, PID inválido, PID/nombre no coincidente, proceso inexistente, terminación aprobada y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 12 pruebas aprobadas en el archivo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: historial de trabajos en el panel (bloque 2U)
 
 ### Objetivo

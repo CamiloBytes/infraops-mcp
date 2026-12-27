@@ -55,7 +55,7 @@ import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionC
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
-import { getOperationDefinition, operationCatalog, operationSupportsRollback, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
+import { getOperationDefinition, isProtectedWindowsProcess, operationCatalog, operationSupportsRollback, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
@@ -1343,6 +1343,8 @@ export class InfrastructureService {
         && typeof connector.getFirewallRuleSnapshot === "function";
     } else if (operationId === "windows.scheduled_task.run") {
       supported = typeof connector.getScheduledTaskRunState === "function" && typeof connector.runScheduledTask === "function";
+    } else if (operationId === "windows.process.terminate") {
+      supported = typeof connector.getWindowsProcessState === "function" && typeof connector.terminateWindowsProcess === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
       supported = typeof connector.getScheduledTaskState === "function" && typeof connector.setScheduledTaskEnabled === "function";
     } else if (operationId === "linux.sysctl.set") {
@@ -1372,6 +1374,7 @@ export class InfrastructureService {
     if (operationId === "windows.local_group.member.add") return true;
     if (operationId === "windows.local_group.member.remove") return false;
     if (operationId === "windows.scheduled_task.run") return "available";
+    if (operationId === "windows.process.terminate") return "absent";
     if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
     if (operationId === "windows.iis.app_pool.recycle") return "started";
     return Boolean(params.enabled);
@@ -1454,6 +1457,12 @@ export class InfrastructureService {
       if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
       const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
       return { value: "present", target: `firewall:${ruleName}`, snapshot };
+    }
+    if (operationId === "windows.process.terminate") {
+      const pid = Number(params.pid);
+      if (typeof connector.getWindowsProcessState !== "function") throw new ConnectorError("El conector no admite procesos de Windows");
+      const state = await connector.getWindowsProcessState(server, credentials, pid);
+      return { value: state.exists ? "present" : "absent", target: `process:${pid}`, snapshot: { name: state.name } };
     }
     if (operationId === "windows.scheduled_task.run") {
       const taskName = String(params.taskName);
@@ -1590,6 +1599,12 @@ export class InfrastructureService {
       }
       if (typeof connector.deleteFirewallRule !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
       await connector.deleteFirewallRule(server, credentials, ruleName);
+      return;
+    }
+    if (operationId === "windows.process.terminate") {
+      if (revert) return;
+      if (typeof connector.terminateWindowsProcess !== "function") throw new ConnectorError("El conector no admite procesos de Windows");
+      await connector.terminateWindowsProcess(server, credentials, Number(params.pid), String(params.processName));
       return;
     }
     if (operationId === "windows.scheduled_task.run") {
@@ -1761,6 +1776,13 @@ export class InfrastructureService {
     }
     if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
       throw new ValidationError("La tarea programada no está habilitada");
+    }
+    if (definition.id === "windows.process.terminate") {
+      const snapshot = state.snapshot as { name?: string } | undefined;
+      const actualName = String(snapshot?.name ?? "");
+      if (state.value !== "present" || !actualName) throw new ValidationError("El proceso no existe");
+      if (actualName.toLowerCase() !== String(params.processName).toLowerCase()) throw new ValidationError("El PID no corresponde al proceso indicado");
+      if (isProtectedWindowsProcess(actualName)) throw new ValidationError("No se puede terminar un proceso crítico del sistema.");
     }
     if (definition.id === "windows.iis.app_pool.recycle" && state.value !== "started") {
       throw new ValidationError("El pool IIS debe estar iniciado para reciclarse");
@@ -2023,6 +2045,12 @@ export class InfrastructureService {
         "Tiempo de lectura del estado inicial agotado",
       );
       this.assertSafeFirewallContext(definition.id, params, before, server.port);
+      if (definition.id === "windows.process.terminate") {
+        const snapshot = before.snapshot as { name?: string } | undefined;
+        const actualName = String(snapshot?.name ?? "");
+        if (before.value !== "present" || actualName.toLowerCase() !== String(params.processName).toLowerCase()) throw new Error("El proceso cambió antes de terminar");
+        if (isProtectedWindowsProcess(actualName)) throw new Error("No se puede terminar un proceso crítico del sistema");
+      }
       if (definition.id === "windows.firewall.rule.update") requestedValue = this.operationRequestedValue(definition.id, params, before.value);
       previousValue = before.value;
       previousSnapshot = before.snapshot;

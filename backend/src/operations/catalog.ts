@@ -7,6 +7,22 @@ const protectedWindowsServices = new Set([
 export function isProtectedWindowsService(name: string): boolean {
   return protectedWindowsServices.has(name.trim().toLowerCase());
 }
+
+const protectedWindowsProcesses = new Set([
+  "system", "idle", "registry", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
+  "services.exe", "lsass.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe",
+]);
+export function isProtectedWindowsProcess(name: string): boolean {
+  return protectedWindowsProcesses.has(name.trim().toLowerCase());
+}
+const windowsProcessNameSchema = z.string().trim().min(1, "Indica el nombre del proceso.").max(260)
+  .regex(/^[A-Za-z0-9_.() -]+$/, "El nombre del proceso contiene caracteres no permitidos.")
+  .refine(noWildcards, "El nombre del proceso no puede contener comodines ni caracteres de control.")
+  .refine((value) => !isProtectedWindowsProcess(value), "No se puede terminar un proceso crítico del sistema.");
+const windowsProcessTerminateSchema = z.object({
+  pid: z.number().int("El PID debe ser un entero.").min(1, "El PID debe ser mayor que cero.").max(2147483647, "El PID no es válido."),
+  processName: windowsProcessNameSchema,
+}).strict();
 const windowsServiceNameSchema = z.string().trim().min(1, "Indica el nombre del servicio de Windows.").max(200)
   .regex(/^[A-Za-z0-9_.@$() -]+$/, "El nombre del servicio contiene caracteres no permitidos.")
   .refine(noWildcards, "El nombre del servicio no puede contener comodines ni caracteres de control.")
@@ -362,6 +378,23 @@ export const operationCatalog = [
     summarize: (params: { siteName: string; state: string }) => `${params.state === "started" ? "Iniciar" : "Detener"} sitio IIS "${params.siteName}"`,
   },
   {
+    id: "windows.process.terminate",
+    version: 1,
+    title: "Terminar proceso de Windows",
+    description: "Termina por PID un proceso existente verificando que el nombre coincida y bloqueando procesos críticos del sistema. No es reversible. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    schema: windowsProcessTerminateSchema,
+    summarize: (params: { pid: number; processName: string }) => `Terminar proceso "${params.processName}" (PID ${params.pid})`,
+  },
+  {
     id: "windows.iis.app_pool.set_state",
     version: 1,
     title: "Iniciar o detener pool de aplicaciones IIS",
@@ -456,5 +489,5 @@ export function getOperationDefinition(id: string): OperationDefinition | null {
 }
 
 export function operationSupportsRollback(id: string): boolean {
-  return id !== "windows.scheduled_task.run" && id !== "windows.iis.app_pool.recycle";
+  return id !== "windows.scheduled_task.run" && id !== "windows.iis.app_pool.recycle" && id !== "windows.process.terminate";
 }
