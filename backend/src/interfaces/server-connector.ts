@@ -337,6 +337,8 @@ export const connectorCapabilityIds = [
   "windows.update",
   "windows.power",
   "windows.registry",
+  "windows.storage",
+  "windows.certificate",
 ] as const;
 
 export type ConnectorCapability = (typeof connectorCapabilityIds)[number];
@@ -571,6 +573,81 @@ export interface WindowsNetworkProfileState {
   networkCategory: WindowsNetworkProfileCategory;
 }
 
+export interface WindowsStorageDiskInfo {
+  number: number;
+  friendlyName: string;
+  serialNumber: string | null;
+  mediaType: string | null;
+  busType: string | null;
+  sizeBytes: number | null;
+  healthStatus: string | null;
+  operationalStatus: string | null;
+  usage: string | null;
+  firmwareVersion: string | null;
+  temperatureCelsius: number | null;
+  wearPercent: number | null;
+  powerOnHours: number | null;
+  readErrorsTotal: number | null;
+  writeErrorsTotal: number | null;
+}
+
+export interface WindowsDisksInventory {
+  supported: boolean;
+  smartAvailable: boolean;
+  disks: WindowsStorageDiskInfo[];
+}
+
+export interface WindowsDiskQuotaEntry {
+  volume: string | null;
+  user: string | null;
+  usedBytes: number | null;
+  limitBytes: number | null;
+  warningLimitBytes: number | null;
+  status: string | null;
+}
+
+export interface WindowsDiskQuotasInventory {
+  supported: boolean;
+  quotasAvailable: boolean;
+  quotas: WindowsDiskQuotaEntry[];
+}
+
+export interface WindowsCertificateInfo {
+  store: string;
+  thumbprint: string;
+  subject: string;
+  issuer: string | null;
+  serialNumber: string | null;
+  notBefore: string | null;
+  notAfter: string | null;
+  daysRemaining: number | null;
+  hasPrivateKey: boolean;
+  friendlyName: string | null;
+}
+
+export interface WindowsCertificatesInventory {
+  supported: boolean;
+  certificates: WindowsCertificateInfo[];
+}
+
+export interface WindowsCertificateState {
+  store: "my";
+  thumbprint: string;
+  exists: boolean;
+  subject: string | null;
+  notAfter: string | null;
+  hasPrivateKey: boolean;
+}
+
+export interface WindowsVolumeExtendState {
+  driveLetter: string;
+  exists: boolean;
+  sizeBytes: number | null;
+  maxSupportedBytes: number | null;
+  fileSystem: string | null;
+  partitionNumber: number | null;
+}
+
 export interface WindowsShadowCopyInfo {
   id: string;
   volume: string | null;
@@ -649,6 +726,9 @@ export interface ServerInventoryConnector {
   getWindowsNetworkProfiles?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory>;
   getWindowsLocalUsers?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory>;
   getWindowsUpdateCompliance?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsUpdateCompliance>;
+  getWindowsDisksInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDisksInventory>;
+  getWindowsDiskQuotasInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDiskQuotasInventory>;
+  getWindowsCertificates?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -949,6 +1029,21 @@ export interface WindowsRegistryConnector {
   ): Promise<WindowsRegistryValueState>;
 }
 
+export interface WindowsStorageConnector {
+  getWindowsVolumeExtendState(server: ServerRecord, credentials: ServerCredentials, driveLetter: string): Promise<WindowsVolumeExtendState>;
+  extendWindowsVolume(server: ServerRecord, credentials: ServerCredentials, driveLetter: string, sizeBytes: number): Promise<WindowsVolumeExtendState>;
+}
+
+export interface WindowsCertificateConnector {
+  getWindowsCertificateState(server: ServerRecord, credentials: ServerCredentials, thumbprint: string): Promise<WindowsCertificateState>;
+  importWindowsCertificate(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { thumbprint: string; pfxBase64: string; password: string },
+  ): Promise<WindowsCertificateState>;
+  removeWindowsCertificate(server: ServerRecord, credentials: ServerCredentials, thumbprint: string): Promise<WindowsCertificateState>;
+}
+
 export interface LinuxSysctlConnector {
   getSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string): Promise<SysctlValueState>;
   setSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState>;
@@ -1000,6 +1095,8 @@ export interface ConnectorCapabilityMap {
   "windows.update": WindowsUpdateConnector;
   "windows.power": WindowsPowerConnector;
   "windows.registry": WindowsRegistryConnector;
+  "windows.storage": WindowsStorageConnector;
+  "windows.certificate": WindowsCertificateConnector;
 }
 
 export type CapabilityConnector<C extends ConnectorCapability> = ConnectorCapabilityMap[C];

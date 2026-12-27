@@ -42,7 +42,10 @@ import {
   type SystemInfo,
   type TerminalHandle,
   type TimeSyncStatus,
+  type WindowsCertificatesInventory,
   type WindowsDetails,
+  type WindowsDiskQuotasInventory,
+  type WindowsDisksInventory,
   type WindowsFeaturesInventory,
   type WindowsFirewallPolicy,
   type WindowsHotfixesInventory,
@@ -1009,6 +1012,27 @@ export class InfrastructureService {
         return { supported: false, pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null };
       }
       return connector.getWindowsUpdateCompliance(server, credentials);
+    });
+  }
+
+  async windowsDisks(user: User, serverId: string): Promise<WindowsDisksInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.disks", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsDisksInventory !== "function") return { supported: false, smartAvailable: false, disks: [] };
+      return connector.getWindowsDisksInventory(server, credentials);
+    });
+  }
+
+  async windowsDiskQuotas(user: User, serverId: string): Promise<WindowsDiskQuotasInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.disk_quotas", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsDiskQuotasInventory !== "function") return { supported: false, quotasAvailable: false, quotas: [] };
+      return connector.getWindowsDiskQuotasInventory(server, credentials);
+    });
+  }
+
+  async windowsCertificates(user: User, serverId: string): Promise<WindowsCertificatesInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.certificates", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsCertificates !== "function") return { supported: false, certificates: [] };
+      return connector.getWindowsCertificates(server, credentials);
     });
   }
 

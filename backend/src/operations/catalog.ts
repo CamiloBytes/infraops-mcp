@@ -1,5 +1,6 @@
 import type { RegisteredOperation } from "./controlled-operation.js";
 import { linuxOperations } from "./linux.js";
+import { windowsCertificateOperations } from "./windows/certificates.js";
 import { windowsFirewallOperations } from "./windows/firewall.js";
 import { windowsHostOperations } from "./windows/host.js";
 import { windowsIdentityOperations } from "./windows/identity.js";
@@ -8,6 +9,7 @@ import { windowsPowerOperations } from "./windows/power.js";
 import { windowsRegistryOperations } from "./windows/registry.js";
 import { windowsScheduledTaskOperations } from "./windows/scheduled-tasks.js";
 import { windowsServiceOperations } from "./windows/services.js";
+import { windowsStorageOperations } from "./windows/storage.js";
 
 const definitions = [
   ...windowsFirewallOperations,
@@ -18,6 +20,8 @@ const definitions = [
   ...windowsIisOperations,
   ...windowsPowerOperations,
   ...windowsRegistryOperations,
+  ...windowsStorageOperations,
+  ...windowsCertificateOperations,
   ...linuxOperations,
 ];
 

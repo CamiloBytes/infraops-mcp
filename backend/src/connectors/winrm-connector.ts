@@ -55,6 +55,10 @@ import type {
   ServerFilesConnector,
   ServerInventoryConnector,
   WindowsBiosDetails,
+  WindowsCertificateConnector,
+  WindowsCertificateInfo,
+  WindowsCertificatesInventory,
+  WindowsCertificateState,
   WindowsDetails,
   WindowsFeaturesInventory,
   WindowsFirewallConnector,
@@ -65,6 +69,9 @@ import type {
   WindowsHotfixesInventory,
   WindowsIdentityConnector,
   WindowsIisConnector,
+  WindowsDiskQuotaEntry,
+  WindowsDiskQuotasInventory,
+  WindowsDisksInventory,
   WindowsLicenseInfo,
   WindowsLocalGroupInfo,
   WindowsLocalUserInfo,
@@ -106,6 +113,9 @@ import type {
   WindowsServiceState,
   WindowsSessionInfo,
   WindowsSessionsInventory,
+  WindowsStorageConnector,
+  WindowsStorageDiskInfo,
+  WindowsVolumeExtendState,
   WindowsVssInventory,
   WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
@@ -162,6 +172,8 @@ export type WinRmMode =
   | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy" | "windowsVss" | "windowsSessions"
   | "windowsFirewallProfiles" | "windowsFirewallProfileState" | "setWindowsFirewallProfileEnabled" | "setWindowsFirewallProfileDefaults" | "setWindowsFirewallProfileLogging"
   | "windowsNetworkProfiles" | "windowsNetworkProfileState" | "setWindowsNetworkProfileCategory"
+  | "windowsDisks" | "windowsDiskQuotas" | "windowsVolumeExtendState" | "extendWindowsVolume"
+  | "windowsCertificates" | "windowsCertificateState" | "importWindowsCertificate" | "removeWindowsCertificate"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -1532,6 +1544,92 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     if ($null -eq $verify) { throw 'No se pudo verificar el perfil de red' }
     $state = ConvertTo-WindowsNetworkProfileState $verify
     [pscustomobject]@{ interfaceIndex = $state.interfaceIndex; name = $state.name; interfaceAlias = $state.interfaceAlias; networkCategory = $state.networkCategory }
+  } elseif ($mode -eq 'windowsDisks') {
+    $smartAvailable = $false
+    $disks = @(Get-PhysicalDisk -ErrorAction Stop | Sort-Object DeviceId | Select-Object -First 50 | ForEach-Object {
+      $disk = $_
+      $counter = $null
+      try {
+        $counter = Get-StorageReliabilityCounter -PhysicalDisk $disk -ErrorAction Stop | Select-Object -First 1
+        if ($null -ne $counter) { $smartAvailable = $true }
+      } catch { $counter = $null }
+      [pscustomobject]@{
+        number = if ($null -ne $disk.DeviceId) { [int]$disk.DeviceId } else { 0 }
+        friendlyName = if ($disk.FriendlyName) { [string]$disk.FriendlyName } else { '' }
+        serialNumber = if ($disk.SerialNumber) { [string]$disk.SerialNumber } else { $null }
+        mediaType = if ($disk.MediaType) { [string]$disk.MediaType } else { $null }
+        busType = if ($disk.BusType) { [string]$disk.BusType } else { $null }
+        sizeBytes = if ($null -ne $disk.Size) { [int64]$disk.Size } else { $null }
+        healthStatus = if ($disk.HealthStatus) { [string]$disk.HealthStatus } else { $null }
+        operationalStatus = if ($disk.OperationalStatus) { (@($disk.OperationalStatus) -join ',') } else { $null }
+        usage = if ($disk.Usage) { [string]$disk.Usage } else { $null }
+        firmwareVersion = if ($disk.FirmwareVersion) { [string]$disk.FirmwareVersion } else { $null }
+        temperatureCelsius = if ($null -ne $counter -and $null -ne $counter.Temperature) { [int]$counter.Temperature } else { $null }
+        wearPercent = if ($null -ne $counter -and $null -ne $counter.Wear) { [int]$counter.Wear } else { $null }
+        powerOnHours = if ($null -ne $counter -and $null -ne $counter.PowerOnHours) { [int64]$counter.PowerOnHours } else { $null }
+        readErrorsTotal = if ($null -ne $counter -and $null -ne $counter.ReadErrorsTotal) { [int64]$counter.ReadErrorsTotal } else { $null }
+        writeErrorsTotal = if ($null -ne $counter -and $null -ne $counter.WriteErrorsTotal) { [int64]$counter.WriteErrorsTotal } else { $null }
+      }
+    })
+    [pscustomobject]@{ supported = $true; smartAvailable = $smartAvailable; disks = @($disks) }
+  } elseif ($mode -eq 'windowsDiskQuotas') {
+    $quotasAvailable = $true
+    $quotas = @()
+    try {
+      $quotas = @(Get-CimInstance Win32_DiskQuota -ErrorAction Stop | Sort-Object Volume, User | Select-Object -First 200 | ForEach-Object {
+        $item = $_
+        $limitValue = $null
+        $warningValue = $null
+        $usedValue = $null
+        try { if ($null -ne $item.Limit) { $limitValue = [int64]$item.Limit } } catch {}
+        if ($null -eq $limitValue) { try { if ($null -ne $item.QuotaLimit) { $limitValue = [int64]$item.QuotaLimit } } catch {} }
+        try { if ($null -ne $item.WarningLimit) { $warningValue = [int64]$item.WarningLimit } } catch {}
+        if ($null -eq $warningValue) { try { if ($null -ne $item.QuotaWarningLimit) { $warningValue = [int64]$item.QuotaWarningLimit } } catch {} }
+        try { if ($null -ne $item.DiskSpaceUsed) { $usedValue = [int64]$item.DiskSpaceUsed } } catch {}
+        if ($null -eq $usedValue) { try { if ($null -ne $item.Usage) { $usedValue = [int64]$item.Usage } } catch {} }
+        [pscustomobject]@{
+          volume = if ($item.Volume) { [string]$item.Volume } else { $null }
+          user = if ($item.User) { [string]$item.User } else { $null }
+          usedBytes = $usedValue
+          limitBytes = $limitValue
+          warningLimitBytes = $warningValue
+          status = if ($null -ne $item.Status) { [string]$item.Status } elseif ($null -ne $item.QuotaStatus) { [string]$item.QuotaStatus } else { $null }
+        }
+      })
+    } catch { $quotasAvailable = $false }
+    [pscustomobject]@{ supported = $true; quotasAvailable = $quotasAvailable; quotas = @($quotas) }
+  } elseif ($mode -eq 'windowsVolumeExtendState' -or $mode -eq 'extendWindowsVolume') {
+    $driveLetter = ([string]$req.driveLetter).TrimEnd(':').ToUpper()
+    if ($driveLetter -notmatch '^[A-Z]$') { throw 'Letra de volumen no válida' }
+    if ($mode -eq 'extendWindowsVolume') {
+      $sizeBytes = [int64]$req.sizeBytes
+      if ($sizeBytes -le 0) { throw 'Tamaño de volumen no válido' }
+      $existing = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($null -eq $existing) { throw 'Volumen no encontrado' }
+      if ($sizeBytes -le [int64]$existing.Size) { throw 'El tamaño objetivo debe ser mayor que el actual' }
+      $supported = Get-PartitionSupportedSize -DriveLetter $driveLetter -ErrorAction Stop
+      if ($null -ne $supported.SizeMax -and $sizeBytes -gt [int64]$supported.SizeMax) { throw 'El tamaño objetivo supera el máximo soportado por la partición' }
+      Resize-Partition -DriveLetter $driveLetter -Size $sizeBytes -ErrorAction Stop
+    }
+    $partition = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $partition) {
+      [pscustomobject]@{ driveLetter = $driveLetter; exists = $false; sizeBytes = $null; maxSupportedBytes = $null; fileSystem = $null; partitionNumber = $null }
+    } else {
+      $volume = Get-Volume -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+      $maxSupported = $null
+      try {
+        $supportedSize = Get-PartitionSupportedSize -DriveLetter $driveLetter -ErrorAction Stop
+        if ($null -ne $supportedSize.SizeMax) { $maxSupported = [int64]$supportedSize.SizeMax }
+      } catch { $maxSupported = $null }
+      [pscustomobject]@{
+        driveLetter = $driveLetter
+        exists = $true
+        sizeBytes = if ($null -ne $partition.Size) { [int64]$partition.Size } else { $null }
+        maxSupportedBytes = $maxSupported
+        fileSystem = if ($volume -and $volume.FileSystem) { [string]$volume.FileSystem } else { $null }
+        partitionNumber = if ($null -ne $partition.PartitionNumber) { [int]$partition.PartitionNumber } else { $null }
+      }
+    }
   } elseif ($mode -eq 'windowsVss') {
     $vssAvailable = $true
     $shadowCopies = @()
@@ -1594,6 +1692,84 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       }
     })
     [pscustomobject]@{ supported = $true; sessions = @($sessions) }
+  } elseif ($mode -eq 'windowsCertificates') {
+    $certificates = @()
+    foreach ($store in @('Cert:\LocalMachine\My', 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\CA')) {
+      $storeName = $store -replace '^Cert:\\', ''
+      $certificates += @(Get-ChildItem -Path $store -ErrorAction SilentlyContinue | Select-Object -First 100 | ForEach-Object {
+        [pscustomobject]@{
+          store = $storeName
+          thumbprint = [string]$_.Thumbprint
+          subject = if ($_.Subject) { [string]$_.Subject } else { '' }
+          issuer = if ($_.Issuer) { [string]$_.Issuer } else { $null }
+          serialNumber = if ($_.SerialNumber) { [string]$_.SerialNumber } else { $null }
+          notBefore = if ($_.NotBefore) { $_.NotBefore.ToUniversalTime().ToString('o') } else { $null }
+          notAfter = if ($_.NotAfter) { $_.NotAfter.ToUniversalTime().ToString('o') } else { $null }
+          daysRemaining = if ($_.NotAfter) { [int][math]::Floor(($_.NotAfter - (Get-Date)).TotalDays) } else { $null }
+          hasPrivateKey = [bool]$_.HasPrivateKey
+          friendlyName = if ($_.FriendlyName) { [string]$_.FriendlyName } else { $null }
+        }
+      })
+    }
+    [pscustomobject]@{ supported = $true; certificates = @($certificates | Select-Object -First 200) }
+  } elseif ($mode -eq 'windowsCertificateState') {
+    $thumbprint = ([string]$req.thumbprint).ToUpper()
+    if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw 'Huella de certificado no válida' }
+    $cert = Get-ChildItem -Path 'Cert:\LocalMachine\My' -ErrorAction SilentlyContinue | Where-Object { ([string]$_.Thumbprint).ToUpper() -eq $thumbprint } | Select-Object -First 1
+    if ($null -eq $cert) {
+      [pscustomobject]@{ store = 'my'; thumbprint = $thumbprint; exists = $false; subject = $null; notAfter = $null; hasPrivateKey = $false }
+    } else {
+      [pscustomobject]@{
+        store = 'my'
+        thumbprint = [string]$cert.Thumbprint
+        exists = $true
+        subject = if ($cert.Subject) { [string]$cert.Subject } else { $null }
+        notAfter = if ($cert.NotAfter) { $cert.NotAfter.ToUniversalTime().ToString('o') } else { $null }
+        hasPrivateKey = [bool]$cert.HasPrivateKey
+      }
+    }
+  } elseif ($mode -eq 'importWindowsCertificate') {
+    $thumbprint = ([string]$req.thumbprint).ToUpper()
+    if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw 'Huella de certificado no válida' }
+    $existing = Get-ChildItem -Path 'Cert:\LocalMachine\My' -ErrorAction SilentlyContinue | Where-Object { ([string]$_.Thumbprint).ToUpper() -eq $thumbprint } | Select-Object -First 1
+    if ($null -ne $existing) { throw 'Ya existe un certificado con esa huella en LocalMachine\\My' }
+    $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('infraops-cert-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+    $tempFile = Join-Path $tempDir 'certificate.pfx'
+    try {
+      $bytes = [Convert]::FromBase64String([string]$req.pfxBase64)
+      [System.IO.File]::WriteAllBytes($tempFile, $bytes)
+      $secure = ConvertTo-SecureString -String ([string]$req.password) -AsPlainText -Force
+      $imported = Import-PfxCertificate -FilePath $tempFile -CertStoreLocation 'Cert:\LocalMachine\My' -Password $secure -ErrorAction Stop
+      if ($null -eq $imported) { throw 'No se pudo importar el certificado' }
+      $importedThumbprint = ([string]$imported.Thumbprint).ToUpper()
+      if ($importedThumbprint -ne $thumbprint) {
+        Remove-Item -Path ('Cert:\LocalMachine\My\' + $importedThumbprint) -Force -ErrorAction SilentlyContinue
+        throw 'La huella del certificado importado no coincide con la esperada'
+      }
+      $verify = Get-ChildItem -Path 'Cert:\LocalMachine\My' -ErrorAction Stop | Where-Object { ([string]$_.Thumbprint).ToUpper() -eq $thumbprint } | Select-Object -First 1
+      if ($null -eq $verify) { throw 'No se pudo verificar el certificado importado' }
+      [pscustomobject]@{
+        store = 'my'
+        thumbprint = [string]$verify.Thumbprint
+        exists = $true
+        subject = if ($verify.Subject) { [string]$verify.Subject } else { $null }
+        notAfter = if ($verify.NotAfter) { $verify.NotAfter.ToUniversalTime().ToString('o') } else { $null }
+        hasPrivateKey = [bool]$verify.HasPrivateKey
+      }
+    } finally {
+      Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } elseif ($mode -eq 'removeWindowsCertificate') {
+    $thumbprint = ([string]$req.thumbprint).ToUpper()
+    if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw 'Huella de certificado no válida' }
+    $cert = Get-ChildItem -Path 'Cert:\LocalMachine\My' -ErrorAction SilentlyContinue | Where-Object { ([string]$_.Thumbprint).ToUpper() -eq $thumbprint } | Select-Object -First 1
+    if ($null -ne $cert) {
+      Remove-Item -Path ('Cert:\LocalMachine\My\' + [string]$cert.Thumbprint) -Force -ErrorAction Stop
+    }
+    $verify = Get-ChildItem -Path 'Cert:\LocalMachine\My' -ErrorAction SilentlyContinue | Where-Object { ([string]$_.Thumbprint).ToUpper() -eq $thumbprint } | Select-Object -First 1
+    if ($null -ne $verify) { throw 'No se pudo verificar la eliminación del certificado' }
+    [pscustomobject]@{ store = 'my'; thumbprint = $thumbprint; exists = $false; subject = $null; notAfter = $null; hasPrivateKey = $false }
   } elseif ($mode -eq 'windowsRegistryValue') {
     Read-AllowedRegistrySetting ([string]$req.setting)
   } elseif ($mode -eq 'setWindowsRegistryValue') {
@@ -1860,8 +2036,8 @@ function asObject<T>(value: unknown, fallback: T): T {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
 }
 
-export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector, WindowsRegistryConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry"];
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector, WindowsRegistryConnector, WindowsStorageConnector, WindowsCertificateConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate"];
 
   constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
 
@@ -2592,6 +2768,188 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       interfaceAlias: String(result.interfaceAlias ?? "").slice(0, 200),
       networkCategory: this.normalizeNetworkProfileCategory(result.networkCategory),
     };
+  }
+
+  private normalizeWindowsCertificateThumbprint(thumbprint: string): string {
+    const normalized = String(thumbprint ?? "").replace(/[\s:]/g, "").toUpperCase();
+    if (!/^[0-9A-F]{40}$/.test(normalized)) throw new Error("La huella del certificado no es válida");
+    return normalized;
+  }
+
+  private normalizeWindowsCertificateState(result: Record<string, unknown>, thumbprint: string): WindowsCertificateState {
+    const exists = result.exists === true || String(result.exists).toLowerCase() === "true";
+    return {
+      store: "my",
+      thumbprint: String(result.thumbprint ?? thumbprint).replace(/[\s:]/g, "").toUpperCase(),
+      exists,
+      subject: exists && result.subject !== null && result.subject !== undefined && result.subject !== "" ? String(result.subject).slice(0, 500) : null,
+      notAfter: exists && result.notAfter !== null && result.notAfter !== undefined && result.notAfter !== "" ? String(result.notAfter).slice(0, 64) : null,
+      hasPrivateKey: exists && (result.hasPrivateKey === true || String(result.hasPrivateKey).toLowerCase() === "true"),
+    };
+  }
+
+  async getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsCertificates"), {});
+    const toText = (value: unknown, maxLength = 300): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, maxLength);
+    const toNumber = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) ? Math.round(numeric) : null;
+    };
+    const certificates: WindowsCertificateInfo[] = (Array.isArray(result.certificates) ? result.certificates : []).slice(0, 200).map((item) => {
+      const cert = asObject<Record<string, unknown>>(item, {});
+      return {
+        store: String(cert.store ?? "").slice(0, 64),
+        thumbprint: String(cert.thumbprint ?? "").replace(/[\s:]/g, "").toUpperCase().slice(0, 64),
+        subject: String(cert.subject ?? "").slice(0, 500),
+        issuer: toText(cert.issuer, 500),
+        serialNumber: toText(cert.serialNumber, 128),
+        notBefore: toText(cert.notBefore, 64),
+        notAfter: toText(cert.notAfter, 64),
+        daysRemaining: toNumber(cert.daysRemaining),
+        hasPrivateKey: cert.hasPrivateKey === true || String(cert.hasPrivateKey).toLowerCase() === "true",
+        friendlyName: toText(cert.friendlyName, 200),
+      };
+    }).filter((cert) => cert.store.length > 0 && cert.thumbprint.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      certificates,
+    };
+  }
+
+  async getWindowsCertificateState(server: ServerRecord, credentials: ServerCredentials, thumbprint: string): Promise<WindowsCertificateState> {
+    const normalized = this.normalizeWindowsCertificateThumbprint(thumbprint);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsCertificateState", { thumbprint: normalized }), {});
+    return this.normalizeWindowsCertificateState(result, normalized);
+  }
+
+  async importWindowsCertificate(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { thumbprint: string; pfxBase64: string; password: string },
+  ): Promise<WindowsCertificateState> {
+    const normalized = this.normalizeWindowsCertificateThumbprint(input.thumbprint);
+    if (typeof input.pfxBase64 !== "string" || input.pfxBase64.length < 100 || input.pfxBase64.length > 200_000 || !/^[A-Za-z0-9+/=\s]+$/.test(input.pfxBase64)) {
+      throw new Error("El contenido PFX en base64 no es válido");
+    }
+    if (typeof input.password !== "string" || input.password.length < 1 || input.password.length > 128 || /[\u0000-\u001f\u007f]/.test(input.password)) {
+      throw new Error("La contraseña del PFX no es válida");
+    }
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "importWindowsCertificate", {
+      thumbprint: normalized,
+      pfxBase64: input.pfxBase64,
+      password: input.password,
+    }), {});
+    const state = this.normalizeWindowsCertificateState(result, normalized);
+    if (!state.exists || state.thumbprint !== normalized) throw new Error("Windows no confirmó la importación del certificado");
+    return state;
+  }
+
+  async removeWindowsCertificate(server: ServerRecord, credentials: ServerCredentials, thumbprint: string): Promise<WindowsCertificateState> {
+    const normalized = this.normalizeWindowsCertificateThumbprint(thumbprint);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "removeWindowsCertificate", { thumbprint: normalized }), {});
+    const state = this.normalizeWindowsCertificateState(result, normalized);
+    if (state.exists) throw new Error("Windows no confirmó la eliminación del certificado");
+    return state;
+  }
+
+  async getWindowsDisksInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDisksInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsDisks"), {});
+    const toText = (value: unknown, maxLength = 200): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, maxLength);
+    const toNumber = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) ? Math.round(numeric) : null;
+    };
+    const disks: WindowsStorageDiskInfo[] = (Array.isArray(result.disks) ? result.disks : []).slice(0, 50).map((item) => {
+      const disk = asObject<Record<string, unknown>>(item, {});
+      return {
+        number: toNumber(disk.number) ?? 0,
+        friendlyName: String(disk.friendlyName ?? "").slice(0, 200),
+        serialNumber: toText(disk.serialNumber, 200),
+        mediaType: toText(disk.mediaType, 64),
+        busType: toText(disk.busType, 64),
+        sizeBytes: toNumber(disk.sizeBytes),
+        healthStatus: toText(disk.healthStatus, 64),
+        operationalStatus: toText(disk.operationalStatus, 200),
+        usage: toText(disk.usage, 64),
+        firmwareVersion: toText(disk.firmwareVersion, 100),
+        temperatureCelsius: toNumber(disk.temperatureCelsius),
+        wearPercent: toNumber(disk.wearPercent),
+        powerOnHours: toNumber(disk.powerOnHours),
+        readErrorsTotal: toNumber(disk.readErrorsTotal),
+        writeErrorsTotal: toNumber(disk.writeErrorsTotal),
+      };
+    }).filter((disk) => disk.friendlyName.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      smartAvailable: result.smartAvailable === true || String(result.smartAvailable).toLowerCase() === "true",
+      disks,
+    };
+  }
+
+  async getWindowsDiskQuotasInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDiskQuotasInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsDiskQuotas"), {});
+    const toText = (value: unknown, maxLength = 300): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, maxLength);
+    const toNumber = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric) : null;
+    };
+    const quotas: WindowsDiskQuotaEntry[] = (Array.isArray(result.quotas) ? result.quotas : []).slice(0, 200).map((item) => {
+      const quota = asObject<Record<string, unknown>>(item, {});
+      return {
+        volume: toText(quota.volume),
+        user: toText(quota.user),
+        usedBytes: toNumber(quota.usedBytes),
+        limitBytes: toNumber(quota.limitBytes),
+        warningLimitBytes: toNumber(quota.warningLimitBytes),
+        status: toText(quota.status, 64),
+      };
+    });
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      quotasAvailable: result.quotasAvailable === true || String(result.quotasAvailable).toLowerCase() === "true",
+      quotas,
+    };
+  }
+
+  private normalizeWindowsDriveLetter(driveLetter: string): string {
+    const normalized = String(driveLetter ?? "").trim().replace(/:$/, "").toUpperCase();
+    if (!/^[A-Z]$/.test(normalized)) throw new Error("La letra de volumen no es válida");
+    return normalized;
+  }
+
+  private normalizeWindowsVolumeExtendState(result: Record<string, unknown>, driveLetter: string): WindowsVolumeExtendState {
+    const toNumber = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric) : null;
+    };
+    const exists = result.exists === true || String(result.exists).toLowerCase() === "true";
+    return {
+      driveLetter: this.normalizeWindowsDriveLetter(String(result.driveLetter ?? driveLetter)),
+      exists,
+      sizeBytes: exists ? toNumber(result.sizeBytes) : null,
+      maxSupportedBytes: exists ? toNumber(result.maxSupportedBytes) : null,
+      fileSystem: exists && result.fileSystem !== null && result.fileSystem !== undefined && result.fileSystem !== ""
+        ? String(result.fileSystem).slice(0, 32)
+        : null,
+      partitionNumber: exists ? toNumber(result.partitionNumber) : null,
+    };
+  }
+
+  async getWindowsVolumeExtendState(server: ServerRecord, credentials: ServerCredentials, driveLetter: string): Promise<WindowsVolumeExtendState> {
+    const letter = this.normalizeWindowsDriveLetter(driveLetter);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsVolumeExtendState", { driveLetter: letter }), {});
+    return this.normalizeWindowsVolumeExtendState(result, letter);
+  }
+
+  async extendWindowsVolume(server: ServerRecord, credentials: ServerCredentials, driveLetter: string, sizeBytes: number): Promise<WindowsVolumeExtendState> {
+    const letter = this.normalizeWindowsDriveLetter(driveLetter);
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error("El tamaño de volumen no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "extendWindowsVolume", { driveLetter: letter, sizeBytes }), {});
+    return this.normalizeWindowsVolumeExtendState(result, letter);
   }
 
   async getWindowsLocalUsers(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory> {

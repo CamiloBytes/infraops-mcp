@@ -215,6 +215,17 @@ function makeConnector() {
     ["operador", { userName: "operador", exists: true, enabled: true, description: "Cuenta de prueba" }],
   ]);
   const localUserPasswords = new Map();
+  let failNextVolumeExtend = false;
+  let failNextCertificateImportAfterImport = false;
+  const certificateStates = new Map();
+  let volumeState = {
+    driveLetter: "D",
+    exists: true,
+    sizeBytes: 10 * 1024 ** 3,
+    maxSupportedBytes: 50 * 1024 ** 3,
+    fileSystem: "NTFS",
+    partitionNumber: 2,
+  };
   const firewallProfiles = new Map([
     ["domain", { profile: "domain", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: true, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
     ["private", { profile: "private", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: false, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
@@ -225,7 +236,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "linux.sysctl", "linux.systemd",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -233,6 +244,9 @@ function makeConnector() {
     failNextLocalUserDescription(value) { failNextLocalUserDescription = value; },
     failNextLocalUserCreateAfterCreate(value) { failNextLocalUserCreateAfterCreate = value; },
     setNetworkProfileCategory(value) { networkProfileCategory = value; },
+    setVolumeState(value) { volumeState = structuredClone(value); },
+    failNextVolumeExtend(value) { failNextVolumeExtend = value; },
+    failNextCertificateImportAfterImport(value) { failNextCertificateImportAfterImport = value; },
     failNextRegistrySet(value) { failNextRegistrySet = value; },
     resetPowerSchedule() { powerAction = null; powerScheduledAt = null; },
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -395,6 +409,47 @@ function makeConnector() {
       const user = localUsers.get(userName);
       if (user?.exists) localUsers.set(userName, { userName, exists: false, enabled: null, description: null });
       return { userName, exists: false, enabled: null, description: null };
+    },
+    async getWindowsVolumeExtendState(_server, _credentials, driveLetter) {
+      calls.push(["getWindowsVolumeExtendState", driveLetter]);
+      return structuredClone({ ...volumeState, driveLetter });
+    },
+    async extendWindowsVolume(_server, _credentials, driveLetter, sizeBytes) {
+      calls.push(["extendWindowsVolume", driveLetter, sizeBytes]);
+      if (failNextVolumeExtend) {
+        failNextVolumeExtend = false;
+        throw new Error("fallo de extensión de volumen de prueba");
+      }
+      volumeState = { ...volumeState, driveLetter, sizeBytes };
+      return structuredClone(volumeState);
+    },
+    async getWindowsCertificateState(_server, _credentials, thumbprint) {
+      calls.push(["getWindowsCertificateState", thumbprint]);
+      return structuredClone(certificateStates.get(thumbprint) ?? {
+        store: "my",
+        thumbprint,
+        exists: false,
+        subject: null,
+        notAfter: null,
+        hasPrivateKey: false,
+      });
+    },
+    async importWindowsCertificate(_server, _credentials, input) {
+      calls.push(["importWindowsCertificate", input.thumbprint]);
+      if (certificateStates.get(input.thumbprint)?.exists) throw new Error("Ya existe un certificado con esa huella en LocalMachine\\My");
+      const state = { store: "my", thumbprint: input.thumbprint, exists: true, subject: "CN=Server", notAfter: "2027-12-27T00:00:00.000Z", hasPrivateKey: true };
+      certificateStates.set(input.thumbprint, state);
+      if (failNextCertificateImportAfterImport) {
+        failNextCertificateImportAfterImport = false;
+        throw new Error("fallo posterior a la importación de certificado de prueba");
+      }
+      return structuredClone(state);
+    },
+    async removeWindowsCertificate(_server, _credentials, thumbprint) {
+      calls.push(["removeWindowsCertificate", thumbprint]);
+      const state = { store: "my", thumbprint, exists: false, subject: null, notAfter: null, hasPrivateKey: false };
+      certificateStates.set(thumbprint, state);
+      return structuredClone(state);
     },
     async getRdpEnabledState() {
       calls.push(["getRdpEnabledState"]);
@@ -703,7 +758,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 34);
+    assert.equal(catalog.json.operations.length, 37);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1372,6 +1427,129 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const definitionUpdatesApproved = await app.locals.infrastructure.getOperation(admin2, installDefinitionUpdates.json.operation.id);
     assert.equal(definitionUpdatesApproved.status, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "installWindowsUpdatesByCategory" && call[1] === "definition" && call[2] === 5));
+
+    const invalidDriveLetter = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "CC", sizeGB: 20 } },
+    });
+    assert.equal(invalidDriveLetter.status, 400);
+    const invalidVolumeSize = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "D", sizeGB: 2.5 } },
+    });
+    assert.equal(invalidVolumeSize.status, 400);
+    const smallerVolume = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "d:", sizeGB: 5 } },
+    });
+    assert.equal(smallerVolume.status, 400);
+    assert.match(smallerVolume.json.error, /mayor que el tamaño actual/);
+    const tooLargeVolume = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "D", sizeGB: 60 } },
+    });
+    assert.equal(tooLargeVolume.status, 400);
+    assert.match(tooLargeVolume.json.error, /supera el tamaño máximo/);
+    const extendVolume = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "d:", sizeGB: 20 } },
+    });
+    assert.equal(extendVolume.status, 201);
+    assert.equal(JSON.parse(extendVolume.json.operation.planJson).before, String(10 * 1024 ** 3));
+    assert.equal(JSON.parse(extendVolume.json.operation.planJson).requested, String(20 * 1024 ** 3));
+    await app.locals.infrastructure.approveOperation(admin2, extendVolume.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const extendedVolume = await app.locals.infrastructure.getOperation(admin2, extendVolume.json.operation.id);
+    assert.equal(extendedVolume.status, "succeeded");
+    assert.equal(JSON.parse(extendedVolume.result).observed, String(20 * 1024 ** 3));
+    assert.equal(JSON.parse(extendedVolume.result).fileSystem, "NTFS");
+    assert.ok(connector.calls.some((call) => call[0] === "extendWindowsVolume" && call[1] === "D" && call[2] === 20 * 1024 ** 3));
+    connector.failNextVolumeExtend(true);
+    const failedVolumeExtend = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "D", sizeGB: 30 } },
+    });
+    assert.equal(failedVolumeExtend.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, failedVolumeExtend.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const failedVolumeExtendApproved = await app.locals.infrastructure.getOperation(admin2, failedVolumeExtend.json.operation.id);
+    assert.equal(failedVolumeExtendApproved.status, "failed");
+    assert.equal(JSON.parse(failedVolumeExtendApproved.result).rollback, "not_supported");
+    connector.setVolumeState({ driveLetter: "Z", exists: false, sizeBytes: null, maxSupportedBytes: null, fileSystem: null, partitionNumber: null });
+    const missingVolume = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "Z", sizeGB: 5 } },
+    });
+    assert.equal(missingVolume.status, 400);
+    assert.match(missingVolume.json.error, /no existe/);
+
+    const serverCertificateThumbprint = "A".repeat(40);
+    const otherCertificateThumbprint = "B".repeat(40);
+    const testPfxBase64 = Buffer.from("infraops-pfx-fixture-payload-".repeat(10)).toString("base64");
+    const invalidCertificateThumbprint = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.certificate.import", serverId: windowsServer.id, params: { thumbprint: "xyz", pfxBase64: testPfxBase64, password: "PfxPassword-123" } },
+    });
+    assert.equal(invalidCertificateThumbprint.status, 400);
+    const invalidCertificatePfx = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.certificate.import", serverId: windowsServer.id, params: { thumbprint: serverCertificateThumbprint, pfxBase64: "!!!", password: "PfxPassword-123" } },
+    });
+    assert.equal(invalidCertificatePfx.status, 400);
+    const importCertificate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.certificate.import", serverId: windowsServer.id, params: { thumbprint: serverCertificateThumbprint.toLowerCase(), pfxBase64: testPfxBase64, password: "PfxPassword-123" } },
+    });
+    assert.equal(importCertificate.status, 201);
+    assert.equal(JSON.parse(importCertificate.json.operation.planJson).before, "absent");
+    assert.equal(JSON.parse(importCertificate.json.operation.planJson).requested, "present");
+    const importCertificateParams = JSON.parse(importCertificate.json.operation.paramsJson);
+    assert.equal(importCertificateParams.thumbprint, serverCertificateThumbprint);
+    assert.equal(importCertificateParams.pfxBase64, "[redacted]");
+    assert.equal(importCertificateParams.password, "[redacted]");
+    const storedImportCertificate = operations.get(importCertificate.json.operation.id);
+    assert.match(storedImportCertificate.paramsJson, /enc:v1:/);
+    assert.doesNotMatch(storedImportCertificate.paramsJson, /PfxPassword-123/);
+    assert.ok(!storedImportCertificate.paramsJson.includes(testPfxBase64));
+    await app.locals.infrastructure.approveOperation(admin2, importCertificate.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const importedCertificate = await app.locals.infrastructure.getOperation(admin2, importCertificate.json.operation.id);
+    assert.equal(importedCertificate.status, "succeeded");
+    assert.equal(JSON.parse(importedCertificate.result).observed, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "importWindowsCertificate" && call[1] === serverCertificateThumbprint));
+    connector.failNextCertificateImportAfterImport(true);
+    const failedImportCertificate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.certificate.import", serverId: windowsServer.id, params: { thumbprint: otherCertificateThumbprint, pfxBase64: testPfxBase64, password: "PfxPassword-123" } },
+    });
+    assert.equal(failedImportCertificate.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, failedImportCertificate.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const failedImportedCertificate = await app.locals.infrastructure.getOperation(admin2, failedImportCertificate.json.operation.id);
+    assert.equal(failedImportedCertificate.status, "failed");
+    assert.equal(JSON.parse(failedImportedCertificate.result).rollback, "succeeded");
+    assert.equal(connector.calls.at(-1)[0], "removeWindowsCertificate");
+    assert.equal(connector.calls.at(-1)[1], otherCertificateThumbprint);
+    const deleteCertificate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.certificate.delete", serverId: windowsServer.id, params: { thumbprint: serverCertificateThumbprint } },
+    });
+    assert.equal(deleteCertificate.status, 201);
+    assert.equal(JSON.parse(deleteCertificate.json.operation.planJson).before, "present");
+    assert.equal(JSON.parse(deleteCertificate.json.operation.planJson).requested, "absent");
+    await app.locals.infrastructure.approveOperation(admin2, deleteCertificate.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const deletedCertificate = await app.locals.infrastructure.getOperation(admin2, deleteCertificate.json.operation.id);
+    assert.equal(deletedCertificate.status, "succeeded");
+    assert.equal(JSON.parse(deletedCertificate.result).observed, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "removeWindowsCertificate" && call[1] === serverCertificateThumbprint));
+    const missingCertificateDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.certificate.delete", serverId: windowsServer.id, params: { thumbprint: serverCertificateThumbprint } },
+    });
+    assert.equal(missingCertificateDelete.status, 400);
+    assert.match(missingCertificateDelete.json.error, /no existe/);
+    assert.doesNotMatch(JSON.stringify(audits), /PfxPassword-123/);
 
     const retryNonFailed = await request(`/api/operations/${firewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
     assert.equal(retryNonFailed.status, 400);
@@ -2582,6 +2760,166 @@ test("WinRM: cumplimiento de actualizaciones y instalación por categoría norma
   await assert.rejects(() => connector.installWindowsUpdatesByCategory(serverRecord, credentials, { category: "security", maxUpdates: 21 }), /entre 1 y 20/);
   assert.deepEqual(modes.map((entry) => entry.mode), ["windowsUpdateCompliance", "installWindowsUpdatesByCategory"]);
   assert.deepEqual(modes[1].extra, { category: "security", maxUpdates: 5 });
+});
+
+test("WinRM: almacenamiento normaliza discos, cuotas y extensión de volumen y valida entradas", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsDisks") {
+      return {
+        supported: true,
+        smartAvailable: "True",
+        disks: [{
+          number: "0",
+          friendlyName: "Virtual Disk",
+          serialNumber: "SN-001",
+          mediaType: "SSD",
+          busType: "SATA",
+          sizeBytes: "100000",
+          healthStatus: "Healthy",
+          operationalStatus: "OK",
+          usage: "Auto-Select",
+          firmwareVersion: "1.0",
+          temperatureCelsius: "35",
+          wearPercent: "4",
+          powerOnHours: "1234",
+          readErrorsTotal: "0",
+          writeErrorsTotal: "2",
+        }],
+      };
+    }
+    if (mode === "windowsDiskQuotas") {
+      return {
+        supported: true,
+        quotasAvailable: true,
+        quotas: [{ volume: "C:", user: "SERVER\\operador", usedBytes: "4096", limitBytes: "8192", warningLimitBytes: "6144", status: "2" }],
+      };
+    }
+    if (mode === "windowsVolumeExtendState" || mode === "extendWindowsVolume") {
+      const exists = extra.driveLetter !== "Z";
+      return {
+        driveLetter: extra.driveLetter,
+        exists,
+        sizeBytes: exists ? (mode === "extendWindowsVolume" ? extra.sizeBytes : "10737418240") : null,
+        maxSupportedBytes: exists ? "53687091200" : null,
+        fileSystem: exists ? "NTFS" : null,
+        partitionNumber: exists ? "2" : null,
+      };
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const disks = await connector.getWindowsDisksInventory(serverRecord, credentials);
+  assert.equal(disks.smartAvailable, true);
+  assert.deepEqual(disks.disks, [{
+    number: 0,
+    friendlyName: "Virtual Disk",
+    serialNumber: "SN-001",
+    mediaType: "SSD",
+    busType: "SATA",
+    sizeBytes: 100000,
+    healthStatus: "Healthy",
+    operationalStatus: "OK",
+    usage: "Auto-Select",
+    firmwareVersion: "1.0",
+    temperatureCelsius: 35,
+    wearPercent: 4,
+    powerOnHours: 1234,
+    readErrorsTotal: 0,
+    writeErrorsTotal: 2,
+  }]);
+  const quotas = await connector.getWindowsDiskQuotasInventory(serverRecord, credentials);
+  assert.deepEqual(quotas, {
+    supported: true,
+    quotasAvailable: true,
+    quotas: [{ volume: "C:", user: "SERVER\\operador", usedBytes: 4096, limitBytes: 8192, warningLimitBytes: 6144, status: "2" }],
+  });
+  const volumeState = await connector.getWindowsVolumeExtendState(serverRecord, credentials, "d:");
+  assert.deepEqual(volumeState, {
+    driveLetter: "D",
+    exists: true,
+    sizeBytes: 10737418240,
+    maxSupportedBytes: 53687091200,
+    fileSystem: "NTFS",
+    partitionNumber: 2,
+  });
+  const extended = await connector.extendWindowsVolume(serverRecord, credentials, "d:", 21474836480);
+  assert.equal(extended.sizeBytes, 21474836480);
+  const missing = await connector.getWindowsVolumeExtendState(serverRecord, credentials, "Z");
+  assert.equal(missing.exists, false);
+  assert.equal(missing.sizeBytes, null);
+  await assert.rejects(() => connector.getWindowsVolumeExtendState(serverRecord, credentials, "CC"), /letra de volumen/);
+  await assert.rejects(() => connector.extendWindowsVolume(serverRecord, credentials, "D", 0), /tamaño de volumen/);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsDisks", "windowsDiskQuotas", "windowsVolumeExtendState", "extendWindowsVolume", "windowsVolumeExtendState"]);
+  assert.deepEqual(modes[3].extra, { driveLetter: "D", sizeBytes: 21474836480 });
+});
+
+test("WinRM: certificados normalizan inventario/estado y validan huella, PFX y contraseña", async () => {
+  const modes = [];
+  const thumbprint = "A".repeat(40);
+  const pfxBase64 = Buffer.from("infraops-pfx-fixture-payload-".repeat(10)).toString("base64");
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsCertificates") {
+      return {
+        supported: true,
+        certificates: [{
+          store: "LocalMachine\\My",
+          thumbprint: thumbprint.toLowerCase(),
+          subject: "CN=server.test",
+          issuer: "CN=Test CA",
+          serialNumber: "01",
+          notBefore: "2026-01-01T00:00:00.000Z",
+          notAfter: "2027-01-01T00:00:00.000Z",
+          daysRemaining: "370",
+          hasPrivateKey: "True",
+          friendlyName: "Web TLS",
+        }],
+      };
+    }
+    if (mode === "windowsCertificateState") {
+      const exists = extra.thumbprint === thumbprint;
+      return { store: "my", thumbprint: extra.thumbprint, exists, subject: exists ? "CN=server.test" : null, notAfter: exists ? "2027-01-01T00:00:00.000Z" : null, hasPrivateKey: exists };
+    }
+    if (mode === "importWindowsCertificate") {
+      return { store: "my", thumbprint: extra.thumbprint, exists: true, subject: "CN=server.test", notAfter: "2027-01-01T00:00:00.000Z", hasPrivateKey: true };
+    }
+    if (mode === "removeWindowsCertificate") {
+      return { store: "my", thumbprint: extra.thumbprint, exists: false, subject: null, notAfter: null, hasPrivateKey: false };
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const inventory = await connector.getWindowsCertificates(serverRecord, credentials);
+  assert.equal(inventory.supported, true);
+  assert.deepEqual(inventory.certificates, [{
+    store: "LocalMachine\\My",
+    thumbprint,
+    subject: "CN=server.test",
+    issuer: "CN=Test CA",
+    serialNumber: "01",
+    notBefore: "2026-01-01T00:00:00.000Z",
+    notAfter: "2027-01-01T00:00:00.000Z",
+    daysRemaining: 370,
+    hasPrivateKey: true,
+    friendlyName: "Web TLS",
+  }]);
+  const existing = await connector.getWindowsCertificateState(serverRecord, credentials, thumbprint.toLowerCase());
+  assert.equal(existing.exists, true);
+  assert.equal(existing.thumbprint, thumbprint);
+  const imported = await connector.importWindowsCertificate(serverRecord, credentials, { thumbprint, pfxBase64, password: "PfxPassword-123" });
+  assert.equal(imported.exists, true);
+  const removed = await connector.removeWindowsCertificate(serverRecord, credentials, thumbprint);
+  assert.equal(removed.exists, false);
+  await assert.rejects(() => connector.getWindowsCertificateState(serverRecord, credentials, "xyz"), /huella/);
+  await assert.rejects(() => connector.importWindowsCertificate(serverRecord, credentials, { thumbprint, pfxBase64: "!!!" , password: "PfxPassword-123" }), /base64/);
+  await assert.rejects(() => connector.importWindowsCertificate(serverRecord, credentials, { thumbprint, pfxBase64, password: "" }), /contraseña/);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsCertificates", "windowsCertificateState", "importWindowsCertificate", "removeWindowsCertificate"]);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

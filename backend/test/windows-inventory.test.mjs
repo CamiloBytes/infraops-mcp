@@ -112,6 +112,60 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         }],
       };
     }
+    if (mode === "windowsCertificates") {
+      return {
+        supported: true,
+        certificates: [{
+          store: "LocalMachine\\My",
+          thumbprint: "A".repeat(40),
+          subject: "CN=windows.inventory.test",
+          issuer: "CN=Test CA",
+          serialNumber: "01",
+          notBefore: "2026-01-01T00:00:00.000Z",
+          notAfter: "2027-01-01T00:00:00.000Z",
+          daysRemaining: 370,
+          hasPrivateKey: true,
+          friendlyName: "Web TLS",
+        }],
+      };
+    }
+    if (mode === "windowsDisks") {
+      return {
+        supported: true,
+        smartAvailable: true,
+        disks: [{
+          number: 0,
+          friendlyName: "Virtual Disk",
+          serialNumber: "SN-001",
+          mediaType: "SSD",
+          busType: "SATA",
+          sizeBytes: 100_000,
+          healthStatus: "Healthy",
+          operationalStatus: "OK",
+          usage: "Auto-Select",
+          firmwareVersion: "1.0",
+          temperatureCelsius: 35,
+          wearPercent: 4,
+          powerOnHours: 1234,
+          readErrorsTotal: 0,
+          writeErrorsTotal: 2,
+        }],
+      };
+    }
+    if (mode === "windowsDiskQuotas") {
+      return {
+        supported: true,
+        quotasAvailable: true,
+        quotas: [{
+          volume: "C:",
+          user: "SERVER\\operador",
+          usedBytes: 4096,
+          limitBytes: 8192,
+          warningLimitBytes: 6144,
+          status: "2",
+        }],
+      };
+    }
     if (mode === "windowsUpdateCompliance") {
       return {
         supported: true,
@@ -317,7 +371,58 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
     truncated: false,
     lastSearchAt: "2026-12-27T10:00:00.000Z",
   });
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles", "windowsLocalUsers", "windowsUpdateCompliance"]);
+  const disks = await service.windowsDisks(admin, windows.id);
+  assert.deepEqual(disks, {
+    supported: true,
+    smartAvailable: true,
+    disks: [{
+      number: 0,
+      friendlyName: "Virtual Disk",
+      serialNumber: "SN-001",
+      mediaType: "SSD",
+      busType: "SATA",
+      sizeBytes: 100_000,
+      healthStatus: "Healthy",
+      operationalStatus: "OK",
+      usage: "Auto-Select",
+      firmwareVersion: "1.0",
+      temperatureCelsius: 35,
+      wearPercent: 4,
+      powerOnHours: 1234,
+      readErrorsTotal: 0,
+      writeErrorsTotal: 2,
+    }],
+  });
+  const diskQuotas = await service.windowsDiskQuotas(admin, windows.id);
+  assert.deepEqual(diskQuotas, {
+    supported: true,
+    quotasAvailable: true,
+    quotas: [{
+      volume: "C:",
+      user: "SERVER\\operador",
+      usedBytes: 4096,
+      limitBytes: 8192,
+      warningLimitBytes: 6144,
+      status: "2",
+    }],
+  });
+  const certificates = await service.windowsCertificates(admin, windows.id);
+  assert.deepEqual(certificates, {
+    supported: true,
+    certificates: [{
+      store: "LocalMachine\\My",
+      thumbprint: "A".repeat(40),
+      subject: "CN=windows.inventory.test",
+      issuer: "CN=Test CA",
+      serialNumber: "01",
+      notBefore: "2026-01-01T00:00:00.000Z",
+      notAfter: "2027-01-01T00:00:00.000Z",
+      daysRemaining: 370,
+      hasPrivateKey: true,
+      friendlyName: "Web TLS",
+    }],
+  });
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles", "windowsLocalUsers", "windowsUpdateCompliance", "windowsDisks", "windowsDiskQuotas", "windowsCertificates"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -347,6 +452,15 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const updateComplianceAudit = audits.find((event) => event.details.operation === "windows.update_compliance");
   assert.equal(updateComplianceAudit.eventType, "server.inventory.operation");
   assert.equal(updateComplianceAudit.details.connector, "winrm");
+  const disksAudit = audits.find((event) => event.details.operation === "windows.disks");
+  assert.equal(disksAudit.eventType, "server.inventory.operation");
+  assert.equal(disksAudit.details.connector, "winrm");
+  const diskQuotasAudit = audits.find((event) => event.details.operation === "windows.disk_quotas");
+  assert.equal(diskQuotasAudit.eventType, "server.inventory.operation");
+  assert.equal(diskQuotasAudit.details.connector, "winrm");
+  const certificatesAudit = audits.find((event) => event.details.operation === "windows.certificates");
+  assert.equal(certificatesAudit.eventType, "server.inventory.operation");
+  assert.equal(certificatesAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
@@ -357,6 +471,9 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   assert.deepEqual(await service.windowsNetworkProfiles(admin, linux.id), { supported: false, profiles: [] });
   assert.deepEqual(await service.windowsLocalUsers(admin, linux.id), { supported: false, users: [], groups: [] });
   assert.deepEqual(await service.windowsUpdateCompliance(admin, linux.id), { supported: false, pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null });
+  assert.deepEqual(await service.windowsDisks(admin, linux.id), { supported: false, smartAvailable: false, disks: [] });
+  assert.deepEqual(await service.windowsDiskQuotas(admin, linux.id), { supported: false, quotasAvailable: false, quotas: [] });
+  assert.deepEqual(await service.windowsCertificates(admin, linux.id), { supported: false, certificates: [] });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.firewall_policy" && event.details.connector === "ssh"));
@@ -365,5 +482,8 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   assert.ok(audits.some((event) => event.details.operation === "windows.network_profiles" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.local_users" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.update_compliance" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.disks" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.disk_quotas" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.certificates" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });
