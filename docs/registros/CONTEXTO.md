@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: reciclaje controlado de pools IIS (bloque 2O)
+
+### Objetivo
+
+Permitir reciclar un pool de aplicaciones IIS iniciado mediante aprobación, dejando claro que reinicia sus procesos de trabajo y no es reversible.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operación `windows.iis.app_pool.recycle` (`change_critical`, `maxAttempts: 1`, `supportsRollback: false`; catálogo con 17 operaciones).
+- `backend/src/interfaces/server-connector.ts` y `backend/src/connectors/winrm-connector.ts`: modo `recycleIisAppPool` con `Get-WebAppPoolState`/`Restart-WebAppPool` y espera acotada a estado `started`.
+- `backend/src/services/infrastructure-service.ts`: preflight exige pool `started`, verifica estado posterior, no intenta rollback (`rollback: "not_supported"`) y no reintenta.
+- `backend/test/operations.test.mjs`: catálogo de 17 operaciones, rechazo de pool detenido, reciclaje aprobado y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 14 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: diagnóstico de red acotado (bloque 2N)
 
 ### Objetivo

@@ -104,7 +104,7 @@ export type WinRmMode =
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
-  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState";
+  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -786,6 +786,19 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     }
     $verify = Get-WebAppPoolState -Name $appPoolName -ErrorAction Stop
     [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
+  } elseif ($mode -eq 'recycleIisAppPool') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $appPoolName = [string]$req.appPoolName
+    $current = Get-WebAppPoolState -Name $appPoolName -ErrorAction Stop
+    if (([string]$current.Value).ToLower() -ne 'started') { throw 'El pool IIS debe estar iniciado para reciclarse' }
+    Restart-WebAppPool -Name $appPoolName -ErrorAction Stop
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+      $verify = Get-WebAppPoolState -Name $appPoolName -ErrorAction Stop
+      if (([string]$verify.Value).ToLower() -eq 'started') { break }
+      Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
   } elseif ($mode -eq 'firewallRuleState') {
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
@@ -1144,6 +1157,12 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
     this.validateIisState(state);
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setIisAppPoolState", { appPoolName, state }), {});
+    return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
+  }
+
+  async recycleIisAppPool(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState> {
+    this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "recycleIisAppPool", { appPoolName }), {});
     return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
   }
 

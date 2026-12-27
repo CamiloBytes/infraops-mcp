@@ -381,6 +381,10 @@ function makeConnector() {
       iisAppPoolState = state;
       return { appPoolName, state: iisAppPoolState };
     },
+    async recycleIisAppPool(_server, _credentials, appPoolName) {
+      calls.push(["recycleIisAppPool", appPoolName]);
+      return { appPoolName, state: iisAppPoolState };
+    },
     async getFirewallRuleState(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleState", ruleName]);
       return { name: ruleName, enabled: firewallEnabled, profile: "Any", direction: "Inbound", action: "Allow" };
@@ -502,10 +506,11 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 16);
+    assert.equal(catalog.json.operations.length, 17);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.app_pool.recycle" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -997,6 +1002,23 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(iisPoolStopped.json.operation.status, "succeeded");
     assert.equal(JSON.parse(iisPoolStopped.json.operation.result).observed, "stopped");
     assert.ok(connector.calls.some((call) => call[0] === "setIisAppPoolState" && call[1] === "DefaultAppPool" && call[2] === "stopped"));
+    const recycleStoppedPool = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.app_pool.recycle", serverId: windowsServer.id, params: { appPoolName: "DefaultAppPool" } },
+    });
+    assert.equal(recycleStoppedPool.status, 400);
+    assert.match(recycleStoppedPool.json.error, /debe estar iniciado/);
+    await connector.setIisAppPoolState(windowsServer, {}, "DefaultAppPool", "started");
+    const recyclePool = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.app_pool.recycle", serverId: windowsServer.id, params: { appPoolName: "DefaultAppPool" } },
+    });
+    assert.equal(recyclePool.status, 201);
+    assert.equal(JSON.parse(recyclePool.json.operation.planJson).before, "started");
+    const recycledPool = await request(`/api/operations/${recyclePool.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(recycledPool.status, 200);
+    assert.equal(recycledPool.json.operation.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "recycleIisAppPool" && call[1] === "DefaultAppPool"));
 
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -1218,6 +1240,7 @@ test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () =
     if (mode === "setIisSiteState") return { siteName: extra.siteName, state: extra.state };
     if (mode === "iisAppPoolState") return { appPoolName: extra.appPoolName, state: "Stopped" };
     if (mode === "setIisAppPoolState") return { appPoolName: extra.appPoolName, state: extra.state };
+    if (mode === "recycleIisAppPool") return { appPoolName: extra.appPoolName, state: "Started" };
     return null;
   });
   const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
@@ -1231,9 +1254,12 @@ test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () =
   assert.deepEqual(pool, { appPoolName: "DefaultAppPool", state: "stopped" });
   const startedPool = await connector.setIisAppPoolState(serverRecord, credentials, "DefaultAppPool", "started");
   assert.equal(startedPool.state, "started");
-  assert.deepEqual(modes.map((entry) => entry.mode), ["iisSiteState", "setIisSiteState", "iisAppPoolState", "setIisAppPoolState"]);
+  const recycledPool = await connector.recycleIisAppPool(serverRecord, credentials, "DefaultAppPool");
+  assert.equal(recycledPool.state, "started");
+  assert.deepEqual(modes.map((entry) => entry.mode), ["iisSiteState", "setIisSiteState", "iisAppPoolState", "setIisAppPoolState", "recycleIisAppPool"]);
   await assert.rejects(() => connector.getIisSiteState(serverRecord, credentials, "Default Web Site*"), /no es válido/);
   await assert.rejects(() => connector.setIisAppPoolState(serverRecord, credentials, "DefaultAppPool", "recycled"), /no es válido/);
+  await assert.rejects(() => connector.recycleIisAppPool(serverRecord, credentials, "DefaultAppPool\\x"), /no es válido/);
 });
 
 test("WinRM: ejecución de tarea programada normaliza estado y valida ruta", async () => {

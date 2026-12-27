@@ -98,6 +98,9 @@ const windowsIisAppPoolSchema = z.object({
   appPoolName: windowsIisResourceNameSchema,
   state: z.enum(["started", "stopped"], { message: "El estado debe ser started o stopped." }),
 }).strict();
+const windowsIisAppPoolRecycleSchema = z.object({
+  appPoolName: windowsIisResourceNameSchema,
+}).strict();
 
 const sysctlAllowlist = {
   "net.ipv4.ip_forward": { min: 0, max: 1 },
@@ -352,6 +355,23 @@ export const operationCatalog = [
     summarize: (params: { appPoolName: string; state: string }) => `${params.state === "started" ? "Iniciar" : "Detener"} pool IIS "${params.appPoolName}"`,
   },
   {
+    id: "windows.iis.app_pool.recycle",
+    version: 1,
+    title: "Reciclar pool de aplicaciones IIS",
+    description: "Recicla un pool de aplicaciones IIS actualmente iniciado con Restart-WebAppPool. No es reversible: los procesos de trabajo del pool se reinician. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 45_000,
+    maxAttempts: 1,
+    schema: windowsIisAppPoolRecycleSchema,
+    summarize: (params: { appPoolName: string }) => `Reciclar pool IIS "${params.appPoolName}"`,
+  },
+  {
     id: "linux.sysctl.set",
     version: 1,
     title: "Cambiar parámetro sysctl permitido",
@@ -412,5 +432,5 @@ export function getOperationDefinition(id: string): OperationDefinition | null {
 }
 
 export function operationSupportsRollback(id: string): boolean {
-  return id !== "windows.scheduled_task.run";
+  return id !== "windows.scheduled_task.run" && id !== "windows.iis.app_pool.recycle";
 }

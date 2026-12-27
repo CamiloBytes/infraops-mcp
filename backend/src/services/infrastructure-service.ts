@@ -1312,6 +1312,8 @@ export class InfrastructureService {
       supported = typeof connector.getIisSiteState === "function" && typeof connector.setIisSiteState === "function";
     } else if (operationId === "windows.iis.app_pool.set_state") {
       supported = typeof connector.getIisAppPoolState === "function" && typeof connector.setIisAppPoolState === "function";
+    } else if (operationId === "windows.iis.app_pool.recycle") {
+      supported = typeof connector.getIisAppPoolState === "function" && typeof connector.recycleIisAppPool === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function"
         && typeof connector.setFirewallRuleEnabled === "function"
@@ -1342,6 +1344,7 @@ export class InfrastructureService {
     if (operationId === "windows.local_group.member.remove") return false;
     if (operationId === "windows.scheduled_task.run") return "available";
     if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
+    if (operationId === "windows.iis.app_pool.recycle") return "started";
     return Boolean(params.enabled);
   }
 
@@ -1427,7 +1430,7 @@ export class InfrastructureService {
       if (!["started", "stopped"].includes(state.state)) throw new Error(`El sitio IIS ${siteName} está en estado ${state.state} y no se puede operar de forma reversible`);
       return { value: state.state as string | boolean, target: `iis_site:${siteName}` };
     }
-    if (operationId === "windows.iis.app_pool.set_state") {
+    if (operationId === "windows.iis.app_pool.set_state" || operationId === "windows.iis.app_pool.recycle") {
       const appPoolName = String(params.appPoolName);
       if (typeof connector.getIisAppPoolState !== "function") throw new ConnectorError("El conector no admite pools IIS");
       const state = await connector.getIisAppPoolState(server, credentials, appPoolName);
@@ -1548,6 +1551,12 @@ export class InfrastructureService {
       const state = String(value);
       if (state !== "started" && state !== "stopped") throw new ConnectorError("Estado de sitio IIS no válido");
       await connector.setIisSiteState(server, credentials, String(params.siteName), state);
+      return;
+    }
+    if (operationId === "windows.iis.app_pool.recycle") {
+      if (revert) return;
+      if (typeof connector.recycleIisAppPool !== "function") throw new ConnectorError("El conector no admite reciclaje de pools IIS");
+      await connector.recycleIisAppPool(server, credentials, String(params.appPoolName));
       return;
     }
     if (operationId === "windows.iis.app_pool.set_state") {
@@ -1682,6 +1691,9 @@ export class InfrastructureService {
     }
     if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
       throw new ValidationError("La tarea programada no está habilitada");
+    }
+    if (definition.id === "windows.iis.app_pool.recycle" && state.value !== "started") {
+      throw new ValidationError("El pool IIS debe estar iniciado para reciclarse");
     }
     this.assertSafeFirewallContext(definition.id, params, state, server.port);
     const requestedValue = this.operationRequestedValue(definition.id, params);
