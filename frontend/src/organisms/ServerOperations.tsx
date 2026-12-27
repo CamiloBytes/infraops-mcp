@@ -94,6 +94,7 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
   const [values, setValues] = useState<Record<string, string>>({});
   const [justification, setJustification] = useState("");
   const [ticket, setTicket] = useState("");
+  const [breakGlass, setBreakGlass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastRequestId, setLastRequestId] = useState<string>();
 
@@ -147,12 +148,14 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
           params,
           justification: justification.trim(),
           ticket: ticket.trim(),
+          ...(user.role === "root" && breakGlass ? { breakGlass: true } : {}),
         }),
       });
       setLastRequestId(response.operation.id);
       setValues(initialValues(selected));
       setJustification("");
       setTicket("");
+      setBreakGlass(false);
       toast("Solicitud de operación enviada para aprobación", { tone: "success" });
     } catch (error) {
       if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
@@ -196,6 +199,10 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
           <Input required maxLength={100} value={ticket} onChange={(event) => setTicket(event.target.value)} placeholder="INC-1234" />
         </Field>
       </div>}
+      {selected && user.role === "root" && <label className="flex items-start gap-2.5 rounded-xl border border-line bg-paper px-3.5 py-3 text-[12px] text-muted">
+        <input type="checkbox" className="mt-0.5 size-4 accent-[#b66339]" checked={breakGlass} onChange={(event) => setBreakGlass(event.target.checked)} />
+        <span><strong className="block text-ink">Usar break-glass (solo emergencia)</strong>Permite solicitar la operación durante un congelamiento o fuera de una ventana de mantenimiento. Queda auditado como uso de emergencia de Root.</span>
+      </label>}
       {lastRequestId && <p role="status" className="m-0 rounded-lg bg-brand-soft px-3.5 py-3 text-[13px] text-ink">Solicitud creada y pendiente en <strong>Aprobaciones</strong> (referencia {lastRequestId.slice(0, 8)}).</p>}
       <div><Button type="submit" disabled={submitting || !selected || !justification.trim() || !ticket.trim()}>{submitting ? "Enviando…" : "Solicitar aprobación"}</Button></div>
     </form>}

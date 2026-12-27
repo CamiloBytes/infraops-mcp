@@ -26,7 +26,8 @@ const admin1 = { id: randomUUID(), email: "admin1@test.local", displayName: "Adm
 const admin2 = { id: randomUUID(), email: "admin2@test.local", displayName: "Admin Dos", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
 const reader = { id: randomUUID(), email: "reader@test.local", displayName: "Lector", role: "reader", provider: "local", allowedServerIds: null, permissionOverrides: {} };
 const scopedAdmin = { id: randomUUID(), email: "scoped@test.local", displayName: "Admin Acotado", role: "admin", provider: "local", allowedServerIds: [], permissionOverrides: {} };
-const users = [admin1, admin2, reader, scopedAdmin];
+const rootUser = { id: randomUUID(), email: "root@test.local", displayName: "Root", role: "root", provider: "local", allowedServerIds: null, permissionOverrides: {} };
+const users = [admin1, admin2, reader, scopedAdmin, rootUser];
 
 const windowsServer = {
   id: randomUUID(),
@@ -54,6 +55,7 @@ const linuxServer = {
 const servers = [windowsServer, linuxServer];
 const audits = [];
 const operations = new Map();
+const windows = [];
 
 function publicServer(server) {
   const { credentialCiphertext: _ciphertext, ...record } = server;
@@ -106,9 +108,33 @@ const repository = {
       lastError: null,
       lockedAt: null,
       workerId: null,
+      breakGlass: input.breakGlass === true,
     };
     operations.set(id, operation);
     return structuredClone(operation);
+  },
+  async listOperationWindows() {
+    return windows.map((window) => structuredClone(window));
+  },
+  async createOperationWindow(input) {
+    const window = {
+      id: randomUUID(),
+      name: input.name,
+      kind: input.kind,
+      serverId: input.serverId,
+      serverName: input.serverId ? servers.find((server) => server.id === input.serverId)?.name ?? null : null,
+      startsAt: input.startsAt.toISOString(),
+      endsAt: input.endsAt.toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    windows.push(window);
+    return structuredClone(window);
+  },
+  async deleteOperationWindow(id) {
+    const index = windows.findIndex((window) => window.id === id);
+    if (index < 0) return false;
+    windows.splice(index, 1);
+    return true;
   },
   async listOperations(filter) {
     return [...operations.values()].filter((operation) => applyOperationFilter(operation, filter)).map((operation) => structuredClone(operation));
@@ -379,6 +405,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const admin2Cookie = await login(admin2.email);
     const readerCookie = await login(reader.email);
     const scopedCookie = await login(scopedAdmin.email);
+    const rootCookie = await login(rootUser.email);
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
@@ -423,6 +450,77 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false } },
     });
     assert.equal(readerRequest.status, 403);
+
+    const now = Date.now();
+    const readerWindow = await request("/api/operations/windows", {
+      method: "POST", cookie: readerCookie,
+      body: { name: "Ventana no autorizada", kind: "freeze", startsAt: new Date(now - 60_000).toISOString(), endsAt: new Date(now + 3_600_000).toISOString() },
+    });
+    assert.equal(readerWindow.status, 403);
+    const invalidWindow = await request("/api/operations/windows", {
+      method: "POST", cookie: admin1Cookie,
+      body: { name: "Rango inválido", kind: "freeze", startsAt: new Date(now + 60_000).toISOString(), endsAt: new Date(now).toISOString() },
+    });
+    assert.equal(invalidWindow.status, 400);
+    const freezeWindow = await request("/api/operations/windows", {
+      method: "POST", cookie: admin1Cookie,
+      body: { name: "Congelamiento de prueba", kind: "freeze", startsAt: new Date(now - 60_000).toISOString(), endsAt: new Date(now + 3_600_000).toISOString() },
+    });
+    assert.equal(freezeWindow.status, 201);
+    const windowList = await request("/api/operations/windows", { cookie: admin1Cookie });
+    assert.equal(windowList.status, 200);
+    assert.ok(windowList.json.windows.some((window) => window.id === freezeWindow.json.window.id));
+    assert.ok(audits.some((event) => event.eventType === "operation.window.created"));
+
+    const frozenRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" } },
+    });
+    assert.equal(frozenRequest.status, 400);
+    assert.match(frozenRequest.json.error, /congelamiento activo/);
+    const adminBreakGlass = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" }, breakGlass: true },
+    });
+    assert.equal(adminBreakGlass.status, 403);
+    const rootBreakGlass = await request("/api/operations", {
+      method: "POST", cookie: rootCookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" }, breakGlass: true },
+    });
+    assert.equal(rootBreakGlass.status, 201);
+    assert.equal(rootBreakGlass.json.operation.breakGlass, true);
+    assert.ok(audits.some((event) => event.eventType === "operation.break_glass.used"));
+    const rootApproved = await request(`/api/operations/${rootBreakGlass.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(rootApproved.status, 200);
+    assert.equal(rootApproved.json.operation.status, "succeeded");
+    const deleteFreeze = await request(`/api/operations/windows/${freezeWindow.json.window.id}`, { method: "DELETE", cookie: admin1Cookie });
+    assert.equal(deleteFreeze.status, 200);
+    assert.ok(audits.some((event) => event.eventType === "operation.window.deleted"));
+
+    const futureMaintenance = await request("/api/operations/windows", {
+      method: "POST", cookie: admin1Cookie,
+      body: { name: "Mantenimiento futuro", kind: "maintenance", startsAt: new Date(now + 3_600_000).toISOString(), endsAt: new Date(now + 7_200_000).toISOString() },
+    });
+    assert.equal(futureMaintenance.status, 201);
+    const outsideMaintenance = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" } },
+    });
+    assert.equal(outsideMaintenance.status, 400);
+    assert.match(outsideMaintenance.json.error, /ventana de mantenimiento activa/);
+    await request(`/api/operations/windows/${futureMaintenance.json.window.id}`, { method: "DELETE", cookie: admin1Cookie });
+    const activeMaintenance = await request("/api/operations/windows", {
+      method: "POST", cookie: admin1Cookie,
+      body: { name: "Mantenimiento activo", kind: "maintenance", serverId: windowsServer.id, startsAt: new Date(now - 60_000).toISOString(), endsAt: new Date(now + 3_600_000).toISOString() },
+    });
+    assert.equal(activeMaintenance.status, 201);
+    const insideMaintenance = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" } },
+    });
+    assert.equal(insideMaintenance.status, 201);
+    await request(`/api/operations/${insideMaintenance.json.operation.id}/cancel`, { method: "POST", cookie: admin1Cookie });
+    await request(`/api/operations/windows/${activeMaintenance.json.window.id}`, { method: "DELETE", cookie: admin1Cookie });
 
     const created = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,

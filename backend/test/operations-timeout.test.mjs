@@ -59,11 +59,13 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
         lastError: null,
         lockedAt: null,
         workerId: null,
+        breakGlass: input.breakGlass === true,
       };
       operations.set(id, operation);
       return structuredClone(operation);
     },
     async getOperation(id) { const op = operations.get(id); return op ? structuredClone(op) : null; },
+    async listOperationWindows() { return []; },
     async decideOperation(id, actor, decision, options = {}) {
       const op = operations.get(id);
       if (!op || op.status !== "pending") return null;

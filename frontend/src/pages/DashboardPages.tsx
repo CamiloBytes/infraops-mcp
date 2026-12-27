@@ -257,7 +257,8 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
         <thead><tr><th className={table.th}>Operación</th><th className={table.th}>Servidor</th><th className={table.th}>Solicitó</th><th className={table.th}>Estado</th><th className={table.th}>Fecha</th><th className={table.th} /></tr></thead>
         <tbody>{operations.map((item) => <tr key={item.id}>
           <td className={table.td}><div className="font-semibold text-ink">{operationSummary(item)}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div>
-            {(item.ticket || item.justification) && <div className="mt-1 max-w-[320px] break-words text-[11px] text-muted">
+            {(item.ticket || item.justification || item.breakGlass) && <div className="mt-1 max-w-[320px] break-words text-[11px] text-muted">
+              {item.breakGlass && <span className="mr-1 font-semibold text-[#b66339]">Break-glass</span>}
               {item.ticket && <span className="font-medium text-ink">Ticket {item.ticket}</span>}
               {item.ticket && item.justification ? " · " : ""}
               {item.justification}

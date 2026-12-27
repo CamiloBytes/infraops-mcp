@@ -1,6 +1,6 @@
 import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/prisma/client.js";
 import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, AuditFilter, FileChangeActor, FileChangeFilter, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, OperationWindow, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 import { AUDIT_GENESIS_HASH, computeAuditHash } from "../audit-integrity.js";
 import { prisma } from "./prisma.js";
@@ -112,6 +112,22 @@ function mapOperation(row: Prisma.OperationRequestGetPayload<{ include: typeof o
     maxAttempts: row.maxAttempts,
     availableAt: row.availableAt.toISOString(),
     lastError: row.lastError ?? null,
+    breakGlass: row.breakGlass,
+  };
+}
+
+const operationWindowInclude = { server: { select: { name: true } } } satisfies Prisma.OperationWindowInclude;
+
+function mapOperationWindow(row: Prisma.OperationWindowGetPayload<{ include: typeof operationWindowInclude }>): OperationWindow {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    serverId: row.serverId,
+    serverName: row.server?.name ?? null,
+    startsAt: row.startsAt.toISOString(),
+    endsAt: row.endsAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
@@ -347,7 +363,7 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     await prisma.fileChangeRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }
 
-  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null }): Promise<OperationRequest> {
+  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null; breakGlass?: boolean }): Promise<OperationRequest> {
     const row = await prisma.operationRequest.create({
       data: {
         operationId: input.operationId,
@@ -357,10 +373,40 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
         requestedBy: input.requestedBy.id,
         justification: input.justification ?? null,
         ticket: input.ticket ?? null,
+        breakGlass: input.breakGlass === true,
       },
       include: operationRelations,
     });
     return mapOperation(row);
+  }
+
+  async listOperationWindows(): Promise<OperationWindow[]> {
+    const rows = await prisma.operationWindow.findMany({
+      include: operationWindowInclude,
+      orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
+      take: 500,
+    });
+    return rows.map(mapOperationWindow);
+  }
+
+  async createOperationWindow(input: { name: string; kind: "maintenance" | "freeze"; serverId: string | null; startsAt: Date; endsAt: Date; createdBy: string }): Promise<OperationWindow> {
+    const row = await prisma.operationWindow.create({
+      data: {
+        name: input.name,
+        kind: input.kind,
+        serverId: input.serverId,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        createdBy: input.createdBy,
+      },
+      include: operationWindowInclude,
+    });
+    return mapOperationWindow(row);
+  }
+
+  async deleteOperationWindow(id: string): Promise<boolean> {
+    const result = await prisma.operationWindow.deleteMany({ where: { id } });
+    return result.count > 0;
   }
 
   async listOperations(filter: ActionFilter): Promise<OperationRequest[]> {

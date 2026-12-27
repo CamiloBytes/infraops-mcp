@@ -40,6 +40,7 @@ export function createGraphqlResolvers(infrastructure: InfrastructureService, au
       fileChanges: guardResolver(() => infrastructure.listFileChanges(currentUser())),
       operations: guardResolver(() => infrastructure.listOperations(currentUser())),
       operation: guardResolver((_root: unknown, args: { id: string }) => infrastructure.getOperation(currentUser(), args.id)),
+      operationWindows: guardResolver(() => infrastructure.listOperationWindows(currentUser())),
       users: guardResolver(() => authentication.listUsers(currentUser())),
       audit: guardResolver((_root: unknown, args: { limit?: number }) => infrastructure.listAudit(currentUser(), args.limit ?? 100)),
       apiTokens: guardResolver(() => authentication.listApiTokens(currentUser())),
@@ -65,6 +66,10 @@ export function createGraphqlResolvers(infrastructure: InfrastructureService, au
         infrastructure.rejectOperation(currentUser(), args.id)),
       cancelOperation: guardResolver((_root: unknown, args: { id: string }) =>
         infrastructure.cancelOperation(currentUser(), args.id)),
+      createOperationWindow: guardResolver((_root: unknown, args: { input: { name: string; kind: string; serverId?: string | null; startsAt: string; endsAt: string } }) =>
+        infrastructure.createOperationWindow(currentUser(), args.input)),
+      deleteOperationWindow: guardResolver((_root: unknown, args: { id: string }) =>
+        infrastructure.deleteOperationWindow(currentUser(), args.id)),
       updateUserPolicy: guardResolver((_root: unknown, args: { id: string; role: Role; allowedServerIds?: string[] | null; permissionOverridesJson: string }) =>
         authentication.updateUserPolicy(currentUser(), args)),
       createApiToken: guardResolver(async (_root: unknown, args: { label: string }) => {

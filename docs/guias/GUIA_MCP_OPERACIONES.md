@@ -43,9 +43,15 @@ Las herramientas que no aparecen en esta tabla (`servers.list`, `services.reques
 | `services.request_action` | Crea una solicitud pendiente para iniciar, detener o reiniciar un servicio. | `actions:request`; otra persona la aprueba en el panel. |
 | `operations.catalog` | Lista operaciones controladas enumeradas con riesgo, aprobación y disponibilidad para el usuario. | `servers:read`; muestra `allowed` según `actions:request`. |
 | `operations.list` | Lista solicitudes de operaciones controladas visibles para la cuenta. | `servers:read`; alcance y filtro por solicitante salvo `actions:approve`. |
-| `operations.request` | Solicita una operación del catálogo con parámetros validados y plan preflight; queda pendiente. | `actions:request`; servidor compatible (Windows/WinRM o Linux/SSH) dentro del alcance. |
+| `operations.request` | Solicita una operación del catálogo con parámetros validados y plan preflight; queda pendiente. | `actions:request`; servidor compatible (Windows/WinRM o Linux/SSH) dentro del alcance. Acepta `breakGlass` solo para Root (auditado). |
 | `operations.cancel` | Cancela una solicitud de operación pendiente propia o visible para un aprobador. | `servers:read` + alcance; solo estado `pending`; audita `operation.cancelled`. |
 | `actions.list` | Lista las solicitudes de servicio visibles para el usuario. | Sin permiso especial; filtra por alcance y por solicitante salvo `actions:approve`. |
+
+Ventanas de operación por REST: `GET /api/operations/windows` (con `servers:read`), `POST /api/operations/windows` y `DELETE /api/operations/windows/:id` (con `settings:manage`). También existen `operationWindows`, `createOperationWindow` y `deleteOperationWindow` en GraphQL. Cada ventana tiene `name`, `kind` (`maintenance` o `freeze`), `startsAt`, `endsAt` ISO UTC y `serverId` opcional (`null` = global). Validaciones: fin posterior a inicio y duración máxima 90 días.
+
+- Un **congelamiento** (`freeze`) activo que aplique al servidor (global o específico) bloquea nuevas solicitudes y aprobaciones.
+- Si existen **ventanas de mantenimiento** (`maintenance`) para el servidor o globales, las solicitudes y aprobaciones solo se permiten dentro de una ventana activa.
+- La política se evalúa al solicitar y al aprobar. `breakGlass: true` omite la política y solo lo puede usar el rol **Root**; se audita `operation.break_glass.used` y el ticket obligatorio.
 
 Las operaciones controladas también están disponibles por REST autenticado: `GET /api/operations/catalog`, `GET /api/operations`, `POST /api/operations`, `POST /api/operations/:id/approve`, `POST /api/operations/:id/reject` y `POST /api/operations/:id/cancel`, y por GraphQL (`operations`, `operation(id)`, `approveOperation`, `rejectOperation`, `cancelOperation`). En el panel, la página **Aprobaciones** muestra las operaciones controladas con su resumen y permite aprobarlas o rechazarlas cuando la cuenta tiene `actions:approve` y no es la solicitante, o cancelar una solicitud pendiente propia. Cada operación guarda un plan (`before`/`requested`/resumen), exige justificación y ticket obligatorios, aprobación de una persona distinta al solicitante, verifica el estado posterior y revierte el estado anterior si la ejecución/verificación falla; audita `operation.requested`, `operation.approved`, `operation.retry.scheduled`, `operation.rejected`, `operation.cancelled`, `operation.succeeded` y `operation.failed`.
 
@@ -59,6 +65,8 @@ Operaciones incluidas en el catálogo:
 Cada operación declara `timeoutMs` en el catálogo y el motor aplica un timeout duro configurable con `OPERATION_TIMEOUT_MS` (por defecto 30 s). Solo puede haber una operación aprobada/en ejecución por servidor; las demás solicitudes pendientes deben esperar o reciben un error claro al intentar aprobarse mientras exista otra activa.
 
 El catálogo expone `paramsSchema` (JSON Schema generado desde Zod) para que el panel, en el detalle de cada servidor, muestre solo las operaciones compatibles con su SO/conector y genere dinámicamente los campos del formulario de solicitud. Toda solicitud exige `justification` (obligatoria, máximo 500 caracteres) y `ticket` (obligatorio, máximo 100 caracteres, `[A-Za-z0-9_.\/-]`) por REST, MCP y panel; se guardan en la solicitud, se muestran en **Aprobaciones** y el ticket queda en la auditoría de `operation.requested`. La solicitud queda pendiente en **Aprobaciones** para otra persona.
+
+Las ventanas de mantenimiento y congelamiento viven en `operation_windows`; se crean/eliminan con `settings:manage` y se auditan como `operation.window.created`/`operation.window.deleted`. La política se evalúa en solicitud y aprobación usando fechas UTC; un congelamiento activo prevalece sobre mantenimiento. `breakGlass` está reservado al rol Root y se registra en `operation.break_glass.used`. Los `approved` históricos pasaron a `queued`.
 
 ### Diagnóstico de solo lectura
 

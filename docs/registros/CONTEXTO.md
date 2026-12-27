@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: ventanas de mantenimiento, congelamiento y break-glass (bloque 2I)
+
+### Objetivo
+
+Permitir programar ventanas de mantenimiento y congelamientos por servidor o globales, bloquear solicitudes/aprobaciones fuera de política y habilitar break-glass auditado exclusivo de Root.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/prisma/schema.prisma` y migración `20261227060000_operation_windows`: modelo `OperationWindow`, enum `WindowKind`, columna `break_glass` en `operation_requests`.
+- `backend/src/types/domain.ts` y `contracts/src/index.ts`: `OperationWindow`, `OperationWindowKind` y `breakGlass` en `OperationRequest`.
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: listado/creación/eliminación de ventanas y persistencia de `breakGlass`.
+- `backend/src/services/infrastructure-service.ts`: CRUD de ventanas (`settings:manage`), validaciones de fechas/duración, evaluación de congelamiento/ventana en solicitud y aprobación, break-glass solo Root con auditoría `operation.break_glass.used`.
+- `backend/src/controllers/operations-controller.ts`: `GET/POST /api/operations/windows`, `DELETE /api/operations/windows/:id` y `breakGlass` en solicitudes.
+- `backend/src/controllers/mcp-controller.ts`: `breakGlass` opcional en `operations.request`.
+- `backend/src/graphql/schema.ts` y `backend/src/controllers/graphql-controller.ts`: queries/mutaciones de ventanas y campo `breakGlass`.
+- `frontend/src/organisms/ServerOperations.tsx`: opción break-glass visible solo para Root.
+- `frontend/src/hooks/useApprovals.ts` y `frontend/src/pages/DashboardPages.tsx`: consulta y etiqueta `Break-glass` en **Aprobaciones**.
+- `backend/test/operations.test.mjs`, `backend/test/operations-timeout.test.mjs` y `backend/test/operations-queue.test.mjs`: pruebas de ventanas, congelamiento, mantenimiento, break-glass y mocks actualizados.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 10 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: cola persistente de operaciones y worker (bloque 2H)
 
 ### Objetivo

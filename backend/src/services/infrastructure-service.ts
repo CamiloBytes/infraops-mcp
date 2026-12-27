@@ -47,7 +47,7 @@ import {
   type TimeSyncStatus,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, OperationRequest, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, OperationRequest, OperationWindow, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
@@ -1220,6 +1220,66 @@ export class InfrastructureService {
     return operation;
   }
 
+  async listOperationWindows(user: User): Promise<OperationWindow[]> {
+    this.require(user, "servers:read");
+    const windows = await this.repository.listOperationWindows();
+    return windows.filter((window) => window.serverId === null || user.allowedServerIds === null || user.allowedServerIds.includes(window.serverId));
+  }
+
+  async createOperationWindow(user: User, input: { name: string; kind: string; serverId?: string | null; startsAt: string; endsAt: string }): Promise<OperationWindow> {
+    this.require(user, "settings:manage");
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!name || name.length > 120) throw new ValidationError("El nombre de la ventana es obligatorio y no puede superar 120 caracteres");
+    if (input.kind !== "maintenance" && input.kind !== "freeze") throw new ValidationError("El tipo de ventana no es válido");
+    const startsAt = new Date(input.startsAt);
+    const endsAt = new Date(input.endsAt);
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) throw new ValidationError("Las fechas de la ventana no son válidas");
+    if (endsAt.getTime() <= startsAt.getTime()) throw new ValidationError("La ventana debe terminar después de iniciar");
+    if (endsAt.getTime() - startsAt.getTime() > 90 * 24 * 60 * 60 * 1000) throw new ValidationError("La ventana no puede superar 90 días");
+    const serverId = input.serverId ?? null;
+    if (serverId) {
+      const server = await this.repository.getServer(serverId);
+      if (!server) throw new MissingEntityError("Servidor no encontrado");
+      if (user.allowedServerIds !== null && !user.allowedServerIds.includes(serverId)) throw new AccessError("La ventana está fuera de tu alcance");
+    }
+    const created = await this.repository.createOperationWindow({
+      name,
+      kind: input.kind,
+      serverId,
+      startsAt,
+      endsAt,
+      createdBy: user.id,
+    });
+    await this.repository.addAudit(user.id, "operation.window.created", "operation_window", created.id, {
+      name: created.name,
+      kind: created.kind,
+      serverId: created.serverId,
+      startsAt: created.startsAt,
+      endsAt: created.endsAt,
+    });
+    return created;
+  }
+
+  async deleteOperationWindow(user: User, id: string): Promise<boolean> {
+    this.require(user, "settings:manage");
+    const deleted = await this.repository.deleteOperationWindow(id);
+    if (!deleted) throw new MissingEntityError("Ventana de operación no encontrada");
+    await this.repository.addAudit(user.id, "operation.window.deleted", "operation_window", id);
+    return true;
+  }
+
+  private async ensureOperationAllowed(serverId: string, at: Date, breakGlass: boolean): Promise<void> {
+    if (breakGlass) return;
+    const windows = (await this.repository.listOperationWindows()).filter((window) => window.serverId === null || window.serverId === serverId);
+    const active = windows.filter((window) => new Date(window.startsAt).getTime() <= at.getTime() && at.getTime() < new Date(window.endsAt).getTime());
+    const freeze = active.find((window) => window.kind === "freeze");
+    if (freeze) throw new ValidationError(`Operación bloqueada por congelamiento activo: ${freeze.name}`);
+    const maintenance = windows.filter((window) => window.kind === "maintenance");
+    if (maintenance.length > 0 && !active.some((window) => window.kind === "maintenance")) {
+      throw new ValidationError("No hay una ventana de mantenimiento activa para este servidor");
+    }
+  }
+
   private operationConnector(server: ServerRecord, operationId: OperationId): ServerOperationConnector {
     if (!this.connectors[server.connector]) throw new ConnectorError("La operación no está disponible para este servidor");
     const connector = this.connectors[server.connector] as unknown as Partial<ServerOperationConnector>;
@@ -1411,7 +1471,7 @@ export class InfrastructureService {
     throw new ConnectorError("Operación no soportada");
   }
 
-  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string }): Promise<OperationRequest> {
+  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
     this.require(user, "actions:request");
     const definition = getOperationDefinition(input.operationId);
     if (!definition) throw new ValidationError("Operación no permitida");
@@ -1429,6 +1489,9 @@ export class InfrastructureService {
     if (!ticket) throw new ValidationError("El ticket es obligatorio");
     if (ticket.length > 100) throw new ValidationError("El ticket no puede superar 100 caracteres");
     if (!/^[A-Za-z0-9_.\/-]+$/.test(ticket)) throw new ValidationError("El ticket contiene caracteres no permitidos");
+    const breakGlass = input.breakGlass === true;
+    if (breakGlass && user.role !== "root") throw new AccessError("Solo el rol Root puede usar break-glass");
+    await this.ensureOperationAllowed(server.id, new Date(), breakGlass);
     const connector = this.operationConnector(server, definition.id);
     const credentials = this.credentials(server.credentialCiphertext);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
@@ -1465,6 +1528,7 @@ export class InfrastructureService {
       requestedBy: user,
       justification,
       ticket,
+      breakGlass,
     });
     await this.repository.addAudit(user.id, "operation.requested", "operation", pending.id, {
       operationId: definition.id,
@@ -1472,7 +1536,15 @@ export class InfrastructureService {
       risk: definition.risk,
       target: state.target,
       ticket,
+      breakGlass,
     });
+    if (breakGlass) {
+      await this.repository.addAudit(user.id, "operation.break_glass.used", "operation", pending.id, {
+        operationId: definition.id,
+        serverId: server.id,
+        ticket,
+      });
+    }
     return pending;
   }
 
@@ -1481,6 +1553,7 @@ export class InfrastructureService {
     const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
     if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
+    await this.ensureOperationAllowed(current.serverId, new Date(), current.breakGlass);
     const definition = getOperationDefinition(current.operationId);
     const decided = await this.repository.decideOperation(
       id,

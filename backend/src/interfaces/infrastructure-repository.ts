@@ -1,4 +1,4 @@
-import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, OperationWindow, OperationWindowKind, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 
 export type AuditDetails = Record<string, string | number | boolean | null>;
@@ -72,7 +72,10 @@ export interface InfrastructureRepository {
   addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details?: AuditDetails): Promise<void>;
   listAudit(limit?: number, filter?: AuditFilter): Promise<AuditEntry[]>;
   listAuditForExport?(filter?: AuditFilter, limit?: number): Promise<AuditEntry[]>;
-  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null }): Promise<OperationRequest>;
+  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null; breakGlass?: boolean }): Promise<OperationRequest>;
+  listOperationWindows(): Promise<OperationWindow[]>;
+  createOperationWindow(input: { name: string; kind: OperationWindowKind; serverId: string | null; startsAt: Date; endsAt: Date; createdBy: string }): Promise<OperationWindow>;
+  deleteOperationWindow(id: string): Promise<boolean>;
   listOperations(filter: ActionFilter): Promise<OperationRequest[]>;
   getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null>;
   decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">, options?: { maxAttempts?: number }): Promise<OperationRequest | null>;

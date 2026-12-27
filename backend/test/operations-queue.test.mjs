@@ -67,6 +67,7 @@ function createHarness({ delayMs = 0 } = {}) {
         lastError: null,
         lockedAt: null,
         workerId: null,
+        breakGlass: input.breakGlass === true,
       };
       operations.set(id, operation);
       return structuredClone(operation);
@@ -75,6 +76,7 @@ function createHarness({ delayMs = 0 } = {}) {
       const operation = operations.get(id);
       return operation ? structuredClone(operation) : null;
     },
+    async listOperationWindows() { return []; },
     async decideOperation(id, actor, decision, options = {}) {
       const operation = operations.get(id);
       if (!operation || operation.status !== "pending" || operation.requestedBy === actor.id) return null;

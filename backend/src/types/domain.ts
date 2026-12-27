@@ -35,6 +35,20 @@ export interface OperationRequest {
   maxAttempts: number;
   availableAt: string;
   lastError: string | null;
+  breakGlass: boolean;
+}
+
+export type OperationWindowKind = "maintenance" | "freeze";
+
+export interface OperationWindow {
+  id: string;
+  name: string;
+  kind: OperationWindowKind;
+  serverId: string | null;
+  serverName: string | null;
+  startsAt: string;
+  endsAt: string;
+  createdAt: string;
 }
 
 export interface ServerRegistrationInput extends Pick<PublicServer, "name" | "host" | "os" | "connector" | "port"> {

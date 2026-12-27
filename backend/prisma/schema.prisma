@@ -77,6 +77,27 @@ enum OperationStatus {
   cancelled
 }
 
+enum WindowKind {
+  maintenance
+  freeze
+}
+
+model OperationWindow {
+  id        String          @id @default(uuid()) @db.Uuid
+  name      String          @db.VarChar(120)
+  kind      WindowKind
+  serverId  String?         @map("server_id") @db.Uuid
+  server    Server?         @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  startsAt  DateTime        @map("starts_at") @db.Timestamptz(6)
+  endsAt    DateTime        @map("ends_at") @db.Timestamptz(6)
+  createdBy String?         @map("created_by") @db.Uuid
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([kind, startsAt, endsAt])
+  @@index([serverId, kind, startsAt, endsAt])
+  @@map("operation_windows")
+}
+
 model User {
   id                  String          @id @default(uuid()) @db.Uuid
   provider            AuthProvider
@@ -119,6 +140,7 @@ model Server {
   actionRequests      ActionRequest[]
   fileChangeRequests  FileChangeRequest[]
   operationRequests   OperationRequest[]
+  operationWindows    OperationWindow[]
 
   @@map("servers")
 }
@@ -176,6 +198,7 @@ model OperationRequest {
   lockedAt     DateTime?       @map("locked_at") @db.Timestamptz(6)
   workerId     String?         @map("worker_id") @db.VarChar(120)
   lastError    String?         @map("last_error") @db.Text
+  breakGlass   Boolean         @default(false) @map("break_glass")
   createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   finishedAt   DateTime?       @map("finished_at") @db.Timestamptz(6)
   result       String?         @db.Text

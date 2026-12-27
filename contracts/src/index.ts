@@ -33,6 +33,18 @@ export type ActionStatus = "pending" | "approved" | "rejected" | "succeeded" | "
 export type FileChangeOperation = "create_folder" | "create_shared_folder" | "set_permissions";
 export type FileChangeStatus = ActionStatus;
 export type OperationStatus = "pending" | "approved" | "queued" | "running" | "rejected" | "succeeded" | "failed" | "cancelled";
+export type OperationWindowKind = "maintenance" | "freeze";
+
+export interface OperationWindow {
+  id: string;
+  name: string;
+  kind: OperationWindowKind;
+  serverId: string | null;
+  serverName: string | null;
+  startsAt: string;
+  endsAt: string;
+  createdAt: string;
+}
 
 export interface OperationRequest {
   id: string;
@@ -54,6 +66,7 @@ export interface OperationRequest {
   maxAttempts: number;
   availableAt: string;
   lastError: string | null;
+  breakGlass: boolean;
 }
 
 export interface OperationParamsProperty {
