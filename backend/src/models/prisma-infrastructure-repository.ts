@@ -2,6 +2,7 @@ import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/
 import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, AuditFilter, FileChangeActor, FileChangeFilter, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
 import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, OperationWindow, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
+import type { OperationQueueRecord, OperationQueueTransaction } from "../operations/queue.js";
 import { AUDIT_GENESIS_HASH, computeAuditHash } from "../audit-integrity.js";
 import { prisma } from "./prisma.js";
 
@@ -117,6 +118,14 @@ function mapOperation(row: Prisma.OperationRequestGetPayload<{ include: typeof o
 }
 
 const operationWindowInclude = { server: { select: { name: true } } } satisfies Prisma.OperationWindowInclude;
+
+function mapQueueOperation(row: Prisma.OperationRequestGetPayload<{ include: typeof operationRelations }>): OperationQueueRecord {
+  return {
+    ...mapOperation(row),
+    workerId: row.workerId,
+    lockedAt: row.lockedAt?.toISOString() ?? null,
+  };
+}
 
 function mapOperationWindow(row: Prisma.OperationWindowGetPayload<{ include: typeof operationWindowInclude }>): OperationWindow {
   return {
@@ -479,109 +488,88 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return row ? mapOperation(row) : null;
   }
 
-  async claimOperation(workerId: string, now: Date): Promise<OperationRequest | null> {
+  async transaction<T>(work: (tx: OperationQueueTransaction) => Promise<T>): Promise<T> {
+    return prisma.$transaction((transaction) => work(this.queueTransaction(transaction)));
+  }
+
+  async claimTransaction(work: (tx: OperationQueueTransaction) => Promise<OperationQueueRecord | null>): Promise<OperationQueueRecord | null> {
     try {
-      return await prisma.$transaction(async (transaction) => {
-        const candidates = await transaction.$queryRaw<Array<{ id: string; server_id: string }>>`
-          SELECT o.id, o.server_id
-          FROM operation_requests o
-          WHERE o.status = 'queued'::"OperationStatus"
-            AND o.available_at <= ${now}
-            AND NOT EXISTS (
-              SELECT 1 FROM operation_requests r
-              WHERE r.server_id = o.server_id AND r.status = 'running'::"OperationStatus"
-            )
-          ORDER BY o.available_at ASC, o.created_at ASC
-          FOR UPDATE SKIP LOCKED
-          LIMIT 5
-        `;
-        for (const candidate of candidates) {
-          const lock = await transaction.$queryRaw<Array<{ locked: boolean }>>`
-            SELECT pg_try_advisory_xact_lock(hashtext(${`operation-server:${candidate.server_id}`})) AS locked
-          `;
-          if (!lock[0]?.locked) continue;
-          const running = await transaction.operationRequest.findFirst({
-            where: { serverId: candidate.server_id, status: "running" },
-            select: { id: true },
-          });
-          if (running) continue;
-          const updated = await transaction.operationRequest.updateMany({
-            where: { id: candidate.id, status: "queued" },
-            data: {
-              status: "running",
-              workerId,
-              lockedAt: now,
-              attempts: { increment: 1 },
-              lastError: null,
-            },
-          });
-          if (!updated.count) continue;
-          const row = await transaction.operationRequest.findUnique({ where: { id: candidate.id }, include: operationRelations });
-          if (row) return mapOperation(row);
-        }
-        return null;
-      });
+      return await prisma.$transaction((transaction) => work(this.queueTransaction(transaction)));
     } catch (error) {
       if (isUniqueViolation(error)) return null;
       throw error;
     }
   }
 
-  async extendOperationLease(id: string, workerId: string, now: Date): Promise<boolean> {
-    const result = await prisma.operationRequest.updateMany({
-      where: { id, status: "running", workerId },
-      data: { lockedAt: now },
-    });
-    return result.count > 0;
-  }
-
-  async recoverStaleOperations(now: Date, cutoff: Date): Promise<OperationRequest[]> {
-    return prisma.$transaction(async (transaction) => {
-      const stale = await transaction.operationRequest.findMany({
-        where: { status: "running", lockedAt: { lt: cutoff } },
-        orderBy: { lockedAt: "asc" },
-        take: 100,
-      });
-      const recovered: OperationRequest[] = [];
-      for (const row of stale) {
-        const exhausted = row.attempts >= row.maxAttempts;
-        const result = exhausted
-          ? JSON.stringify({ operationId: row.operationId, error: "Ejecución interrumpida antes de confirmar", attempts: row.attempts })
-          : row.result;
-        const updated = await transaction.operationRequest.updateMany({
-          where: { id: row.id, status: "running", workerId: row.workerId, lockedAt: row.lockedAt },
-          data: exhausted
-            ? { status: "failed", finishedAt: now, lockedAt: null, lastError: "Ejecución interrumpida; reintentos agotados", result }
-            : { status: "queued", availableAt: now, lockedAt: null, workerId: null, lastError: "Ejecución interrumpida; se reintentará" },
+  private queueTransaction(transaction: Prisma.TransactionClient): OperationQueueTransaction {
+    return {
+      findClaimCandidates: async (now, limit) => {
+        const candidates = await transaction.$queryRaw<Array<{ id: string }>>`
+          SELECT o.id
+          FROM operation_requests o
+          WHERE o.status = 'queued'::"OperationStatus"
+            AND o.available_at <= ${now}
+          ORDER BY o.available_at ASC, o.created_at ASC
+          FOR UPDATE SKIP LOCKED
+          LIMIT ${limit}
+        `;
+        if (!candidates.length) return [];
+        const rows = await transaction.operationRequest.findMany({
+          where: { id: { in: candidates.map((candidate) => candidate.id) } },
+          include: operationRelations,
         });
-        if (!updated.count) continue;
-        const current = await transaction.operationRequest.findUnique({ where: { id: row.id }, include: operationRelations });
-        if (current) recovered.push(mapOperation(current));
-      }
-      return recovered;
-    });
-  }
-
-  async requeueOperation(id: string, workerId: string, availableAt: Date, error: string): Promise<boolean> {
-    const result = await prisma.operationRequest.updateMany({
-      where: { id, status: "running", workerId },
-      data: { status: "queued", availableAt, lockedAt: null, workerId: null, lastError: error.slice(0, 500) },
-    });
-    return result.count > 0;
-  }
-
-  async finishOperation(id: string, workerId: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string, lastError?: string | null): Promise<boolean> {
-    const updated = await prisma.operationRequest.updateMany({
-      where: { id, status: "running", workerId },
-      data: {
-        status,
-        result,
-        finishedAt: new Date(),
-        lockedAt: null,
-        ...(lastError === undefined ? {} : { lastError: lastError === null ? null : lastError.slice(0, 500) }),
+        const byId = new Map(rows.map((row) => [row.id, mapQueueOperation(row)]));
+        return candidates.flatMap((candidate) => {
+          const record = byId.get(candidate.id);
+          return record ? [record] : [];
+        });
       },
-    });
-    return updated.count > 0;
+      tryLockServer: async (serverId) => {
+        const lock = await transaction.$queryRaw<Array<{ locked: boolean }>>`
+          SELECT pg_try_advisory_xact_lock(hashtext(${`operation-server:${serverId}`})) AS locked
+        `;
+        return lock[0]?.locked === true;
+      },
+      hasRunningOperation: async (serverId) => {
+        const running = await transaction.operationRequest.findFirst({
+          where: { serverId, status: "running" },
+          select: { id: true },
+        });
+        return running !== null;
+      },
+      updateOperation: async (where, data) => {
+        const updated = await transaction.operationRequest.updateMany({
+          where: {
+            id: where.id,
+            ...(where.status !== undefined ? { status: where.status } : {}),
+            ...("workerId" in where ? { workerId: where.workerId } : {}),
+            ...("lockedAt" in where ? { lockedAt: where.lockedAt } : {}),
+          },
+          data: {
+            ...(data.status !== undefined ? { status: data.status } : {}),
+            ...("workerId" in data ? { workerId: data.workerId } : {}),
+            ...("lockedAt" in data ? { lockedAt: data.lockedAt } : {}),
+            ...(data.availableAt !== undefined ? { availableAt: data.availableAt } : {}),
+            ...(data.attempts !== undefined ? { attempts: data.attempts } : {}),
+            ...("lastError" in data ? { lastError: data.lastError } : {}),
+            ...("result" in data ? { result: data.result } : {}),
+            ...("finishedAt" in data ? { finishedAt: data.finishedAt } : {}),
+          },
+        });
+        if (!updated.count) return null;
+        const row = await transaction.operationRequest.findUnique({ where: { id: where.id }, include: operationRelations });
+        return row ? mapQueueOperation(row) : null;
+      },
+      findStaleRunning: async (cutoff, limit) => {
+        const rows = await transaction.operationRequest.findMany({
+          where: { status: "running", lockedAt: { lt: cutoff } },
+          orderBy: { lockedAt: "asc" },
+          take: limit,
+          include: operationRelations,
+        });
+        return rows.map(mapQueueOperation);
+      },
+    };
   }
 
   async addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details: AuditDetails = {}): Promise<void> {

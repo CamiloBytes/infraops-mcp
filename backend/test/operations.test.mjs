@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import bcrypt from "bcryptjs";
 import session from "express-session";
+import { attachOperationQueueStorage } from "./helpers/operation-queue-storage.mjs";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -173,64 +174,8 @@ const repository = {
     operation.finishedAt = new Date().toISOString();
     return structuredClone(operation);
   },
-  async claimOperation(workerId, now) {
-    const candidates = [...operations.values()]
-      .filter((operation) => operation.status === "queued" && new Date(operation.availableAt).getTime() <= now.getTime())
-      .sort((left, right) => new Date(left.availableAt).getTime() - new Date(right.availableAt).getTime() || new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
-    for (const operation of candidates) {
-      const running = [...operations.values()].some((item) => item.status === "running" && item.serverId === operation.serverId);
-      if (running) continue;
-      operation.status = "running";
-      operation.workerId = workerId;
-      operation.lockedAt = now.toISOString();
-      operation.attempts += 1;
-      operation.lastError = null;
-      return structuredClone(operation);
-    }
-    return null;
-  },
-  async recoverStaleOperations(now, cutoff) {
-    const recovered = [];
-    for (const operation of operations.values()) {
-      if (operation.status !== "running" || new Date(operation.lockedAt).getTime() >= cutoff.getTime()) continue;
-      if (operation.attempts >= operation.maxAttempts) {
-        operation.status = "failed";
-        operation.finishedAt = now.toISOString();
-        operation.lockedAt = null;
-        operation.lastError = "Ejecución interrumpida; reintentos agotados";
-        operation.result = JSON.stringify({ operationId: operation.operationId, error: "Ejecución interrumpida antes de confirmar", attempts: operation.attempts });
-      } else {
-        operation.status = "queued";
-        operation.availableAt = now.toISOString();
-        operation.lockedAt = null;
-        operation.workerId = null;
-        operation.lastError = "Ejecución interrumpida; se reintentará";
-      }
-      recovered.push(structuredClone(operation));
-    }
-    return recovered;
-  },
-  async requeueOperation(id, workerId, availableAt, error) {
-    const operation = operations.get(id);
-    if (!operation || operation.status !== "running" || operation.workerId !== workerId) return false;
-    operation.status = "queued";
-    operation.availableAt = availableAt.toISOString();
-    operation.lockedAt = null;
-    operation.workerId = null;
-    operation.lastError = error;
-    return true;
-  },
-  async finishOperation(id, workerId, status, result, lastError) {
-    const operation = operations.get(id);
-    if (!operation || operation.status !== "running" || operation.workerId !== workerId) return false;
-    operation.status = status;
-    operation.result = result;
-    operation.finishedAt = new Date().toISOString();
-    operation.lockedAt = null;
-    if (lastError !== undefined) operation.lastError = lastError;
-    return true;
-  },
 };
+attachOperationQueueStorage(repository, operations);
 
 function makeConnector() {
   const calls = [];

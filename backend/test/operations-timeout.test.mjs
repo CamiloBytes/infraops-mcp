@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { attachOperationQueueStorage } from "./helpers/operation-queue-storage.mjs";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -85,41 +86,11 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
       }
       return structuredClone(op);
     },
-    async claimOperation(workerId, now) {
-      const op = [...operations.values()].find((item) => item.status === "queued" && new Date(item.availableAt).getTime() <= now.getTime());
-      if (!op) return null;
-      op.status = "running";
-      op.workerId = workerId;
-      op.lockedAt = now.toISOString();
-      op.attempts += 1;
-      op.lastError = null;
-      return structuredClone(op);
-    },
-    async recoverStaleOperations() { return []; },
-    async requeueOperation(id, workerId, availableAt, error) {
-      const op = operations.get(id);
-      if (!op || op.status !== "running" || op.workerId !== workerId) return false;
-      op.status = "queued";
-      op.availableAt = availableAt.toISOString();
-      op.lockedAt = null;
-      op.workerId = null;
-      op.lastError = error;
-      return true;
-    },
-    async finishOperation(id, workerId, status, result, lastError) {
-      const op = operations.get(id);
-      if (!op || op.status !== "running" || op.workerId !== workerId) return false;
-      op.status = status;
-      op.result = result;
-      op.finishedAt = new Date().toISOString();
-      op.lockedAt = null;
-      if (lastError !== undefined) op.lastError = lastError;
-      return true;
-    },
     async addAudit(actorId, eventType, targetType, targetId, details) {
       audits.push({ actorId, eventType, targetType, targetId, details });
     },
   };
+  attachOperationQueueStorage(repository, operations);
   const calls = [];
   const connector = {
     async getWindowsServiceState(_server, _credentials, serviceName) {

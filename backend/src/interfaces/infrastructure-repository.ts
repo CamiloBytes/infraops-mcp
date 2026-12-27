@@ -1,5 +1,6 @@
 import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, OperationWindow, OperationWindowKind, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
+import type { OperationQueueStorage } from "../operations/queue.js";
 
 export type AuditDetails = Record<string, string | number | boolean | null>;
 export type AuditEntry = Omit<AuditEvent, "detailsJson"> & {
@@ -44,7 +45,7 @@ export interface ApiTokenOwner {
   user: User;
 }
 
-export interface InfrastructureRepository {
+export interface InfrastructureRepository extends OperationQueueStorage {
   getLocalUserCredentials(email: string): Promise<LocalUserCredentials | null>;
   findUserByEmail(email: string): Promise<User | null>;
   upsertOidcUser(input: { sub: string; email: string; name: string; role: Role }): Promise<User>;
@@ -80,11 +81,6 @@ export interface InfrastructureRepository {
   getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null>;
   decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">, options?: { maxAttempts?: number }): Promise<OperationRequest | null>;
   cancelOperation(id: string, actor: ActionActor, allowAnyRequester: boolean): Promise<OperationRequest | null>;
-  claimOperation(workerId: string, now: Date): Promise<OperationRequest | null>;
-  extendOperationLease?(id: string, workerId: string, now: Date): Promise<boolean>;
-  recoverStaleOperations(now: Date, cutoff: Date): Promise<OperationRequest[]>;
-  requeueOperation(id: string, workerId: string, availableAt: Date, error: string): Promise<boolean>;
-  finishOperation(id: string, workerId: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string, lastError?: string | null): Promise<boolean>;
   createApiToken(userId: string, tokenHash: string, label: string): Promise<{ id: string; label: string; createdAt: string }>;
   findApiToken(tokenHash: string): Promise<ApiTokenOwner | null>;
   touchApiToken(id: string): Promise<boolean>;

@@ -64,6 +64,7 @@ import {
   type OperationStateValue,
 } from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
+import { OperationQueue, type OperationAuditDetails, type OperationExecutionOutcome } from "../operations/queue.js";
 import {
   auditSearchSchema,
   diagnosticLogSchema,
@@ -87,11 +88,6 @@ export class AccessError extends Error {}
 export class ValidationError extends Error {}
 export class MissingEntityError extends Error {}
 export class ConnectorError extends Error {}
-
-type OperationAuditDetails = Record<string, string | number | boolean | null>;
-type OperationExecutionOutcome =
-  | { status: "succeeded"; result: string; audit: OperationAuditDetails }
-  | { status: "failed"; result: string; audit: OperationAuditDetails; retryable: boolean; errorSummary: string };
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -402,12 +398,23 @@ function normalizeServerInput(input: ServerRegistrationInput): ServerRegistratio
 }
 
 export class InfrastructureService {
-  private lastStaleRecoveryAt = 0;
+  private readonly operationQueue: OperationQueue;
 
   constructor(
     private readonly repository: InfrastructureRepository,
     private readonly connectors: ConnectorRegistry,
-  ) {}
+  ) {
+    this.operationQueue = new OperationQueue(
+      this.repository,
+      (actorId, eventType, operationId, details) =>
+        this.repository.addAudit(actorId, eventType, "operation", operationId, details),
+      {
+        leaseTimeoutMs: config.operationLeaseTimeoutMs,
+        retryBackoffMs: config.operationRetryBackoffMs,
+        maxRetryBackoffMs: config.operationMaxRetryBackoffMs,
+      },
+    );
+  }
 
   private require(user: User, permission: string): void {
     if (!can(user, permission)) throw new AccessError("No tienes permiso para esta operación");
@@ -1444,89 +1451,7 @@ export class InfrastructureService {
   }
 
   async processNextQueuedOperation(workerId: string, now = new Date()): Promise<boolean> {
-    if (now.getTime() - this.lastStaleRecoveryAt >= Math.min(config.operationLeaseTimeoutMs, 5_000)) {
-      this.lastStaleRecoveryAt = now.getTime();
-      const cutoff = new Date(now.getTime() - config.operationLeaseTimeoutMs);
-      const recovered = await this.repository.recoverStaleOperations(now, cutoff);
-      for (const operation of recovered) {
-        await this.repository.addAudit(operation.approvedBy ?? null, operation.status === "failed" ? "operation.failed" : "operation.retry.scheduled", "operation", operation.id, {
-          operationId: operation.operationId,
-          serverId: operation.serverId,
-          attempts: operation.attempts,
-          reason: "lease_expired",
-          ...(operation.status === "failed" ? { rollback: "unknown" } : {}),
-        });
-      }
-    }
-    const operation = await this.repository.claimOperation(workerId, now);
-    if (!operation) return false;
-    const heartbeatMs = Math.max(1_000, Math.floor(config.operationLeaseTimeoutMs / 3));
-    const heartbeat = setInterval(() => {
-      if (typeof this.repository.extendOperationLease !== "function") return;
-      void this.repository.extendOperationLease(operation.id, workerId, new Date()).catch(() => false);
-    }, heartbeatMs);
-    heartbeat.unref?.();
-    let outcome: OperationExecutionOutcome;
-    try {
-      outcome = await this.executeClaimedOperation(operation);
-    } catch (error) {
-      clearInterval(heartbeat);
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error(`Fallo inesperado en operación (${operation.operationId}) [${operation.id.slice(0, 8)}]: ${detail.slice(0, 300)}`);
-      const errorSummary = "Fallo inesperado del worker";
-      if (operation.attempts < operation.maxAttempts) {
-        const nextAttemptAt = new Date(now.getTime() + config.operationRetryBackoffMs);
-        const requeued = await this.repository.requeueOperation(operation.id, workerId, nextAttemptAt, errorSummary);
-        if (requeued) {
-          await this.repository.addAudit(operation.approvedBy ?? null, "operation.retry.scheduled", "operation", operation.id, {
-            operationId: operation.operationId,
-            serverId: operation.serverId,
-            attempts: operation.attempts,
-            maxAttempts: operation.maxAttempts,
-            nextAttemptAt: nextAttemptAt.toISOString(),
-            reason: "worker_error",
-          });
-        }
-        return requeued;
-      }
-      const finished = await this.repository.finishOperation(operation.id, workerId, "failed", JSON.stringify({ operationId: operation.operationId, error: errorSummary }), errorSummary);
-      if (finished) {
-        await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
-          operationId: operation.operationId,
-          serverId: operation.serverId,
-          rollback: "not_attempted",
-        });
-      }
-      return finished;
-    }
-    clearInterval(heartbeat);
-    if (outcome.status === "succeeded") {
-      const finished = await this.repository.finishOperation(operation.id, workerId, "succeeded", outcome.result, null);
-      if (finished) {
-        await this.repository.addAudit(operation.approvedBy ?? null, "operation.succeeded", "operation", operation.id, outcome.audit);
-      }
-      return finished;
-    }
-    if (outcome.retryable && operation.attempts < operation.maxAttempts) {
-      const delay = Math.min(config.operationRetryBackoffMs * 2 ** Math.max(0, operation.attempts - 1), config.operationMaxRetryBackoffMs);
-      const nextAttemptAt = new Date(now.getTime() + delay);
-      const requeued = await this.repository.requeueOperation(operation.id, workerId, nextAttemptAt, outcome.errorSummary);
-      if (requeued) {
-        await this.repository.addAudit(operation.approvedBy ?? null, "operation.retry.scheduled", "operation", operation.id, {
-          operationId: operation.operationId,
-          serverId: operation.serverId,
-          attempts: operation.attempts,
-          maxAttempts: operation.maxAttempts,
-          nextAttemptAt: nextAttemptAt.toISOString(),
-        });
-      }
-      return requeued;
-    }
-    const finished = await this.repository.finishOperation(operation.id, workerId, "failed", outcome.result, outcome.errorSummary);
-    if (finished) {
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, outcome.audit);
-    }
-    return finished;
+    return this.operationQueue.processNext(workerId, (operation) => this.executeClaimedOperation(operation), now);
   }
 
   private async executeClaimedOperation(operation: OperationRequest): Promise<OperationExecutionOutcome> {

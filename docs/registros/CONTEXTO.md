@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: invariantes de cola y lease en module propio (refactor de arquitectura, candidato 4)
+
+### Objetivo
+
+Concentrar en un module las invariantes de cola y lease (reclamo FIFO, un `running` por servidor, ownership del lease, heartbeat, recuperación de leases vencidos, backoff, agotamiento de intentos, transiciones y auditoría de cola), dejando la persistencia reducida a primitivas transaccionales.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- Nuevo module: `backend/src/operations/queue.ts` (`OperationQueue`, `OperationQueueStorage`, `OperationQueueTransaction`, `OperationQueueRecord`, `OperationExecutionOutcome`, constantes de error de lease y política de reintentos).
+- `backend/src/services/infrastructure-service.ts`: `processNextQueuedOperation` delega en `OperationQueue.processNext`; se eliminaron del servicio el heartbeat, la cadencia de recuperación, el cálculo de backoff y las transiciones/auditorías de cola.
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: `InfrastructureRepository` extiende `OperationQueueStorage`; el repositorio Prisma solo implementa `transaction`/`claimTransaction` y las primitivas `findClaimCandidates`, `tryLockServer`, `hasRunningOperation`, `updateOperation` y `findStaleRunning` (sin reglas de negocio, textos de error ni decisiones de reintento).
+- `backend/test/helpers/operation-queue-storage.mjs`: storage fake mínimo con transacciones serializadas para pruebas.
+- `backend/test/operations-queue-module.test.mjs`: pruebas directas del module (FIFO, bloqueo por servidor, ownership de lease, heartbeat, backoff, agotamiento, recuperación y auditoría).
+- `backend/test/operations-queue.test.mjs`, `backend/test/operations-timeout.test.mjs` y `backend/test/operations.test.mjs`: usan el storage fake en lugar de duplicar máquinas de estado.
+- `backend/test/operations-queue-postgres.test.mjs`: contrato opcional contra PostgreSQL real con `TEST_DATABASE_URL` (crea y limpia sus propios registros).
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 107 pruebas totales, 102 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- `node --test backend/test/operations-queue-postgres.test.mjs` con `TEST_DATABASE_URL=postgresql://infraops@localhost:5432/infraops`: aprobado contra PostgreSQL real.
+- `node --test backend/test/operations-queue-module.test.mjs`: 5 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: capabilities expuestas declaradas una sola vez (refactor de arquitectura, candidato 5)
 
 ### Objetivo
