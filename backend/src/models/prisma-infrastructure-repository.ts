@@ -1,17 +1,21 @@
-import bcrypt from "bcryptjs";
 import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/prisma/client.js";
-import type { AuditDetails, AuditEntry, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, ActionStatus, ConnectorType, OsType, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, AuditFilter, FileChangeActor, FileChangeFilter, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
+import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
+import { AUDIT_GENESIS_HASH, computeAuditHash } from "../audit-integrity.js";
 import { prisma } from "./prisma.js";
-import { config } from "../config.js";
-import { can } from "../services/authorization-service.js";
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+function mapPermissionOverrides(raw: unknown): Record<string, boolean> {
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
+    : {};
+}
 
 function mapUser(row: UserRow): User {
-  const overrides = row.permissionOverrides;
-  const permissionOverrides = overrides && typeof overrides === "object" && !Array.isArray(overrides)
-    ? Object.fromEntries(Object.entries(overrides).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
-    : {};
   return {
     id: row.id,
     email: row.email,
@@ -19,7 +23,7 @@ function mapUser(row: UserRow): User {
     role: row.role,
     provider: row.provider,
     allowedServerIds: row.allServersAllowed ? null : row.allowedServerIds,
-    permissionOverrides,
+    permissionOverrides: mapPermissionOverrides(row.permissionOverrides),
   };
 }
 
@@ -28,6 +32,7 @@ function mapServer(row: ServerRow): ServerRecord {
     id: row.id, name: row.name, host: row.host, os: row.os,
     connector: row.connector, port: row.port, location: row.location,
     credentialCiphertext: row.credentialCiphertext, tags: row.tags,
+    fileRoots: row.fileRoots,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -56,32 +61,84 @@ function mapAction(row: Prisma.ActionRequestGetPayload<{ include: typeof actionR
   };
 }
 
+const fileChangeRelations = { server: { select: { name: true } }, requester: { select: { displayName: true } } } satisfies Prisma.FileChangeRequestInclude;
+
+function mapFileChange(row: Prisma.FileChangeRequestGetPayload<{ include: typeof fileChangeRelations }>): FileChangeRequest {
+  return {
+    id: row.id,
+    serverId: row.serverId,
+    serverName: row.server.name,
+    operation: row.operation,
+    paramsJson: JSON.stringify(row.params ?? {}),
+    requestedBy: row.requestedBy,
+    requestedByName: row.requester.displayName,
+    approvedBy: row.approvedBy,
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+    result: row.result,
+  };
+}
+
+function auditWhere(filter: AuditFilter): Prisma.AuditEventWhereInput {
+  const createdAt: Prisma.DateTimeFilter = {};
+  if (filter.from) createdAt.gte = new Date(filter.from);
+  if (filter.to) createdAt.lte = new Date(filter.to);
+  return {
+    ...(filter.eventType ? { eventType: filter.eventType } : {}),
+    ...(filter.targetType ? { targetType: filter.targetType } : {}),
+    ...(filter.targetId ? { targetId: filter.targetId } : {}),
+    ...(filter.from || filter.to ? { createdAt } : {}),
+    ...(filter.actor ? {
+      OR: [
+        ...(isUuid(filter.actor) ? [{ actorId: filter.actor }] : []),
+        { actor: { email: { contains: filter.actor, mode: "insensitive" as const } } },
+        { actor: { displayName: { contains: filter.actor, mode: "insensitive" as const } } },
+      ],
+    } : {}),
+  };
+}
+
+const auditInclude = { actor: { select: { email: true, displayName: true } } } satisfies Prisma.AuditEventInclude;
+
+function mapAuditEntry(row: Prisma.AuditEventGetPayload<{ include: typeof auditInclude }>): AuditEntry {
+  return {
+    id: row.id,
+    eventType: row.eventType,
+    targetType: row.targetType,
+    targetId: row.targetId,
+    details: row.details,
+    createdAt: row.createdAt.toISOString(),
+    email: row.actor?.email ?? null,
+    displayName: row.actor?.displayName ?? null,
+    actorId: row.actorId,
+    chainIndex: row.chainIndex,
+    previousHash: row.previousHash,
+    hash: row.hash,
+  };
+}
+
 export class PrismaInfrastructureRepository implements InfrastructureRepository {
   async getUserById(id: string): Promise<User | null> {
     const row = await prisma.user.findUnique({ where: { id } });
     return row ? mapUser(row) : null;
   }
 
-  async verifyLocalUser(email: string, password: string): Promise<User | null> {
+  async getLocalUserCredentials(email: string): Promise<LocalUserCredentials | null> {
     const row = await prisma.user.findFirst({ where: { provider: "local", email: { equals: email, mode: "insensitive" } } });
-    if (!row?.passwordHash || !(await bcrypt.compare(password, row.passwordHash))) return null;
-    return mapUser(row);
+    return row ? { user: mapUser(row), passwordHash: row.passwordHash } : null;
   }
 
-  async findOrCreateOidcUser(input: { sub: string; email: string; name: string; groups: string[] }): Promise<User> {
-    const email = input.email.trim().toLowerCase();
-    if (!email) throw new Error("El proveedor OIDC no entregó un correo electrónico");
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing && existing.provider !== "oidc") throw new Error("El correo del proveedor SSO ya pertenece a una cuenta local");
-    const groupSet = new Set(input.groups);
-    let role: Role = "reader";
-    if (groupSet.has(config.oidcRootGroup) || config.bootstrapAdminEmails.includes(email)) role = "root";
-    else if (groupSet.has(config.oidcAdminGroup)) role = "admin";
-    else if (groupSet.has(config.oidcOperatorGroup)) role = "operator";
+  async findUserByEmail(email: string): Promise<User | null> {
+    const row = await prisma.user.findUnique({ where: { email } });
+    return row ? mapUser(row) : null;
+  }
+
+  async upsertOidcUser(input: { sub: string; email: string; name: string; role: Role }): Promise<User> {
     const row = await prisma.user.upsert({
       where: { provider_subject: { provider: "oidc", subject: input.sub } },
-      create: { provider: "oidc", subject: input.sub, email, displayName: input.name || email, role },
-      update: { email, displayName: input.name || email, role },
+      create: { provider: "oidc", subject: input.sub, email: input.email, displayName: input.name || input.email, role: input.role },
+      update: { email: input.email, displayName: input.name || input.email, role: input.role },
     });
     return mapUser(row);
   }
@@ -101,6 +158,25 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return row ? mapUser(row) : null;
   }
 
+  async listRolePermissions(): Promise<Array<{ role: Role; overrides: Record<string, boolean> }>> {
+    const rows = await prisma.rolePermission.findMany();
+    return rows.map((row) => ({ role: row.role, overrides: mapPermissionOverrides(row.overrides) }));
+  }
+
+  async getRolePermission(role: Role): Promise<Record<string, boolean> | null> {
+    const row = await prisma.rolePermission.findUnique({ where: { role } });
+    return row ? mapPermissionOverrides(row.overrides) : null;
+  }
+
+  async upsertRolePermission(role: Role, overrides: Record<string, boolean>): Promise<Record<string, boolean>> {
+    const row = await prisma.rolePermission.upsert({
+      where: { role },
+      create: { role, overrides },
+      update: { overrides },
+    });
+    return mapPermissionOverrides(row.overrides);
+  }
+
   async insertServer(input: ServerStorageInput): Promise<PublicServer> {
     const row = await prisma.server.create({ data: input });
     return mapPublicServer(row);
@@ -118,9 +194,9 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return row ? mapServer(row) : null;
   }
 
-  async listServers(user: User): Promise<PublicServer[]> {
+  async listServers(scope: ServerScope): Promise<PublicServer[]> {
     const rows = await prisma.server.findMany({
-      where: user.allowedServerIds === null ? undefined : { id: { in: user.allowedServerIds } },
+      where: scope.allowedServerIds === null ? undefined : { id: { in: scope.allowedServerIds } },
       orderBy: { createdAt: "desc" },
     });
     return rows.map(mapPublicServer);
@@ -139,38 +215,38 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return mapAction(row);
   }
 
-  async listActions(user: User): Promise<ActionRequest[]> {
-    const isElevated = can(user, "actions:approve");
+  async listActions(filter: ActionFilter): Promise<ActionRequest[]> {
     const rows = await prisma.actionRequest.findMany({
-      where: isElevated
-        ? user.allowedServerIds === null ? undefined : { serverId: { in: user.allowedServerIds } }
-        : { requestedBy: user.id, ...(user.allowedServerIds === null ? {} : { serverId: { in: user.allowedServerIds } }) },
+      where: {
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
       include: actionRelations,
       orderBy: { createdAt: "desc" }, take: 100,
     });
     return rows.map(mapAction);
   }
 
-  async getAction(id: string, user: User): Promise<ActionRequest | null> {
+  async getAction(id: string, filter: ActionFilter): Promise<ActionRequest | null> {
     const row = await prisma.actionRequest.findFirst({
       where: {
         id,
-        ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
-        ...(user.allowedServerIds !== null ? { serverId: { in: user.allowedServerIds } } : {}),
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
       },
       include: actionRelations,
     });
     return row ? mapAction(row) : null;
   }
 
-  async decideAction(id: string, approver: User, decision: "approved" | "rejected"): Promise<ActionRequest | null> {
+  async decideAction(id: string, actor: ActionActor, decision: "approved" | "rejected"): Promise<ActionRequest | null> {
     return prisma.$transaction(async (transaction) => {
       const result = await transaction.actionRequest.updateMany({
         where: {
-          id, status: "pending", requestedBy: { not: approver.id },
-          ...(approver.allowedServerIds === null ? {} : { serverId: { in: approver.allowedServerIds } }),
+          id, status: "pending", requestedBy: { not: actor.id },
+          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
         },
-        data: { status: decision, approvedBy: approver.id, ...(decision === "rejected" ? { finishedAt: new Date() } : {}) },
+        data: { status: decision, approvedBy: actor.id, ...(decision === "rejected" ? { finishedAt: new Date() } : {}) },
       });
       if (!result.count) return null;
       const row = await transaction.actionRequest.findUnique({ where: { id }, include: actionRelations });
@@ -182,15 +258,104 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     await prisma.actionRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }
 
-  async addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details: AuditDetails = {}): Promise<void> {
-    await prisma.auditEvent.create({ data: { actorId, eventType, targetType, targetId, details } });
+  async createFileChange(input: { serverId: string; operation: FileChangeOperation; params: Record<string, unknown>; requestedBy: User }): Promise<FileChangeRequest> {
+    const row = await prisma.fileChangeRequest.create({
+      data: { serverId: input.serverId, operation: input.operation, params: input.params as Prisma.InputJsonValue, requestedBy: input.requestedBy.id },
+      include: fileChangeRelations,
+    });
+    return mapFileChange(row);
   }
 
-  async listAudit(limit = 100): Promise<AuditEntry[]> {
-    const rows = await prisma.auditEvent.findMany({
-      include: { actor: { select: { email: true, displayName: true } } }, orderBy: { createdAt: "desc" }, take: limit,
+  async listFileChanges(filter: FileChangeFilter): Promise<FileChangeRequest[]> {
+    const rows = await prisma.fileChangeRequest.findMany({
+      where: {
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
+      include: fileChangeRelations,
+      orderBy: { createdAt: "desc" },
+      take: 100,
     });
-    return rows.map((row) => ({ id: row.id, eventType: row.eventType, targetType: row.targetType, targetId: row.targetId, details: row.details, createdAt: row.createdAt.toISOString(), email: row.actor?.email ?? null, displayName: row.actor?.displayName ?? null }));
+    return rows.map(mapFileChange);
+  }
+
+  async getFileChange(id: string, filter: FileChangeFilter): Promise<FileChangeRequest | null> {
+    const row = await prisma.fileChangeRequest.findFirst({
+      where: {
+        id,
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
+      include: fileChangeRelations,
+    });
+    return row ? mapFileChange(row) : null;
+  }
+
+  async decideFileChange(id: string, actor: FileChangeActor, decision: Extract<FileChangeStatus, "approved" | "rejected">): Promise<FileChangeRequest | null> {
+    return prisma.$transaction(async (transaction) => {
+      const result = await transaction.fileChangeRequest.updateMany({
+        where: {
+          id,
+          status: "pending",
+          requestedBy: { not: actor.id },
+          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
+        },
+        data: { status: decision, approvedBy: actor.id, ...(decision === "rejected" ? { finishedAt: new Date() } : {}) },
+      });
+      if (!result.count) return null;
+      const row = await transaction.fileChangeRequest.findUnique({ where: { id }, include: fileChangeRelations });
+      return row ? mapFileChange(row) : null;
+    });
+  }
+
+  async finishFileChange(id: string, status: Extract<FileChangeStatus, "succeeded" | "failed">, result: string): Promise<void> {
+    await prisma.fileChangeRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
+  }
+
+  async addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details: AuditDetails = {}): Promise<void> {
+    const createdAt = new Date();
+    await prisma.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(74821931)`;
+      const previous = await transaction.auditEvent.findFirst({
+        where: { hash: { not: null } },
+        orderBy: { chainIndex: { sort: "desc", nulls: "last" } },
+        select: { chainIndex: true, hash: true },
+      });
+      const chainIndex = (previous?.chainIndex ?? 0) + 1;
+      const previousHash = previous?.hash ?? AUDIT_GENESIS_HASH;
+      const normalizedTargetType = targetType ?? null;
+      const normalizedTargetId = targetId ?? null;
+      const hash = computeAuditHash({
+        chainIndex,
+        previousHash,
+        actorId,
+        eventType,
+        targetType: normalizedTargetType,
+        targetId: normalizedTargetId,
+        details,
+        createdAt,
+      });
+      await transaction.auditEvent.create({
+        data: {
+          actorId, eventType, targetType: normalizedTargetType, targetId: normalizedTargetId, details, createdAt,
+          chainIndex, previousHash, hash,
+        },
+      });
+    });
+  }
+
+  async listAudit(limit = 100, filter: AuditFilter = {}): Promise<AuditEntry[]> {
+    const rows = await prisma.auditEvent.findMany({
+      where: auditWhere(filter), include: auditInclude, orderBy: { createdAt: "desc" }, take: limit,
+    });
+    return rows.map(mapAuditEntry);
+  }
+
+  async listAuditForExport(filter: AuditFilter = {}, limit = 5000): Promise<AuditEntry[]> {
+    const rows = await prisma.auditEvent.findMany({
+      where: auditWhere(filter), include: auditInclude, orderBy: { createdAt: "asc" }, take: Math.min(Math.max(limit, 1), 50000),
+    });
+    return rows.map(mapAuditEntry);
   }
 
   async createApiToken(userId: string, tokenHash: string, label: string) {
@@ -198,14 +363,14 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return { id: row.id, label: row.label, createdAt: row.createdAt.toISOString() };
   }
 
-  async verifyApiToken(tokenHash: string): Promise<User | null> {
-    const row = await prisma.apiToken.findFirst({
-      where: { tokenHash, ...(config.env === "production" ? { user: { provider: "oidc" } } : {}) },
-      include: { user: true },
-    });
-    if (!row) return null;
-    const result = await prisma.apiToken.updateMany({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
-    return result.count ? mapUser(row.user) : null;
+  async findApiToken(tokenHash: string): Promise<ApiTokenOwner | null> {
+    const row = await prisma.apiToken.findFirst({ where: { tokenHash }, include: { user: true } });
+    return row ? { id: row.id, user: mapUser(row.user) } : null;
+  }
+
+  async touchApiToken(id: string): Promise<boolean> {
+    const result = await prisma.apiToken.updateMany({ where: { id }, data: { lastUsedAt: new Date() } });
+    return result.count > 0;
   }
 
   async listApiTokens(userId: string) {

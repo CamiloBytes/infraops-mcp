@@ -10,6 +10,13 @@ const incomingMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 
+const indicator: Record<string, string> = {
+  connecting: "bg-[#cfa66c]",
+  ready: "bg-[#70d3a8]",
+  closed: "bg-[#879da0]",
+  error: "bg-[#de8a78]",
+};
+
 export function ServerTerminal({ serverId, onClose }: { serverId: string; onClose: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"connecting" | "ready" | "closed" | "error">("connecting");
@@ -84,11 +91,17 @@ export function ServerTerminal({ serverId, onClose }: { serverId: string; onClos
     };
   }, [serverId]);
 
-  return <div className="terminal-shell">
-    <div className="terminal-toolbar flex flex-wrap items-center justify-between gap-3">
-      <div><span className={`terminal-indicator ${status}`} /><strong>Terminal SSH</strong><span role="status">{message}</span></div>
-      <button className="terminal-close" type="button" onClick={onClose}>Cerrar terminal</button>
+  return (
+    <div className="overflow-hidden rounded-xl border border-[#29464b] bg-[#10242b] shadow-[0_12px_28px_rgba(12,37,42,0.12)]">
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 border-b border-[#315058] px-4 py-2.5 text-[12px] text-[#dceae6]">
+        <div className="flex items-center gap-2.5">
+          <span className={`size-2 rounded-full ${indicator[status]}`} aria-hidden="true" />
+          <strong className="text-[12px] font-bold">Terminal SSH</strong>
+          <span role="status" className="text-[#a5c1ba]">{message}</span>
+        </div>
+        <button type="button" className="rounded-md border border-[#46626a] px-2.5 py-1 text-[11px] text-[#dceae6] transition hover:bg-[#25434b]" onClick={onClose}>Cerrar terminal</button>
+      </div>
+      <div ref={host} className="h-[min(430px,52vh)] min-h-[240px] px-3.5 py-3" aria-label="Terminal interactiva del servidor" />
     </div>
-    <div ref={host} className="terminal-screen" aria-label="Terminal interactiva del servidor" />
-  </div>;
+  );
 }

@@ -27,6 +27,12 @@ export const serverSchema = z.object({
   if (form.connector === "winrm" && !form.password) context.addIssue({ code: "custom", path: ["password"], message: "WinRM requiere contraseña." });
 });
 
+export type ServerForm = z.infer<typeof serverSchema>;
+export const emptyForm: ServerForm = {
+  name: "", host: "", location: "on_premise", os: "linux", connector: "ssh", port: 22,
+  username: "", password: "", privateKey: "", passphrase: "", hostFingerprint: "", tags: "",
+};
+
 export const cloudConnectionSchema = z.object({
   name: z.string().trim().min(1, "Escribe un nombre.").max(100),
   provider: z.enum(["aws", "azure"]),
@@ -46,3 +52,39 @@ export const cloudConnectionSchema = z.object({
   if (form.authMode === "profile" && !form.profile) context.addIssue({ code: "custom", path: ["profile"], message: "Escribe el perfil AWS." });
   if (form.authMode === "secret" && (!form.tenantId || !form.clientId || !form.clientSecret)) context.addIssue({ code: "custom", path: ["tenantId"], message: "Completa la aplicación Azure." });
 });
+
+export type CloudConnectionFormValues = z.input<typeof cloudConnectionSchema>;
+export type CloudConnectionFormField = Exclude<keyof CloudConnectionFormValues, "provider" | "authMode">;
+
+export const emptyCloudConnectionForm: CloudConnectionFormValues = {
+  name: "", provider: "aws", scopeId: "", regionsText: "", authMode: "keys",
+};
+
+export type ParsedFileRoots = { roots: string[] } | { error: string };
+
+export function parseFileRootsText(text: string, os: "linux" | "windows"): ParsedFileRoots {
+  const entries = text.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
+  if (entries.length > 20) return { error: "Puedes configurar como máximo 20 raíces permitidas." };
+  const roots: string[] = [];
+  for (const entry of entries) {
+    if (entry.length < 2 || entry.length > 256 || /[\u0000-\u001f\u007f]/.test(entry)) {
+      return { error: "Cada ruta debe tener entre 2 y 256 caracteres y no incluir caracteres de control." };
+    }
+    if (os === "linux") {
+      if (!entry.startsWith("/") || entry.split("/").some((segment) => segment === "." || segment === "..")) {
+        return { error: "Usa rutas absolutas de Linux que empiecen por / y no contengan . ni .." };
+      }
+      const normalized = entry.replace(/\/+$/, "");
+      if (!normalized) return { error: "No se permite / como raíz permitida." };
+      roots.push(normalized);
+    } else {
+      if (!/^[A-Za-z]:[\\/]/.test(entry) || entry.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
+        return { error: "Usa rutas absolutas de Windows como C:\\Carpeta y no incluyas . ni .." };
+      }
+      const normalized = entry.replace(/\//g, "\\").replace(/\\+$/, "");
+      if (!/^[A-Za-z]:\\.+$/.test(normalized)) return { error: "No se permite la raíz de una unidad; indica una carpeta." };
+      roots.push(normalized);
+    }
+  }
+  return { roots: [...new Set(roots)] };
+}

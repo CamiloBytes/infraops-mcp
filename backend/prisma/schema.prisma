@@ -52,6 +52,20 @@ enum ActionStatus {
   failed
 }
 
+enum FileChangeOperation {
+  create_folder
+  create_shared_folder
+  set_permissions
+}
+
+enum FileChangeStatus {
+  pending
+  approved
+  rejected
+  succeeded
+  failed
+}
+
 model User {
   id                  String          @id @default(uuid()) @db.Uuid
   provider            AuthProvider
@@ -66,6 +80,8 @@ model User {
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   requestedActions    ActionRequest[] @relation("ActionRequester")
   approvedActions     ActionRequest[] @relation("ActionApprover")
+  fileChangeRequests  FileChangeRequest[] @relation("FileChangeRequester")
+  fileChangeApprovals FileChangeRequest[] @relation("FileChangeApprover")
   apiTokens           ApiToken[]
   auditEvents         AuditEvent[]
   cloudRequests       CloudActionRequest[] @relation("CloudRequester")
@@ -85,8 +101,10 @@ model Server {
   port                Int
   credentialCiphertext String         @map("credential_ciphertext") @db.Text
   tags                String[]        @default([])
+  fileRoots           String[]        @default([]) @map("file_roots")
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   actionRequests      ActionRequest[]
+  fileChangeRequests  FileChangeRequest[]
 
   @@map("servers")
 }
@@ -110,15 +128,37 @@ model ActionRequest {
   @@map("action_requests")
 }
 
+model FileChangeRequest {
+  id          String              @id @default(uuid()) @db.Uuid
+  serverId    String              @map("server_id") @db.Uuid
+  operation   FileChangeOperation
+  params      Json                @default("{}")
+  requestedBy String              @map("requested_by") @db.Uuid
+  approvedBy  String?             @map("approved_by") @db.Uuid
+  status      FileChangeStatus    @default(pending)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt  DateTime?           @map("finished_at") @db.Timestamptz(6)
+  result      String?             @db.Text
+  server      Server              @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  requester   User                @relation("FileChangeRequester", fields: [requestedBy], references: [id])
+  approver    User?               @relation("FileChangeApprover", fields: [approvedBy], references: [id])
+
+  @@index([status, createdAt])
+  @@map("file_change_requests")
+}
+
 model AuditEvent {
-  id         String    @id @default(uuid()) @db.Uuid
-  actorId    String?   @map("actor_id") @db.Uuid
-  eventType  String    @map("event_type")
-  targetType String?   @map("target_type")
-  targetId   String?   @map("target_id")
-  details    Json      @default("{}")
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  actor      User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  id           String    @id @default(uuid()) @db.Uuid
+  actorId      String?   @map("actor_id") @db.Uuid
+  eventType    String    @map("event_type")
+  targetType   String?   @map("target_type")
+  targetId     String?   @map("target_id")
+  details      Json      @default("{}")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  chainIndex   Int?      @unique @map("chain_index")
+  previousHash String?   @map("previous_hash")
+  hash         String?
+  actor        User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
   @@map("audit_events")
@@ -193,4 +233,12 @@ model CloudActionRequest {
 
   @@index([status, createdAt])
   @@map("cloud_action_requests")
+}
+
+model RolePermission {
+  role      UserRole @id
+  overrides Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("role_permissions")
 }

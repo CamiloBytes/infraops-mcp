@@ -3,11 +3,13 @@ import type { CloudAction, CloudConnection, CloudInstance, DiscoveredInstance } 
 import { gql } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
+import { useFeedback } from "../providers/FeedbackProvider";
 
 export const cloudInstanceFields = "id connectionId provider scopeId resourceId name region state os syncedAt";
 export const cloudInventoryQuery = `query { cloudInstances { ${cloudInstanceFields} } }`;
 
 export function useCloudInventory(canDiscover: boolean, feedback: SessionFeedback) {
+  const { confirm } = useFeedback();
   const [revision, refresh] = useRevision();
   const result = useQuery<{ cloudInstances: CloudInstance[] }>(cloudInventoryQuery, true, revision, feedback.onExpired);
   const connections = useQuery<{ cloudConnections: CloudConnection[] }>(
@@ -69,7 +71,12 @@ export function useCloudInventory(canDiscover: boolean, feedback: SessionFeedbac
 
   async function request(instance: CloudInstance, action: CloudAction) {
     const description = action === "stop" && instance.provider === "azure" ? "detener y desasignar" : cloudActionLabel(action);
-    if (!window.confirm(`¿Solicitar ${description} la instancia ${instance.name}? Otra persona deberá aprobarlo.`)) return;
+    const confirmed = await confirm({
+      title: `¿Solicitar ${description} la instancia?`,
+      description: `Instancia: ${instance.name} (${instance.provider.toUpperCase()} · ${instance.region}). Otra persona deberá aprobar la solicitud antes de ejecutarla.`,
+      confirmLabel: "Enviar solicitud",
+    });
+    if (!confirmed) return;
     setBusy(true);
     try {
       await gql(`mutation($instanceId: ID!, $action: ServiceAction!) {

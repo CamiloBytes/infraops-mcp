@@ -1,23 +1,27 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { workspaceRoot } from "./load-env.js";
+import { loadRuntimeConfig } from "./runtime/index.js";
 
-function required(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`Falta configurar ${name}`);
-  return value;
-}
+const runtimeConfig = loadRuntimeConfig();
+const publicUrl = process.env.PUBLIC_URL?.trim() || runtimeConfig.publicUrl || "http://localhost:5173";
+// Instalación guiada por el asistente: crea un administrador local con contraseña.
+// En ese caso se permite login local (y no se exige OIDC) aunque NODE_ENV sea production.
+const wizardLocalAdmin = Boolean(runtimeConfig.admin);
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
+  installed: runtimeConfig.installed,
   port: Number(process.env.PORT ?? 3000),
   bindHost: process.env.BIND_HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1"),
-  databaseUrl: required("DATABASE_URL"),
-  sessionSecret: required("SESSION_SECRET"),
-  credentialKey: process.env.CREDENTIAL_ENCRYPTION_KEY ?? "",
-  publicUrl: process.env.PUBLIC_URL ?? "http://localhost:5173",
-  isHttps: new URL(process.env.PUBLIC_URL ?? "http://localhost:5173").protocol === "https:",
-  localAuthEnabled: process.env.LOCAL_AUTH_ENABLED === "true",
+  get databaseUrl(): string {
+    return process.env.DATABASE_URL?.trim() || runtimeConfig.database.url || "";
+  },
+  sessionSecret: runtimeConfig.secrets.sessionSecret,
+  credentialKey: runtimeConfig.secrets.credentialKey,
+  publicUrl,
+  isHttps: new URL(publicUrl).protocol === "https:",
+  localAuthEnabled: process.env.LOCAL_AUTH_ENABLED === "true" || wizardLocalAdmin,
   localTestPassword: process.env.LOCAL_TEST_PASSWORD ?? "",
   oidcIssuerUrl: process.env.OIDC_ISSUER_URL ?? "",
   oidcClientId: process.env.OIDC_CLIENT_ID ?? "",
@@ -29,9 +33,9 @@ export const config = {
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
-  powershellBin: process.env.POWERSHELL_BIN ?? "pwsh",
-  tlsCertFile: process.env.TLS_CERT_FILE ?? "",
-  tlsKeyFile: process.env.TLS_KEY_FILE ?? "",
+  powershellBin: process.env.POWERSHELL_BIN?.trim() || (process.platform === "win32" ? "powershell.exe" : "pwsh"),
+  tlsCertFile: process.env.TLS_CERT_FILE?.trim() || runtimeConfig.tls.certFile || "",
+  tlsKeyFile: process.env.TLS_KEY_FILE?.trim() || runtimeConfig.tls.keyFile || "",
 };
 
 if (!["http:", "https:"].includes(new URL(config.publicUrl).protocol)) {
@@ -49,7 +53,10 @@ if (publicEndpoint.username || publicEndpoint.password || publicEndpoint.pathnam
 config.publicUrl = publicEndpoint.origin;
 
 const loopback = ["localhost", "127.0.0.1", "::1", "[::1]"];
-if (!config.isHttps && (!loopback.includes(config.bindHost) || !loopback.includes(publicEndpoint.hostname))) {
+// Durante la instalación (aún sin administrador ni datos), se permite HTTP en la red
+// para poder abrir el asistente desde otro equipo. Una vez instalado, HTTP sigue
+// limitado a localhost y se exige HTTPS para acceso remoto.
+if (config.installed && !config.isHttps && (!loopback.includes(config.bindHost) || !loopback.includes(publicEndpoint.hostname))) {
   throw new Error("El modo HTTP está limitado a localhost. Configura HTTPS para otros hosts.");
 }
 
@@ -57,17 +64,24 @@ if (config.sessionSecret.length < 32 || /^replace-(?:with|this)-/.test(config.se
   throw new Error("SESSION_SECRET debe ser un secreto propio de al menos 32 caracteres");
 }
 
+// Si la base es externa debe venir configurada; si es embebida, index.ts la arranca
+// y fija DATABASE_URL antes de cargar el servidor.
+if (config.installed && runtimeConfig.database.mode === "external" && !config.databaseUrl) {
+  throw new Error("La base de datos no está configurada. Completa la instalación.");
+}
+
 if (config.env === "production") {
   if (!config.isHttps) throw new Error("PUBLIC_URL debe usar HTTPS en producción");
-  if (!config.oidcIssuerUrl || !config.oidcClientId || !config.oidcClientSecret) {
+  const hasOidc = Boolean(config.oidcIssuerUrl && config.oidcClientId && config.oidcClientSecret);
+  if (!hasOidc && !wizardLocalAdmin) {
     throw new Error("OIDC_ISSUER_URL, OIDC_CLIENT_ID y OIDC_CLIENT_SECRET son obligatorios en producción");
   }
-  if (!config.oidcIssuerUrl.startsWith("https://")) throw new Error("OIDC_ISSUER_URL debe usar HTTPS en producción");
+  if (config.oidcIssuerUrl && !config.oidcIssuerUrl.startsWith("https://")) throw new Error("OIDC_ISSUER_URL debe usar HTTPS en producción");
   if (!config.tlsCertFile || !config.tlsKeyFile) {
     throw new Error("TLS_CERT_FILE y TLS_KEY_FILE son obligatorios en producción");
   }
   if (!config.credentialKey) throw new Error("CREDENTIAL_ENCRYPTION_KEY es obligatorio en producción");
-  if (config.localAuthEnabled) throw new Error("LOCAL_AUTH_ENABLED debe estar desactivado en producción");
+  if (config.localAuthEnabled && !wizardLocalAdmin) throw new Error("LOCAL_AUTH_ENABLED debe estar desactivado en producción");
 }
 
 export function readTlsMaterial() {

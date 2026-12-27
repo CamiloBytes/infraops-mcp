@@ -2,19 +2,21 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { PrimeReactProvider } from "primereact/api";
+import { MotionConfig } from "motion/react";
 import { App } from "./App";
-import "primeicons/primeicons.css";
-import "primereact/resources/themes/lara-light-teal/theme.css";
-import "primereact/resources/primereact.min.css";
+import { FeedbackProvider } from "./providers/FeedbackProvider";
 import "./styles.css";
-import "./visual-refresh.css";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <PrimeReactProvider>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+    <PrimeReactProvider value={{ unstyled: true }}>
+      <MotionConfig reducedMotion="user">
+        <FeedbackProvider>
+          <BrowserRouter>
+            <App />
+          </BrowserRouter>
+        </FeedbackProvider>
+      </MotionConfig>
     </PrimeReactProvider>
   </React.StrictMode>,
 );

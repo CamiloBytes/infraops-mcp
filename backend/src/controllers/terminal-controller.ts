@@ -6,11 +6,9 @@ import type session from "express-session";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { config } from "../config.js";
-import { createSessionMiddleware } from "../app.js";
-import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { TerminalHandle } from "../interfaces/server-connector.js";
-import { can, canAccessServer } from "../services/authorization-service.js";
-import { InfrastructureService } from "../services/infrastructure-service.js";
+import { createSessionMiddleware } from "../middleware/index.js";
+import type { TerminalHandle } from "../interfaces/index.js";
+import type { InfrastructureService } from "../services/index.js";
 
 const terminalMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input"), data: z.string().min(1).max(4096) }),
@@ -28,7 +26,6 @@ function rejectUpgrade(socket: Duplex, status: number) {
 
 export function attachTerminalGateway(
   server: HttpServer | HttpsServer,
-  repository: InfrastructureRepository,
   infrastructure: InfrastructureService,
   sessionStore: session.Store,
 ) {
@@ -52,12 +49,9 @@ export function attachTerminalGateway(
       await new Promise<void>((resolve, reject) => parser(request as Request, response as unknown as Response, (error?: unknown) => error ? reject(error) : resolve()));
       const userId = (request as Request).session?.userId;
       if (!userId) { rejectUpgrade(socket, 401); return; }
-      const user = await repository.getUserById(userId);
-      if (!user || (config.env === "production" && user.provider !== "oidc")) { rejectUpgrade(socket, 401); return; }
-      if ((user.role !== "root" && user.role !== "admin") || !can(user, "servers:terminal") || !can(user, "servers:read") || !can(user, "servers:connect") || !canAccessServer(user, serverId)) {
-        repository.addAudit(user.id, "server.terminal.denied", "server", serverId, { reason: "permission" }).catch(() => undefined);
-        rejectUpgrade(socket, 403); return;
-      }
+      const authorization = await infrastructure.authorizeTerminalConnection(userId, serverId);
+      if (!authorization.allowed) { rejectUpgrade(socket, authorization.status); return; }
+      const user = authorization.user;
       if ((activeByUser.get(user.id) ?? 0) >= 2) { rejectUpgrade(socket, 403); return; }
       sockets.handleUpgrade(request, socket, head, (websocket) => {
         activeByUser.set(user.id, (activeByUser.get(user.id) ?? 0) + 1);

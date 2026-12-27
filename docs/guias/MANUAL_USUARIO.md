@@ -6,7 +6,7 @@ Para agregar una cuenta cloud mediante formulario, entra como Root o Admin con a
 
 InfraOps permite consultar servidores Linux y Windows, solicitar cambios en sus servicios y aprobarlos con otra persona autorizada. Este manual cubre el acceso al panel, las contraseñas, el inventario, los permisos y la conexión de un cliente de IA.
 
-Para instalar o actualizar la aplicación, consulta el [README](README.md). El estado de la instalación y sus comprobaciones están en [CONTEXTO.md](CONTEXTO.md).
+Para instalar o actualizar la aplicación, consulta el [README](../../README.md). El estado de la instalación y sus comprobaciones están en [CONTEXTO.md](../registros/CONTEXTO.md).
 
 ## Entrar al panel
 
@@ -66,7 +66,7 @@ Para el stack de Docker Compose, ejecuta estos comandos en Bash desde la raíz d
 | Ver los registros | `docker compose --env-file compose.env logs -f app` | Sigue los registros del panel; Ctrl+C cierra solo la vista de registros. |
 | Detener | `docker compose --env-file compose.env down` | Detiene los contenedores y conserva los volúmenes nombrados con datos y secretos. |
 
-Si el puerto 8444 está ocupado, ejecuta `export INFRAOPS_PORT=18443` antes de `up` y usa `https://localhost:18443`. Compose publica el panel y PostgreSQL solo en la interfaz local. Para el flujo separado, consulta [Desarrollo local desde terminales](README.md#desarrollo-local-desde-terminales).
+Si el puerto 8444 está ocupado, ejecuta `export INFRAOPS_PORT=18443` antes de `up` y usa `https://localhost:18443`. Compose publica el panel y PostgreSQL solo en la interfaz local. Para el flujo separado, consulta [Desarrollo local desde terminales](../../README.md#desarrollo-local-desde-terminales).
 
 ### Contraseña de SSO o del servidor remoto
 
@@ -141,8 +141,8 @@ Una solicitud queda pendiente hasta que otra persona con permiso la revise. Un l
 ### Decidir una solicitud
 
 1. Entra con una cuenta autorizada distinta de la solicitante.
-2. Abre **Aprobaciones** y comprueba el servidor, servicio, acción y solicitante.
-3. Pulsa **Aprobar** para ejecutar la operación o **Rechazar** para cerrarla.
+2. Abre **Aprobaciones** y comprueba el servidor, servicio, acción y solicitante. En **Archivos y permisos** aparecen las solicitudes de creación de carpetas, carpetas compartidas y cambios de permisos.
+3. Pulsa **Aprobar** para ejecutar la operación o **Rechazar** para cerrarla. En archivos, la aprobación requiere `servers:files:write` para `create_folder` o `servers:shares:manage` para las demás operaciones.
 4. Revisa el estado y el resultado. Una solicitud aprobada puede terminar como **Fallida** si el host o la cuenta remota impiden la ejecución.
 
 | Estado | Significado |
@@ -157,7 +157,7 @@ Para probar el flujo local, puedes solicitar con `operator@infraops.test` y revi
 
 ## Administrar usuarios y permisos
 
-Los roles iniciales se muestran en la tabla de acceso de este manual. Cada usuario combina su rol con un alcance sobre servidores y, cuando corresponda, excepciones de permisos.
+Los roles iniciales se muestran en la tabla de acceso de este manual. Cada usuario combina su rol con un alcance sobre servidores y, cuando corresponda, excepciones de permisos. Para el detalle del modelo de permisos, las protecciones y los ejemplos, consulta la [guía de permisos](GUIA_PERMISOS.md).
 
 1. Abre **Usuarios y roles** con una cuenta autorizada.
 2. Localiza la persona y revisa su origen, rol y alcance.
@@ -180,9 +180,17 @@ Admin puede gestionar políticas dentro de su alcance. Las políticas de Root, l
 
 El cliente debe confiar en el certificado HTTPS de la instalación. Si no permite configurar un endpoint remoto o un bearer token, consulta las opciones compatibles de ese cliente.
 
-Para OpenCode, usa la [guía de conexión en Bash](README.md#opencode). Te permite comprobar la conexión con un token personal y el certificado público de la instalación.
+Para OpenCode, usa la [guía de conexión en Bash](../../README.md#opencode). Te permite comprobar la conexión con un token personal y el certificado público de la instalación.
 
-La IA puede listar servidores, consultar salud y servicios, solicitar una operación y consultar solicitudes. Las decisiones se toman desde el panel por otra persona autorizada.
+La IA puede listar servidores, consultar salud y servicios, solicitar una operación y consultar solicitudes. Las decisiones se toman desde el panel por otra persona autorizada. Para el catálogo completo de herramientas y casos de uso, consulta la [guía de operaciones MCP](GUIA_MCP_OPERACIONES.md).
+
+Las herramientas de diagnóstico de solo lectura (`servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users` y `servers.network_info`) requieren `servers:diagnostics:read` y alcance sobre el servidor. Funcionan con SSH y WinRM; `servers.list_processes` admite límite (25 por defecto, máximo 100), orden por CPU o memoria y filtro, `servers.tail_log` lee hasta 200 líneas de un servicio systemd, un archivo de log permitido o un registro de eventos de Windows (`Application`, `System` o `Security`) y admite filtros de nivel y fecha, y `servers.search_logs` busca un texto literal en las últimas líneas de esas mismas fuentes. Las operaciones y denegaciones quedan auditadas sin guardar la salida ni secretos.
+
+Las herramientas de archivos y recursos compartidos requieren `servers:files:read` (`servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con ruta). Solo operan dentro de las raíces permitidas del servidor (`fileRoots`), rechazan `..` y enlaces simbólicos fuera de la raíz, limitan el texto a 64 KiB y bloquean archivos sensibles por nombre. `servers.create_folder` requiere `servers:files:write`; `servers.create_shared_folder` y `servers.set_permissions` requieren `servers:shares:manage`. Estas tres últimas crean una solicitud pendiente que otra persona debe aprobar en **Aprobaciones → Archivos y permisos**.
+
+Un administrador con permisos `settings:manage` y `servers:write` puede ajustar las raíces permitidas de los servidores dentro de su alcance desde **Configuración → Carpetas permitidas**, sin volver a introducir credenciales. Dejar la lista vacía restablece las predeterminadas del sistema operativo; los cambios quedan auditados como `server.file_roots.updated`.
+
+Las herramientas de inventario de solo lectura (`servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`) requieren `servers:inventory:read`; `audit.search` requiere `audit:read`; e `infra.overview` devuelve un resumen según los permisos efectivos del usuario.
 
 Las herramientas de administración adicionales están limitadas al protocolo SSH y al alcance de la cuenta:
 

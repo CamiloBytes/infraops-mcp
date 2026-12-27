@@ -1,10 +1,55 @@
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
+import { posix as posixPath, win32 as win32Path } from "node:path";
 import { z } from "zod";
-import { adminCommandIds, type AdminCommandId, type ConnectorRegistry, type RemoteFileSummary, type ServerAdminConnector, type ServerTerminalConnector, type TerminalHandle } from "../interfaces/server-connector.js";
-import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, ConnectionCheck, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
+import {
+  adminCommandIds,
+  allowedLogFiles,
+  allowedWindowsEventLogs,
+  type AdminCommandId,
+  type CertificateInfo,
+  type ConnectorRegistry,
+  type DiskUsageEntry,
+  type FileOperationResult,
+  type FilePermissionInfo,
+  type FirewallRuleInfo,
+  type FolderUsage,
+  type ListeningPort,
+  type LogLevel,
+  type LogSearchQuery,
+  type LogSearchResult,
+  type LogSources,
+  type LogTail,
+  type LogTailQuery,
+  type NetworkConnectionInfo,
+  type NetworkInfo,
+  type PackageInfo,
+  type PackageUpdate,
+  type PortProcessInfo,
+  type ProcessInfo,
+  type ProcessQuery,
+  type RebootStatus,
+  type RemoteDirectoryListing,
+  type RemoteFileSearchResult,
+  type RemoteFileSummary,
+  type RemoteTextFile,
+  type ScheduledTaskInfo,
+  type ServerAdminConnector,
+  type ServerDiagnosticsConnector,
+  type ServerFilesConnector,
+  type ServerInventoryConnector,
+  type ServerTerminalConnector,
+  type SharedFolderInfo,
+  type SystemAccounts,
+  type SystemInfo,
+  type TerminalHandle,
+  type TimeSyncStatus,
+} from "../interfaces/server-connector.js";
+import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
+import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
+import { config } from "../config.js";
+import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -14,6 +59,281 @@ export class ConnectorError extends Error {}
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const allowedReadFileName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export interface TailLogInput {
+  lines?: number;
+  unit?: string;
+  path?: string;
+  logName?: string;
+  level?: LogLevel;
+  since?: string;
+}
+
+export interface AuditExportInput {
+  format?: "jsonl" | "csv";
+  eventType?: string;
+  actor?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+function auditFilterFromSearch(query: z.infer<typeof auditSearchSchema>): AuditFilter {
+  return {
+    ...(query.eventType ? { eventType: query.eventType } : {}),
+    ...(query.actor ? { actor: query.actor } : {}),
+    ...(query.targetType ? { targetType: query.targetType } : {}),
+    ...(query.targetId ? { targetId: query.targetId } : {}),
+    ...(query.from ? { from: query.from } : {}),
+    ...(query.to ? { to: query.to } : {}),
+  };
+}
+
+export interface SearchLogsInput extends TailLogInput {
+  pattern: string;
+  maxMatches?: number;
+}
+
+export interface FileChangeInput {
+  path: string;
+  shareName?: string;
+  owner?: string;
+  group?: string;
+  mode?: string;
+  principal?: string;
+  access?: "read" | "modify" | "full";
+  acl?: Array<{ principal: string; rights: "read" | "modify" | "full"; access: "allow" | "deny" }>;
+  recursive?: boolean;
+}
+
+export interface AuditSearchInput {
+  eventType?: string;
+  actor?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+const diagnosticPortSchema = z.number().int("El puerto debe ser un número entero entre 1 y 65535").min(1, "El puerto debe ser un número entero entre 1 y 65535").max(65535, "El puerto debe ser un número entero entre 1 y 65535");
+const diagnosticProcessSchema = z.object({
+  limit: z.number().int("El límite de procesos debe ser un entero entre 1 y 100").min(1, "El límite de procesos debe ser un entero entre 1 y 100").max(100, "El límite de procesos debe ser un entero entre 1 y 100").optional(),
+  sortBy: z.enum(["cpu", "memory"], "El criterio de orden de procesos debe ser cpu o memory").optional(),
+  filter: z.string().trim().max(100, "El filtro de procesos no es válido").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El filtro de procesos no es válido").optional(),
+}).strict();
+const logLevelSchema = z.enum(["debug", "info", "warning", "error", "critical"], "El nivel de log no es válido");
+const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/, "La fecha debe estar en formato ISO 8601 con zona horaria").refine((value) => !Number.isNaN(Date.parse(value)), "La fecha no es válida");
+const diagnosticLogSchema = z.object({
+  lines: z.number().int("El número de líneas debe ser un entero entre 1 y 200").min(1, "El número de líneas debe ser un entero entre 1 y 200").max(200, "El número de líneas debe ser un entero entre 1 y 200").optional(),
+  unit: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.@:-]{0,127}$/, "La unidad de servicio no es válida").optional(),
+  path: z.string().min(1, "El archivo de log no es válido").max(256, "El archivo de log no es válido").optional(),
+  logName: z.string().min(1, "El registro de eventos no es válido").max(100, "El registro de eventos no es válido").optional(),
+  level: logLevelSchema.optional(),
+  since: isoDateSchema.optional(),
+}).strict();
+const searchLogsSchema = diagnosticLogSchema.extend({
+  pattern: z.string().min(1, "El patrón de búsqueda es obligatorio").max(100, "El patrón de búsqueda es demasiado largo").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El patrón de búsqueda no es válido"),
+  maxMatches: z.number().int("El número de coincidencias debe estar entre 1 y 100").min(1, "El número de coincidencias debe estar entre 1 y 100").max(100, "El número de coincidencias debe estar entre 1 y 100").optional(),
+});
+
+const pathInputSchema = z.string().min(1, "La ruta es obligatoria").max(4096, "La ruta es demasiado larga");
+const fileDirectorySchema = z.object({
+  path: pathInputSchema,
+  limit: z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional(),
+}).strict();
+const fileSearchSchema = z.object({
+  path: pathInputSchema,
+  pattern: z.string().min(1, "El patrón es obligatorio").max(100, "El patrón es demasiado largo").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El patrón no es válido"),
+  limit: z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional(),
+}).strict();
+const aclEntrySchema = z.object({
+  principal: z.string().regex(/^[A-Za-z0-9 ._\\@-]{1,128}$/, "El principal de la ACL no es válido"),
+  rights: z.enum(["read", "modify", "full"], "Los derechos de la ACL no son válidos"),
+  access: z.enum(["allow", "deny"], "El tipo de acceso de la ACL no es válido"),
+}).strict();
+const fileChangeSchema = z.object({
+  path: pathInputSchema,
+  shareName: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/, "El nombre del recurso compartido no es válido").optional(),
+  owner: z.string().regex(/^[A-Za-z0-9 ._\\@-]{1,128}$/, "El propietario no es válido").optional(),
+  group: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/, "El grupo no es válido").optional(),
+  mode: z.string().regex(/^[0-7]{3,4}$/, "El modo debe ser octal de 3 o 4 dígitos").optional(),
+  principal: z.string().regex(/^[A-Za-z0-9 ._\\@-]{1,128}$/, "El principal no es válido").optional(),
+  access: z.enum(["read", "modify", "full"], "El acceso no es válido").optional(),
+  acl: z.array(aclEntrySchema).max(20, "La lista de ACL es demasiado larga").optional(),
+  recursive: z.boolean().optional(),
+}).strict();
+const inventoryLimitSchema = z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional();
+const packageQuerySchema = z.object({
+  filter: z.string().trim().max(100, "El filtro de paquetes no es válido").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El filtro de paquetes no es válido").optional(),
+  limit: inventoryLimitSchema,
+}).strict();
+const auditSearchSchema = z.object({
+  eventType: z.string().trim().min(1, "El tipo de evento no es válido").max(120, "El tipo de evento no es válido").regex(/^[A-Za-z0-9._:-]+$/, "El tipo de evento no es válido").optional(),
+  actor: z.string().trim().min(1, "El actor no es válido").max(200, "El actor no es válido").optional(),
+  targetType: z.string().trim().min(1, "El tipo de objetivo no es válido").max(100, "El tipo de objetivo no es válido").optional(),
+  targetId: z.string().trim().min(1, "El identificador de objetivo no es válido").max(200, "El identificador de objetivo no es válido").optional(),
+  from: isoDateSchema.optional(),
+  to: isoDateSchema.optional(),
+  limit: z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional(),
+}).strict();
+
+const DEFAULT_FILE_ROOTS: Record<"linux" | "windows", string[]> = {
+  linux: ["/var/www", "/srv", "/opt", "/etc/nginx"],
+  windows: ["C:\\inetpub", "C:\\Shares"],
+};
+const sensitiveFileName = /^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)|\.pgpass|\.netrc|.+\.(?:pem|key|p12|pfx|kdbx|jks|keystore))$/i;
+
+function fileChangePermission(operation: FileChangeOperation): string {
+  return operation === "create_folder" ? "servers:files:write" : "servers:shares:manage";
+}
+
+export interface FileRootServerSettings {
+  id: string;
+  name: string;
+  host: string;
+  os: "linux" | "windows";
+  connector: "ssh" | "winrm";
+  fileRoots: string[];
+  effectiveFileRoots: string[];
+  defaultFileRoots: string[];
+  usesDefaults: boolean;
+}
+
+function effectiveFileRoots(server: { os: "linux" | "windows"; fileRoots?: string[] }): string[] {
+  return server.fileRoots?.length ? server.fileRoots : DEFAULT_FILE_ROOTS[server.os];
+}
+
+function fileRootServerSettings(server: Pick<PublicServer, "id" | "name" | "host" | "os" | "connector" | "fileRoots">): FileRootServerSettings {
+  const configured = server.fileRoots ?? [];
+  return {
+    id: server.id,
+    name: server.name,
+    host: server.host,
+    os: server.os,
+    connector: server.connector,
+    fileRoots: configured,
+    effectiveFileRoots: effectiveFileRoots(server),
+    defaultFileRoots: DEFAULT_FILE_ROOTS[server.os],
+    usesDefaults: configured.length === 0,
+  };
+}
+
+function normalizeRemotePath(os: "linux" | "windows", rawPath: string): string {
+  if (typeof rawPath !== "string" || rawPath.length < 1 || rawPath.length > 4096 || /[\u0000-\u001f\u007f]/.test(rawPath)) {
+    throw new ValidationError("La ruta no es válida");
+  }
+  if (os === "linux") {
+    if (!rawPath.startsWith("/")) throw new ValidationError("La ruta debe ser absoluta");
+    if (rawPath.split("/").some((segment) => segment === "." || segment === "..")) throw new ValidationError("La ruta no puede contener . ni ..");
+    const normalized = posixPath.normalize(rawPath).replace(/\/+$/, "");
+    if (!normalized) throw new ValidationError("No se permite operar sobre la raíz del sistema");
+    return normalized;
+  }
+  if (!/^[A-Za-z]:[\\/]/.test(rawPath)) throw new ValidationError("La ruta debe ser una ruta absoluta de Windows");
+  if (rawPath.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) throw new ValidationError("La ruta no puede contener . ni ..");
+  const normalized = win32Path.normalize(rawPath).replace(/\\+$/, "");
+  if (!/^[A-Za-z]:\\[^\\]+/.test(normalized)) throw new ValidationError("No se permite operar sobre la raíz de una unidad");
+  return normalized;
+}
+
+function resolveAllowedRemotePath(server: ServerRecord, rawPath: string, allowRoot: boolean): { root: string; path: string } {
+  const path = normalizeRemotePath(server.os, rawPath);
+  for (const configuredRoot of effectiveFileRoots(server)) {
+    const root = normalizeRemotePath(server.os, configuredRoot);
+    const pathComparable = server.os === "windows" ? path.toLowerCase() : path;
+    const rootComparable = server.os === "windows" ? root.toLowerCase() : root;
+    const separator = server.os === "windows" ? "\\" : "/";
+    const within = pathComparable === rootComparable || pathComparable.startsWith(`${rootComparable}${separator}`);
+    if (!within) continue;
+    if (!allowRoot && pathComparable === rootComparable) throw new ValidationError("La ruta no puede ser la raíz permitida");
+    return { root, path };
+  }
+  throw new ValidationError("La ruta no está dentro de las raíces permitidas del servidor");
+}
+
+function resolveLogSource(server: ServerRecord, query: { unit?: string; path?: string; logName?: string }): { kind: "unit" | "file" | "eventlog"; value: string } {
+  const supplied = [query.unit, query.path, query.logName].filter((value) => value !== undefined).length;
+  if (supplied !== 1) throw new ValidationError("Indica exactamente un origen de log: unit, path o logName");
+  if (server.os === "linux") {
+    if (query.unit !== undefined) return { kind: "unit", value: query.unit };
+    if (query.path !== undefined) {
+      if (!(allowedLogFiles as readonly string[]).includes(query.path)) throw new ValidationError("El archivo de log no está en la lista permitida");
+      return { kind: "file", value: query.path };
+    }
+    throw new ValidationError("En Linux usa unit o path para leer un log");
+  }
+  if (query.logName === undefined) throw new ValidationError("En Windows usa logName para leer un registro de eventos");
+  const canonical = allowedWindowsEventLogs.find((name) => name.toLowerCase() === query.logName?.toLowerCase());
+  if (!canonical) throw new ValidationError("El registro de eventos no está en la lista permitida");
+  return { kind: "eventlog", value: canonical };
+}
+
+function parseDiagnostic<T>(schema: z.ZodType<T>, value: unknown, fallback: string): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new ValidationError(result.error.issues[0]?.message || fallback);
+  return result.data;
+}
+
+function validateFileChangeInput(server: ServerRecord, operation: FileChangeOperation, input: unknown): Record<string, unknown> {
+  const parsed = parseDiagnostic(fileChangeSchema, input ?? {}, "Los parámetros de la operación no son válidos");
+  const resolved = resolveAllowedRemotePath(server, parsed.path, false);
+  if (operation === "create_folder") {
+    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
+      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
+      throw new ValidationError("create_folder solo acepta path");
+    }
+    return { root: resolved.root, path: resolved.path };
+  }
+  if (operation === "create_shared_folder") {
+    if (server.os === "linux") {
+      if (parsed.shareName !== undefined || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
+        throw new ValidationError("shareName, principal, access, acl y recursive solo aplican a Windows");
+      }
+      return {
+        root: resolved.root,
+        path: resolved.path,
+        ...(parsed.owner !== undefined ? { owner: parsed.owner } : {}),
+        ...(parsed.group !== undefined ? { group: parsed.group } : {}),
+        ...(parsed.mode !== undefined ? { mode: parsed.mode } : {}),
+      };
+    }
+    if (parsed.mode !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
+      throw new ValidationError("mode, owner, group, acl y recursive solo aplican a Linux");
+    }
+    if (!parsed.shareName || !parsed.principal) throw new ValidationError("En Windows indica shareName y principal para crear la carpeta compartida");
+    return {
+      root: resolved.root,
+      path: resolved.path,
+      shareName: parsed.shareName,
+      principal: parsed.principal,
+      access: parsed.access ?? "read",
+    };
+  }
+  if (server.os === "linux") {
+    if (parsed.acl?.length) throw new ValidationError("Las ACL solo están disponibles en Windows; usa mode, owner o group");
+    if (!parsed.mode && !parsed.owner && !parsed.group) throw new ValidationError("Indica al menos mode, owner o group");
+    return {
+      root: resolved.root,
+      path: resolved.path,
+      ...(parsed.mode !== undefined ? { mode: parsed.mode } : {}),
+      ...(parsed.owner !== undefined ? { owner: parsed.owner } : {}),
+      ...(parsed.group !== undefined ? { group: parsed.group } : {}),
+      recursive: parsed.recursive === true,
+    };
+  }
+  if (parsed.mode !== undefined || parsed.group !== undefined) throw new ValidationError("mode y group solo aplican a Linux");
+  if (!parsed.owner && !parsed.acl?.length) throw new ValidationError("En Windows indica owner o al menos una entrada acl");
+  return {
+    root: resolved.root,
+    path: resolved.path,
+    ...(parsed.owner !== undefined ? { owner: parsed.owner } : {}),
+    ...(parsed.acl?.length ? { acl: parsed.acl } : {}),
+    recursive: parsed.recursive === true,
+  };
+}
 
 function assertReadFileName(fileName: string): void {
   if (!allowedReadFileName.test(fileName) || fileName === "." || fileName === "..") {
@@ -30,6 +350,33 @@ function encodeUtf8(content: string): Buffer {
 
 function safeCorrelationId(value?: string): string {
   return value && /^[A-Za-z0-9._:-]{1,64}$/.test(value) ? value : randomUUID();
+}
+
+function normalizeFileRoots(value: unknown, os: "linux" | "windows"): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20) throw new ValidationError("La lista de raíces permitidas no es válida");
+  const roots: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.length < 2 || entry.length > 256 || /[\u0000-\u001f\u007f]/.test(entry)) {
+      throw new ValidationError("La ruta de la raíz permitida no es válida");
+    }
+    if (os === "linux") {
+      if (!entry.startsWith("/") || entry.split("/").some((segment) => segment === "." || segment === "..")) {
+        throw new ValidationError("La raíz permitida debe ser una ruta absoluta sin . ni ..");
+      }
+      const normalized = entry.replace(/\/+$/, "");
+      if (!normalized) throw new ValidationError("No se permite / como raíz permitida");
+      roots.push(normalized);
+    } else {
+      if (!/^[A-Za-z]:[\\/]/.test(entry) || entry.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
+        throw new ValidationError("La raíz permitida debe ser una ruta absoluta de Windows sin . ni ..");
+      }
+      const normalized = entry.replace(/\//g, "\\").replace(/\\+$/, "");
+      if (!/^[A-Za-z]:\\.+$/.test(normalized)) throw new ValidationError("No se permite la raíz de una unidad como carpeta permitida");
+      roots.push(normalized);
+    }
+  }
+  return [...new Set(roots)];
 }
 
 function normalizeServerInput(input: ServerRegistrationInput): ServerRegistrationInput {
@@ -60,7 +407,13 @@ function normalizeServerInput(input: ServerRegistrationInput): ServerRegistratio
   if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) {
     throw new ValidationError("El puerto está fuera del rango permitido");
   }
-  return { ...input, name: input.name.trim(), host, tags: (input.tags ?? []).slice(0, 20) };
+  return {
+    ...input,
+    name: input.name.trim(),
+    host,
+    tags: (input.tags ?? []).slice(0, 20),
+    ...(input.fileRoots !== undefined ? { fileRoots: normalizeFileRoots(input.fileRoots, input.os) } : {}),
+  };
 }
 
 export class InfrastructureService {
@@ -126,9 +479,221 @@ export class InfrastructureService {
     }
   }
 
+  private async diagnosticConnector(user: User, serverId: string) {
+    const server = await this.authorizedServer(user, serverId, "servers:diagnostics:read");
+    const connector = this.connectors[server.connector] as ConnectorRegistry["ssh"] & Partial<ServerDiagnosticsConnector>;
+    if (typeof connector.systemInfo !== "function") throw new ConnectorError("El conector no admite operaciones de diagnóstico");
+    return { server, connector: connector as ServerDiagnosticsConnector, credentials: this.credentials(server.credentialCiphertext) };
+  }
+
+  private async runDiagnosticOperation<T>(
+    user: User,
+    serverId: string,
+    operation: string,
+    details: Record<string, string | number | boolean | null>,
+    action: (connector: ServerDiagnosticsConnector, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
+  ): Promise<T> {
+    const startedAt = Date.now();
+    let server: ServerRecord | undefined;
+    try {
+      const diagnostic = await this.diagnosticConnector(user, serverId);
+      server = diagnostic.server;
+      const result = await action(diagnostic.connector, diagnostic.server, diagnostic.credentials);
+      await this.repository.addAudit(user.id, "server.diagnostic.operation", "server", diagnostic.server.id, {
+        operation, outcome: "succeeded", connector: diagnostic.server.connector, durationMs: Date.now() - startedAt, ...details,
+      });
+      return result;
+    } catch (error) {
+      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
+      if (!denied && !(error instanceof ConnectorError)) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`Fallo en diagnóstico (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
+      }
+      await this.repository.addAudit(user.id, denied ? "server.diagnostic.denied" : "server.diagnostic.failed", "server", serverId.slice(0, 128), {
+        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt, ...details,
+      });
+      if (denied || error instanceof ConnectorError) throw error;
+      throw new ConnectorError("No se pudo completar la operación de diagnóstico");
+    }
+  }
+
+  private async filesConnector(user: User, serverId: string, permission: string) {
+    const server = await this.authorizedServer(user, serverId, permission);
+    const connector = this.connectors[server.connector] as ConnectorRegistry["ssh"] & Partial<ServerFilesConnector>;
+    if (typeof connector.listDirectory !== "function") throw new ConnectorError("El conector no admite operaciones de archivos");
+    return { server, connector: connector as ServerFilesConnector, credentials: this.credentials(server.credentialCiphertext) };
+  }
+
+  private async runFilesOperation<T>(
+    user: User,
+    serverId: string,
+    permission: string,
+    operation: string,
+    details: Record<string, string | number | boolean | null>,
+    action: (connector: ServerFilesConnector, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
+  ): Promise<T> {
+    const startedAt = Date.now();
+    let server: ServerRecord | undefined;
+    try {
+      const files = await this.filesConnector(user, serverId, permission);
+      server = files.server;
+      const result = await action(files.connector, files.server, files.credentials);
+      await this.repository.addAudit(user.id, "server.files.operation", "server", files.server.id, {
+        operation, outcome: "succeeded", connector: files.server.connector, durationMs: Date.now() - startedAt, ...details,
+      });
+      return result;
+    } catch (error) {
+      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
+      if (!denied && !(error instanceof ConnectorError)) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`Fallo en archivos (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
+      }
+      await this.repository.addAudit(user.id, denied ? "server.files.denied" : "server.files.failed", "server", serverId.slice(0, 128), {
+        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt, ...details,
+      });
+      if (denied || error instanceof ConnectorError) throw error;
+      throw new ConnectorError("No se pudo completar la operación de archivos");
+    }
+  }
+
+  private async inventoryConnector(user: User, serverId: string) {
+    const server = await this.authorizedServer(user, serverId, "servers:inventory:read");
+    const connector = this.connectors[server.connector] as ConnectorRegistry["ssh"] & Partial<ServerInventoryConnector>;
+    if (typeof connector.listCertificates !== "function") throw new ConnectorError("El conector no admite operaciones de inventario");
+    return { server, connector: connector as ServerInventoryConnector, credentials: this.credentials(server.credentialCiphertext) };
+  }
+
+  private async runInventoryOperation<T>(
+    user: User,
+    serverId: string,
+    operation: string,
+    details: Record<string, string | number | boolean | null>,
+    action: (connector: ServerInventoryConnector, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
+  ): Promise<T> {
+    const startedAt = Date.now();
+    let server: ServerRecord | undefined;
+    try {
+      const inventory = await this.inventoryConnector(user, serverId);
+      server = inventory.server;
+      const result = await action(inventory.connector, inventory.server, inventory.credentials);
+      await this.repository.addAudit(user.id, "server.inventory.operation", "server", inventory.server.id, {
+        operation, outcome: "succeeded", connector: inventory.server.connector, durationMs: Date.now() - startedAt, ...details,
+      });
+      return result;
+    } catch (error) {
+      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
+      if (!denied && !(error instanceof ConnectorError)) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`Fallo en inventario (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
+      }
+      await this.repository.addAudit(user.id, denied ? "server.inventory.denied" : "server.inventory.failed", "server", serverId.slice(0, 128), {
+        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt, ...details,
+      });
+      if (denied || error instanceof ConnectorError) throw error;
+      throw new ConnectorError("No se pudo completar la operación de inventario");
+    }
+  }
+
+  private async requestFileChange(user: User, serverId: string, operation: FileChangeOperation, input: FileChangeInput): Promise<FileChangeRequest> {
+    const permission = fileChangePermission(operation);
+    try {
+      const server = await this.authorizedServer(user, serverId, permission);
+      const params = validateFileChangeInput(server, operation, input);
+      const request = await this.repository.createFileChange({ serverId, operation, params, requestedBy: user });
+      await this.repository.addAudit(user.id, "file.change.requested", "file-change", request.id, {
+        operation, serverId, path: String(params.path ?? "").slice(0, 500),
+      });
+      return request;
+    } catch (error) {
+      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
+      if (denied) {
+        await this.repository.addAudit(user.id, "file.change.denied", "server", serverId.slice(0, 128), { operation, outcome: "denied" });
+      }
+      throw error;
+    }
+  }
+
+  private async executeFileChange(user: User, request: FileChangeRequest, permission: string): Promise<FileOperationResult> {
+    const operation = request.operation;
+    const startedAt = Date.now();
+    let server: ServerRecord | undefined;
+    let pathForAudit = "";
+    try {
+      server = await this.authorizedServer(user, request.serverId, permission);
+      const stored = JSON.parse(request.paramsJson) as Record<string, unknown>;
+      delete stored.root;
+      const params = validateFileChangeInput(server, operation, stored);
+      pathForAudit = String(params.path ?? "").slice(0, 500);
+      const files = await this.filesConnector(user, request.serverId, permission);
+      let result: FileOperationResult;
+      if (operation === "create_folder") {
+        result = await files.connector.createFolder(server, files.credentials, { root: String(params.root), path: String(params.path) });
+      } else if (operation === "create_shared_folder") {
+        result = await files.connector.createSharedFolder(server, files.credentials, {
+          root: String(params.root),
+          path: String(params.path),
+          ...(typeof params.shareName === "string" ? { shareName: params.shareName } : {}),
+          ...(typeof params.owner === "string" ? { owner: params.owner } : {}),
+          ...(typeof params.group === "string" ? { group: params.group } : {}),
+          ...(typeof params.mode === "string" ? { mode: params.mode } : {}),
+          ...(typeof params.principal === "string" ? { principal: params.principal } : {}),
+          ...(params.access === "read" || params.access === "modify" || params.access === "full" ? { access: params.access } : {}),
+        });
+      } else {
+        result = await files.connector.setPermissions(server, files.credentials, {
+          root: String(params.root),
+          path: String(params.path),
+          ...(typeof params.mode === "string" ? { mode: params.mode } : {}),
+          ...(typeof params.owner === "string" ? { owner: params.owner } : {}),
+          ...(typeof params.group === "string" ? { group: params.group } : {}),
+          ...(Array.isArray(params.acl) ? { acl: params.acl as Array<{ principal: string; rights: "read" | "modify" | "full"; access: "allow" | "deny" }> } : {}),
+          recursive: params.recursive === true,
+        });
+      }
+      await this.repository.finishFileChange(request.id, "succeeded", result.summary);
+      await this.repository.addAudit(user.id, "file.change.succeeded", "file-change", request.id, {
+        operation, serverId: request.serverId, path: pathForAudit, durationMs: Date.now() - startedAt,
+      });
+      return result;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo en cambio de archivos (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
+      await this.repository.finishFileChange(request.id, "failed", "No se pudo completar la operación");
+      await this.repository.addAudit(user.id, "file.change.failed", "file-change", request.id, {
+        operation, serverId: request.serverId, path: pathForAudit, durationMs: Date.now() - startedAt, outcome: "failed",
+      });
+      if (error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError || error instanceof ConnectorError) throw error;
+      throw new ConnectorError("No se pudo completar la operación de archivos");
+    }
+  }
+
+  private actionFilter(user: User) {
+    return {
+      allowedServerIds: user.allowedServerIds,
+      ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
+    };
+  }
+
+  private actionActor(user: User) {
+    return { id: user.id, allowedServerIds: user.allowedServerIds };
+  }
+
   async listServers(user: User) {
     this.require(user, "servers:read");
-    return this.repository.listServers(user);
+    return this.repository.listServers({ allowedServerIds: user.allowedServerIds });
+  }
+
+  async listActions(user: User) {
+    return this.repository.listActions(this.actionFilter(user));
+  }
+
+  async getAction(user: User, id: string) {
+    return this.repository.getAction(id, this.actionFilter(user));
+  }
+
+  async listAudit(user: User, limit = 100) {
+    this.require(user, "audit:read");
+    return this.repository.listAudit(Math.min(Math.max(limit, 1), 200));
   }
 
   async registerServer(user: User, input: ServerRegistrationInput) {
@@ -136,20 +701,57 @@ export class InfrastructureService {
     if (user.allowedServerIds !== null) throw new AccessError("El registro de nuevos servidores requiere alcance general");
     const server = normalizeServerInput(input);
     const credentialCiphertext = encryptSecret(JSON.stringify(server.credentials));
-    return this.repository.insertServer({
+    const inserted = await this.repository.insertServer({
       name: server.name, host: server.host, os: server.os, connector: server.connector,
       port: server.port, credentialCiphertext, tags: server.tags ?? [], location: server.location ?? "on_premise",
+      fileRoots: server.fileRoots ?? [],
     });
+    await this.repository.addAudit(user.id, "server.created", "server", inserted.id, { name: inserted.name, host: inserted.host, os: inserted.os });
+    return inserted;
   }
 
   async updateServer(user: User, id: string, input: ServerRegistrationInput) {
     const current = await this.authorizedServer(user, id, "servers:write");
     const server = normalizeServerInput(input);
     const credentialCiphertext = encryptSecret(JSON.stringify(server.credentials));
-    return this.repository.updateServer(id, {
+    const updated = await this.repository.updateServer(id, {
       name: server.name, host: server.host, os: server.os, connector: server.connector,
       port: server.port, credentialCiphertext, tags: server.tags ?? [], location: server.location ?? current.location,
+      fileRoots: server.fileRoots ?? current.fileRoots ?? [],
     });
+    if (!updated) throw new MissingEntityError("Servidor no encontrado");
+    await this.repository.addAudit(user.id, "server.updated", "server", updated.id, { name: updated.name, host: updated.host });
+    return updated;
+  }
+
+  async listFileRootSettings(user: User): Promise<FileRootServerSettings[]> {
+    this.require(user, "servers:write");
+    const servers = await this.repository.listServers({ allowedServerIds: user.allowedServerIds });
+    return servers.map(fileRootServerSettings);
+  }
+
+  async updateServerFileRoots(user: User, id: string, fileRoots: unknown): Promise<FileRootServerSettings> {
+    const current = await this.authorizedServer(user, id, "servers:write");
+    const normalized = normalizeFileRoots(fileRoots, current.os);
+    const updated = await this.repository.updateServer(id, {
+      name: current.name,
+      host: current.host,
+      os: current.os,
+      connector: current.connector,
+      port: current.port,
+      credentialCiphertext: current.credentialCiphertext,
+      tags: current.tags ?? [],
+      location: current.location ?? "on_premise",
+      fileRoots: normalized,
+    });
+    if (!updated) throw new MissingEntityError("Servidor no encontrado");
+    const view = fileRootServerSettings(updated);
+    await this.repository.addAudit(user.id, "server.file_roots.updated", "server", updated.id, {
+      fileRoots: JSON.stringify(normalized),
+      rootCount: normalized.length,
+      usesDefaults: view.usesDefaults,
+    });
+    return view;
   }
 
   async deleteServer(user: User, id: string): Promise<boolean> {
@@ -159,7 +761,9 @@ export class InfrastructureService {
       if (error instanceof MissingEntityError) return false;
       throw error;
     }
-    return this.repository.deleteServer(id);
+    const removed = await this.repository.deleteServer(id);
+    if (removed) await this.repository.addAudit(user.id, "server.deleted", "server", id);
+    return removed;
   }
 
   async checkServerConnection(user: User, id: string): Promise<ConnectionCheck> {
@@ -169,11 +773,23 @@ export class InfrastructureService {
     try {
       await this.connectors[server.connector].checkConnection(server, this.credentials(server.credentialCiphertext));
       result = { connected: true, message: "Conexión confirmada" };
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al comprobar conexión (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       result = { connected: false, message: "No se pudo confirmar la conexión. Revisa la configuración del servidor y las credenciales." };
     }
     await this.repository.addAudit(user.id, "server.connection.checked", "server", server.id, { connected: result.connected });
     return result;
+  }
+
+  async authorizeTerminalConnection(userId: string, serverId: string): Promise<{ allowed: true; user: User } | { allowed: false; status: 401 | 403 }> {
+    const user = await this.repository.getUserById(userId);
+    if (!user || (config.env === "production" && !config.installed && user.provider !== "oidc")) return { allowed: false, status: 401 };
+    if ((user.role !== "root" && user.role !== "admin") || !can(user, "servers:terminal") || !can(user, "servers:read") || !can(user, "servers:connect") || !canAccessServer(user, serverId)) {
+      await this.repository.addAudit(user.id, "server.terminal.denied", "server", serverId, { reason: "permission" });
+      return { allowed: false, status: 403 };
+    }
+    return { allowed: true, user };
   }
 
   async openTerminal(user: User, serverId: string, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
@@ -219,7 +835,9 @@ export class InfrastructureService {
     const server = await this.authorizedServer(user, serverId, "servers:health");
     try {
       return await this.connectors[server.connector].health(server, this.credentials(server.credentialCiphertext));
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al consultar salud (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       throw new ConnectorError("No se pudo consultar la salud del servidor");
     }
   }
@@ -228,9 +846,343 @@ export class InfrastructureService {
     const server = await this.authorizedServer(user, serverId, "services:read");
     try {
       return await this.connectors[server.connector].listServices(server, this.credentials(server.credentialCiphertext));
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al consultar servicios (${server.connector}) con ${server.host}: ${detail.slice(0, 500)}`);
       throw new ConnectorError("No se pudieron consultar los servicios");
     }
+  }
+
+  async systemInfo(user: User, serverId: string): Promise<SystemInfo> {
+    return this.runDiagnosticOperation(user, serverId, "system.info", {}, (connector, server, credentials) => connector.systemInfo(server, credentials));
+  }
+
+  async listeningPorts(user: User, serverId: string): Promise<ListeningPort[]> {
+    return this.runDiagnosticOperation(user, serverId, "ports.listening", {}, (connector, server, credentials) => connector.listeningPorts(server, credentials));
+  }
+
+  async findPort(user: User, serverId: string, port: number): Promise<PortProcessInfo | null> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runDiagnosticOperation(user, serverId, "port.process", details, async (connector, server, credentials) => {
+      const validPort = parseDiagnostic(diagnosticPortSchema, port, "El puerto no es válido");
+      details.port = validPort;
+      return connector.processByPort(server, credentials, validPort);
+    });
+  }
+
+  async listProcesses(user: User, serverId: string, options: ProcessQuery = {}): Promise<ProcessInfo[]> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runDiagnosticOperation(user, serverId, "processes.list", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(diagnosticProcessSchema, options ?? {}, "Los parámetros de procesos no son válidos");
+      details.sortBy = query.sortBy ?? "cpu";
+      details.limit = query.limit ?? 25;
+      details.filterApplied = Boolean(query.filter);
+      return connector.listProcesses(server, credentials, query);
+    });
+  }
+
+  async diskUsage(user: User, serverId: string): Promise<DiskUsageEntry[]> {
+    return this.runDiagnosticOperation(user, serverId, "disk.usage", {}, (connector, server, credentials) => connector.diskUsage(server, credentials));
+  }
+
+  async tailLog(user: User, serverId: string, input: TailLogInput = {}): Promise<LogTail> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runDiagnosticOperation(user, serverId, "logs.tail", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(diagnosticLogSchema, input ?? {}, "Los parámetros del registro no son válidos");
+      const source = resolveLogSource(server, query);
+      const lines = query.lines ?? 50;
+      if (source.kind === "file" && (query.level !== undefined || query.since !== undefined)) {
+        throw new ValidationError("Los filtros level y since solo están disponibles para unit o logName");
+      }
+      const logQuery: LogTailQuery = {
+        ...source,
+        lines,
+        ...(query.level !== undefined ? { level: query.level } : {}),
+        ...(query.since !== undefined ? { since: query.since } : {}),
+      };
+      details.source = `${logQuery.kind}:${logQuery.value}`;
+      details.lines = lines;
+      details.filtered = Boolean(query.level || query.since);
+      return connector.tailLog(server, credentials, logQuery);
+    });
+  }
+
+  async searchLogs(user: User, serverId: string, input: SearchLogsInput): Promise<LogSearchResult> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runDiagnosticOperation(user, serverId, "logs.search", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(searchLogsSchema, input ?? {}, "Los parámetros de búsqueda de logs no son válidos");
+      const source = resolveLogSource(server, query);
+      if (source.kind === "file" && (query.level !== undefined || query.since !== undefined)) {
+        throw new ValidationError("Los filtros level y since solo están disponibles para unit o logName");
+      }
+      const searchQuery: LogSearchQuery = {
+        ...source,
+        pattern: query.pattern,
+        lines: query.lines ?? 500,
+        maxMatches: query.maxMatches ?? 20,
+        ...(query.level !== undefined ? { level: query.level } : {}),
+        ...(query.since !== undefined ? { since: query.since } : {}),
+      };
+      details.source = `${source.kind}:${source.value}`;
+      details.lines = searchQuery.lines ?? 500;
+      details.maxMatches = searchQuery.maxMatches ?? 20;
+      details.patternLength = query.pattern.length;
+      return connector.searchLogs(server, credentials, searchQuery);
+    });
+  }
+
+  async logSources(user: User, serverId: string): Promise<LogSources> {
+    return this.runDiagnosticOperation(user, serverId, "logs.sources", {}, (connector, server, credentials) => connector.logSources(server, credentials));
+  }
+
+  async listDirectory(user: User, serverId: string, input: { path: string; limit?: number }): Promise<RemoteDirectoryListing> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runFilesOperation(user, serverId, "servers:files:read", "files.list", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(fileDirectorySchema, input ?? {}, "Los parámetros del listado no son válidos");
+      const resolved = resolveAllowedRemotePath(server, query.path, true);
+      details.path = resolved.path.slice(0, 500);
+      details.limit = query.limit ?? 100;
+      return connector.listDirectory(server, credentials, { ...resolved, limit: query.limit ?? 100 });
+    });
+  }
+
+  async readTextFile(user: User, serverId: string, input: { path: string }): Promise<RemoteTextFile> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runFilesOperation(user, serverId, "servers:files:read", "files.read", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(z.object({ path: pathInputSchema }).strict(), input ?? {}, "La ruta no es válida");
+      const resolved = resolveAllowedRemotePath(server, query.path, false);
+      const baseName = (server.os === "windows" ? resolved.path.split("\\") : resolved.path.split("/")).pop() ?? resolved.path;
+      if (sensitiveFileName.test(baseName)) throw new ValidationError("El archivo está protegido por su nombre sensible");
+      details.path = resolved.path.slice(0, 500);
+      const file = await connector.readTextFile(server, credentials, { ...resolved, maxBytes: 64 * 1024 });
+      details.bytes = file.size;
+      details.truncated = file.truncated;
+      return file;
+    });
+  }
+
+  async searchFiles(user: User, serverId: string, input: { path: string; pattern: string; limit?: number }): Promise<RemoteFileSearchResult> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runFilesOperation(user, serverId, "servers:files:read", "files.search", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(fileSearchSchema, input ?? {}, "Los parámetros de la búsqueda no son válidos");
+      const resolved = resolveAllowedRemotePath(server, query.path, true);
+      details.path = resolved.path.slice(0, 500);
+      details.patternLength = query.pattern.length;
+      details.limit = query.limit ?? 50;
+      return connector.searchFiles(server, credentials, { ...resolved, pattern: query.pattern, maxResults: query.limit ?? 50 });
+    });
+  }
+
+  async folderUsage(user: User, serverId: string, input: { path: string }): Promise<FolderUsage> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runFilesOperation(user, serverId, "servers:files:read", "files.folder_usage", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(z.object({ path: pathInputSchema }).strict(), input ?? {}, "La ruta no es válida");
+      const resolved = resolveAllowedRemotePath(server, query.path, true);
+      details.path = resolved.path.slice(0, 500);
+      return connector.folderUsage(server, credentials, resolved);
+    });
+  }
+
+  async getPermissions(user: User, serverId: string, input: { path: string }): Promise<FilePermissionInfo> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runFilesOperation(user, serverId, "servers:files:read", "files.permissions", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(z.object({ path: pathInputSchema }).strict(), input ?? {}, "La ruta no es válida");
+      const resolved = resolveAllowedRemotePath(server, query.path, true);
+      details.path = resolved.path.slice(0, 500);
+      return connector.getPermissions(server, credentials, resolved);
+    });
+  }
+
+  async listShares(user: User, serverId: string): Promise<SharedFolderInfo[]> {
+    return this.runFilesOperation(user, serverId, "servers:files:read", "shares.list", {}, (connector, server, credentials) => connector.listShares(server, credentials));
+  }
+
+  async createFolder(user: User, serverId: string, input: { path: string }): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "create_folder", input);
+  }
+
+  async createSharedFolder(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "create_shared_folder", input);
+  }
+
+  async setPermissions(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "set_permissions", input);
+  }
+
+  async listFileChanges(user: User): Promise<FileChangeRequest[]> {
+    const canApproveAny = can(user, "servers:files:write") || can(user, "servers:shares:manage");
+    return this.repository.listFileChanges({
+      allowedServerIds: user.allowedServerIds,
+      ...(canApproveAny ? {} : { requestedBy: user.id }),
+    });
+  }
+
+  async decideFileChange(user: User, id: string, approve: boolean): Promise<FileChangeRequest> {
+    if (!z.uuid().safeParse(id).success) throw new ValidationError("Identificador de solicitud no válido");
+    const current = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
+    if (!current) throw new MissingEntityError("Solicitud no encontrada");
+    if (current.status !== "pending") throw new MissingEntityError("La solicitud ya fue revisada");
+    const permission = fileChangePermission(current.operation);
+    if (!can(user, permission)) throw new AccessError("No tienes permiso para revisar esta solicitud");
+    if (current.requestedBy === user.id) throw new AccessError("Otra persona debe revisar tu solicitud");
+    const decided = await this.repository.decideFileChange(id, { id: user.id, allowedServerIds: user.allowedServerIds }, approve ? "approved" : "rejected");
+    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
+    if (!approve) {
+      await this.repository.addAudit(user.id, "file.change.rejected", "file-change", id, { operation: current.operation, serverId: current.serverId });
+      return decided;
+    }
+    await this.repository.addAudit(user.id, "file.change.approved", "file-change", id, { operation: current.operation, serverId: current.serverId });
+    try {
+      const result = await this.executeFileChange(user, decided, permission);
+      const updated = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
+      return updated ?? { ...decided, status: "succeeded", finishedAt: new Date().toISOString(), result: result.summary };
+    } catch {
+      const failed = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
+      return failed ?? { ...decided, status: "failed", finishedAt: new Date().toISOString(), result: "No se pudo completar la operación" };
+    }
+  }
+
+  async listCertificates(user: User, serverId: string): Promise<CertificateInfo[]> {
+    return this.runInventoryOperation(user, serverId, "certificates.list", {}, (connector, server, credentials) => connector.listCertificates(server, credentials));
+  }
+
+  async listPackages(user: User, serverId: string, input: { filter?: string; limit?: number } = {}): Promise<PackageInfo[]> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runInventoryOperation(user, serverId, "packages.list", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(packageQuerySchema, input ?? {}, "Los parámetros de paquetes no son válidos");
+      const limit = query.limit ?? 100;
+      details.limit = limit;
+      details.filterApplied = Boolean(query.filter);
+      return connector.listPackages(server, credentials, { ...(query.filter ? { filter: query.filter } : {}), limit });
+    });
+  }
+
+  async pendingUpdates(user: User, serverId: string): Promise<PackageUpdate[]> {
+    return this.runInventoryOperation(user, serverId, "packages.updates", {}, (connector, server, credentials) => connector.pendingUpdates(server, credentials));
+  }
+
+  async listFirewallRules(user: User, serverId: string, input: { limit?: number } = {}): Promise<FirewallRuleInfo[]> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runInventoryOperation(user, serverId, "firewall.rules", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(z.object({ limit: inventoryLimitSchema }).strict(), input ?? {}, "El límite no es válido");
+      const limit = query.limit ?? 100;
+      details.limit = limit;
+      return connector.listFirewallRules(server, credentials, limit);
+    });
+  }
+
+  async listScheduledTasks(user: User, serverId: string, input: { limit?: number } = {}): Promise<ScheduledTaskInfo[]> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runInventoryOperation(user, serverId, "scheduled_tasks.list", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(z.object({ limit: inventoryLimitSchema }).strict(), input ?? {}, "El límite no es válido");
+      const limit = query.limit ?? 100;
+      details.limit = limit;
+      return connector.listScheduledTasks(server, credentials, limit);
+    });
+  }
+
+  async rebootRequired(user: User, serverId: string): Promise<RebootStatus> {
+    return this.runInventoryOperation(user, serverId, "system.reboot_required", {}, (connector, server, credentials) => connector.rebootRequired(server, credentials));
+  }
+
+  async timeSync(user: User, serverId: string): Promise<TimeSyncStatus> {
+    return this.runInventoryOperation(user, serverId, "system.time_sync", {}, (connector, server, credentials) => connector.timeSync(server, credentials));
+  }
+
+  async listConnections(user: User, serverId: string, input: { limit?: number } = {}): Promise<NetworkConnectionInfo[]> {
+    const details: Record<string, string | number | boolean | null> = {};
+    return this.runInventoryOperation(user, serverId, "network.connections", details, async (connector, server, credentials) => {
+      const query = parseDiagnostic(z.object({ limit: inventoryLimitSchema }).strict(), input ?? {}, "El límite no es válido");
+      const limit = query.limit ?? 100;
+      details.limit = limit;
+      return connector.listConnections(server, credentials, limit);
+    });
+  }
+
+  async searchAudit(user: User, input: AuditSearchInput = {}) {
+    this.require(user, "audit:read");
+    const query = parseDiagnostic(auditSearchSchema, input ?? {}, "Los filtros de auditoría no son válidos");
+    const limit = query.limit ?? 100;
+    const filter = auditFilterFromSearch(query);
+    const term = query.actor?.toLowerCase();
+    const events = await this.repository.listAudit(limit, filter);
+    const filtered = events.filter((event) => {
+      if (query.eventType && event.eventType !== query.eventType) return false;
+      if (query.targetType && event.targetType !== query.targetType) return false;
+      if (query.targetId && event.targetId !== query.targetId) return false;
+      if (term && !`${event.email ?? ""} ${event.displayName ?? ""} ${event.id}`.toLowerCase().includes(term)) return false;
+      const time = Date.parse(event.createdAt);
+      if (query.from && time < Date.parse(query.from)) return false;
+      if (query.to && time > Date.parse(query.to)) return false;
+      return true;
+    }).slice(0, limit);
+    await this.repository.addAudit(user.id, "audit.searched", "audit", undefined, {
+      limit,
+      filtered: Boolean(query.eventType || query.actor || query.targetType || query.targetId || query.from || query.to),
+    });
+    return filtered.map(({ details, ...event }) => ({ ...event, detailsJson: JSON.stringify(details ?? {}) }));
+  }
+
+  async exportAudit(user: User, input: AuditExportInput = {}) {
+    this.require(user, "audit:read");
+    const format = input.format ?? "jsonl";
+    const limit = Math.min(Math.max(input.limit ?? 1000, 1), 5000);
+    const filter: AuditFilter = {
+      ...(input.eventType ? { eventType: input.eventType } : {}),
+      ...(input.actor ? { actor: input.actor } : {}),
+      ...(input.targetType ? { targetType: input.targetType } : {}),
+      ...(input.targetId ? { targetId: input.targetId } : {}),
+      ...(input.from ? { from: input.from } : {}),
+      ...(input.to ? { to: input.to } : {}),
+    };
+    const events = typeof this.repository.listAuditForExport === "function"
+      ? await this.repository.listAuditForExport(filter, limit)
+      : (await this.repository.listAudit(limit, filter)).slice().reverse();
+    await this.repository.addAudit(user.id, "audit.exported", "audit", undefined, {
+      format,
+      limit,
+      filtered: Boolean(input.eventType || input.actor || input.targetType || input.targetId || input.from || input.to),
+      exported: events.length,
+    });
+    return { format, events, truncated: events.length >= limit };
+  }
+
+  async verifyAudit(user: User): Promise<AuditVerification> {
+    this.require(user, "audit:read");
+    const events = typeof this.repository.listAuditForExport === "function"
+      ? await this.repository.listAuditForExport({}, 50000)
+      : (await this.repository.listAudit(50000)).slice().reverse();
+    const result = verifyAuditChainEntries(events);
+    await this.repository.addAudit(user.id, "audit.chain.verified", "audit", undefined, {
+      valid: result.valid,
+      checked: result.checked,
+      brokenAt: result.brokenAt,
+      reason: result.reason,
+    });
+    return result;
+  }
+
+  async overview(user: User) {
+    const servers = can(user, "servers:read") ? await this.repository.listServers({ allowedServerIds: user.allowedServerIds }) : null;
+    const actions = await this.repository.listActions(this.actionFilter(user));
+    return {
+      generatedAt: new Date().toISOString(),
+      servers,
+      actions,
+      counts: {
+        servers: servers?.length ?? null,
+        actions: actions.length,
+        pendingActions: actions.filter((action) => action.status === "pending").length,
+      },
+    };
+  }
+
+  async listSystemUsers(user: User, serverId: string): Promise<SystemAccounts> {
+    return this.runDiagnosticOperation(user, serverId, "system.users", {}, (connector, server, credentials) => connector.systemUsers(server, credentials));
+  }
+
+  async networkInfo(user: User, serverId: string): Promise<NetworkInfo> {
+    return this.runDiagnosticOperation(user, serverId, "network.info", {}, (connector, server, credentials) => connector.networkInfo(server, credentials));
   }
 
   async listServerFiles(user: User, serverId: string, correlationId?: string): Promise<RemoteFileSummary[]> {
@@ -299,22 +1251,26 @@ export class InfrastructureService {
     }, correlationId);
   }
 
-  async requestServiceAction(user: User, serverId: string, serviceName: string, action: ServiceAction) {
+  async requestServiceAction(user: User, serverId: string, serviceName: string, action: ServiceAction, auditEventType = "action.requested") {
     await this.authorizedServer(user, serverId, "actions:request");
     if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new ValidationError("El nombre del servicio no es válido");
     if (!["start", "stop", "restart"].includes(action)) throw new ValidationError("La acción no está permitida");
-    return this.repository.createAction({ serverId, serviceName, action, requestedBy: user });
+    const pending = await this.repository.createAction({ serverId, serviceName, action, requestedBy: user });
+    await this.repository.addAudit(user.id, auditEventType, "action", pending.id, { serverId, serviceName, action });
+    return pending;
   }
 
   async approveAction(user: User, actionId: string) {
     this.require(user, "actions:approve");
-    const action = await this.repository.getAction(actionId, user);
+    const action = await this.repository.getAction(actionId, this.actionFilter(user));
     if (!action || action.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (!canApproveOwnAction(user, action.requestedBy)) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    const decided = await this.repository.decideAction(actionId, user, "approved");
+    const decided = await this.repository.decideAction(actionId, this.actionActor(user), "approved");
     if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
     await this.executeApprovedAction(decided);
-    return this.repository.getAction(actionId, user);
+    const result = await this.repository.getAction(actionId, this.actionFilter(user));
+    await this.repository.addAudit(user.id, "action.approved", "action", actionId, { status: result?.status ?? null });
+    return result;
   }
 
   private async executeApprovedAction(action: ActionRequest): Promise<void> {
@@ -331,11 +1287,12 @@ export class InfrastructureService {
 
   async rejectAction(user: User, actionId: string) {
     this.require(user, "actions:approve");
-    const action = await this.repository.getAction(actionId, user);
+    const action = await this.repository.getAction(actionId, this.actionFilter(user));
     if (!action || action.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (!canApproveOwnAction(user, action.requestedBy)) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    const rejected = await this.repository.decideAction(actionId, user, "rejected");
+    const rejected = await this.repository.decideAction(actionId, this.actionActor(user), "rejected");
     if (!rejected) throw new MissingEntityError("La solicitud ya fue revisada");
+    await this.repository.addAudit(user.id, "action.rejected", "action", actionId);
     return rejected;
   }
 }

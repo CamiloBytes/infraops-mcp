@@ -66,7 +66,9 @@ export class CloudConnectionService {
     let profile;
     try { profile = parseCloudProfiles(JSON.stringify([raw]))[0]!; }
     catch { throw new ValidationError("Revisa la cuenta/suscripción, regiones y campos de autenticación. Azure CLI solo se admite en desarrollo y pruebas."); }
-    await this.repository.create({ id, profileCiphertext: encryptSecret(JSON.stringify(profile)) }, user.id);
+    await this.repository.create({ id, profileCiphertext: encryptSecret(JSON.stringify(profile)) }, user.id, {
+      eventType: "cloud.connection.created", targetType: "cloud-connection",
+    });
     return createCloudProvider(profile).connection;
   }
 }

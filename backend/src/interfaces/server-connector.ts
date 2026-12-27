@@ -20,11 +20,347 @@ export interface RemoteFileSummary {
   modifiedAt: string;
 }
 
+export interface SystemInfo {
+  hostname: string;
+  os: string;
+  kernel: string;
+  architecture: string;
+  uptime: string;
+  loadAverage: string;
+  cpuCount: number | null;
+  memory: string;
+}
+
+export interface ListeningPort {
+  protocol: "tcp";
+  address: string;
+  port: number;
+  process: string | null;
+  pid: number | null;
+}
+
+export interface PortProcessInfo {
+  port: number;
+  protocol: "tcp";
+  address: string;
+  process: string | null;
+  pid: number | null;
+  user: string | null;
+  command: string | null;
+  workingDirectory: string | null;
+}
+
+export interface ProcessInfo {
+  user: string | null;
+  pid: number;
+  cpuPercent: number | null;
+  memoryPercent: number | null;
+  memoryMb: number | null;
+  name: string;
+  command: string | null;
+}
+
+export type ProcessSort = "cpu" | "memory";
+
+export interface ProcessQuery {
+  limit?: number;
+  sortBy?: ProcessSort;
+  filter?: string;
+}
+
+export interface DiskUsageEntry {
+  filesystem: string;
+  mountPoint: string;
+  size: string;
+  used: string;
+  available: string;
+  usePercent: string;
+}
+
+export interface SystemUser {
+  username: string;
+  uid: number | null;
+  home: string | null;
+  shell: string | null;
+  enabled: boolean | null;
+  description: string | null;
+}
+
+export interface SystemGroup {
+  name: string;
+  gid: number | null;
+}
+
+export interface SystemAccounts {
+  users: SystemUser[];
+  groups: SystemGroup[];
+}
+
+export interface NetworkInterfaceInfo {
+  name: string;
+  family: "ipv4" | "ipv6";
+  address: string;
+}
+
+export interface NetworkInfo {
+  interfaces: NetworkInterfaceInfo[];
+  routes: string[];
+  dnsServers: string[];
+}
+
+export type LogSourceKind = "unit" | "file" | "eventlog";
+export type LogLevel = "debug" | "info" | "warning" | "error" | "critical";
+
+export interface LogTailQuery {
+  kind: LogSourceKind;
+  value: string;
+  lines?: number;
+  level?: LogLevel;
+  since?: string;
+}
+
+export interface LogTail {
+  source: string;
+  lines: string[];
+}
+
+export interface LogSearchQuery {
+  kind: LogSourceKind;
+  value: string;
+  pattern: string;
+  lines?: number;
+  maxMatches?: number;
+  level?: LogLevel;
+  since?: string;
+}
+
+export interface LogSearchMatch {
+  line: number;
+  text: string;
+}
+
+export interface LogSearchResult {
+  source: string;
+  pattern: string;
+  matches: LogSearchMatch[];
+  truncated: boolean;
+}
+
+export interface LogSources {
+  files: string[];
+  units: string[];
+  eventLogs: string[];
+}
+
+export interface RemotePathRequest {
+  root: string;
+  path: string;
+}
+
+export interface RemoteDirectoryEntry {
+  name: string;
+  type: "file" | "directory" | "symlink" | "other";
+  size: number | null;
+  modifiedAt: string | null;
+}
+
+export interface RemoteDirectoryListing {
+  path: string;
+  entries: RemoteDirectoryEntry[];
+  truncated: boolean;
+}
+
+export interface RemoteTextFile {
+  path: string;
+  size: number;
+  content: string;
+  truncated: boolean;
+}
+
+export interface RemoteFileSearchRequest extends RemotePathRequest {
+  pattern: string;
+  maxResults: number;
+}
+
+export interface RemoteFileMatch {
+  path: string;
+  name: string;
+  type: "file" | "directory" | "symlink" | "other";
+  size: number | null;
+  modifiedAt: string | null;
+}
+
+export interface RemoteFileSearchResult {
+  root: string;
+  pattern: string;
+  matches: RemoteFileMatch[];
+  scanned: number;
+  truncated: boolean;
+}
+
+export interface FolderUsage {
+  path: string;
+  bytes: number;
+  humanSize: string;
+}
+
+export interface FilePermissionInfo {
+  path: string;
+  owner: string | null;
+  group: string | null;
+  mode: string | null;
+  acl: string[];
+}
+
+export interface SharedFolderInfo {
+  name: string;
+  path: string | null;
+  description: string | null;
+  permissions: string[];
+}
+
+export type CreateFolderRequest = RemotePathRequest;
+
+export interface CreateSharedFolderRequest extends RemotePathRequest {
+  shareName?: string;
+  owner?: string;
+  group?: string;
+  mode?: string;
+  principal?: string;
+  access?: "read" | "modify" | "full";
+}
+
+export interface PermissionAclEntry {
+  principal: string;
+  rights: "read" | "modify" | "full";
+  access: "allow" | "deny";
+}
+
+export interface SetPermissionsRequest extends RemotePathRequest {
+  mode?: string;
+  owner?: string;
+  group?: string;
+  acl?: PermissionAclEntry[];
+  recursive?: boolean;
+}
+
+export interface FileOperationResult {
+  path: string;
+  summary: string;
+}
+
+export interface CertificateInfo {
+  subject: string;
+  issuer: string | null;
+  validFrom: string | null;
+  validTo: string;
+  daysRemaining: number | null;
+  source: string;
+  serialNumber: string | null;
+}
+
+export interface PackageInfo {
+  name: string;
+  version: string;
+}
+
+export interface PackageUpdate {
+  name: string;
+  currentVersion: string | null;
+  availableVersion: string | null;
+}
+
+export interface FirewallRuleInfo {
+  name: string;
+  action: string | null;
+  details: string;
+}
+
+export interface ScheduledTaskInfo {
+  name: string;
+  schedule: string | null;
+  nextRun: string | null;
+  state: string | null;
+  source: string | null;
+}
+
+export interface RebootStatus {
+  required: boolean;
+  reasons: string[];
+}
+
+export interface TimeSyncStatus {
+  synchronized: boolean | null;
+  configured: boolean | null;
+  timezone: string | null;
+  detail: string | null;
+}
+
+export interface NetworkConnectionInfo {
+  protocol: string;
+  localAddress: string;
+  localPort: number | null;
+  remoteAddress: string | null;
+  remotePort: number | null;
+  state: string;
+  process: string | null;
+  pid: number | null;
+}
+
+export const allowedLogFiles = [
+  "/var/log/syslog",
+  "/var/log/messages",
+  "/var/log/auth.log",
+  "/var/log/secure",
+  "/var/log/nginx/access.log",
+  "/var/log/nginx/error.log",
+  "/var/log/apache2/access.log",
+  "/var/log/apache2/error.log",
+] as const;
+
+export const allowedWindowsEventLogs = ["Application", "System", "Security"] as const;
+
 export interface ServerConnector {
   checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void>;
   health(server: ServerRecord, credentials: ServerCredentials): Promise<HealthSnapshot>;
   listServices(server: ServerRecord, credentials: ServerCredentials): Promise<ServiceInfo[]>;
   changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string>;
+}
+
+export interface ServerDiagnosticsConnector {
+  systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo>;
+  listeningPorts(server: ServerRecord, credentials: ServerCredentials): Promise<ListeningPort[]>;
+  processByPort(server: ServerRecord, credentials: ServerCredentials, port: number): Promise<PortProcessInfo | null>;
+  listProcesses(server: ServerRecord, credentials: ServerCredentials, options?: ProcessQuery): Promise<ProcessInfo[]>;
+  diskUsage(server: ServerRecord, credentials: ServerCredentials): Promise<DiskUsageEntry[]>;
+  tailLog(server: ServerRecord, credentials: ServerCredentials, query: LogTailQuery): Promise<LogTail>;
+  searchLogs(server: ServerRecord, credentials: ServerCredentials, query: LogSearchQuery): Promise<LogSearchResult>;
+  logSources(server: ServerRecord, credentials: ServerCredentials): Promise<LogSources>;
+  systemUsers(server: ServerRecord, credentials: ServerCredentials): Promise<SystemAccounts>;
+  networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo>;
+}
+
+export interface ServerFilesConnector {
+  listDirectory(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { limit: number }): Promise<RemoteDirectoryListing>;
+  readTextFile(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { maxBytes: number }): Promise<RemoteTextFile>;
+  searchFiles(server: ServerRecord, credentials: ServerCredentials, request: RemoteFileSearchRequest): Promise<RemoteFileSearchResult>;
+  folderUsage(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FolderUsage>;
+  getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo>;
+  listShares(server: ServerRecord, credentials: ServerCredentials): Promise<SharedFolderInfo[]>;
+  createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult>;
+  createSharedFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateSharedFolderRequest): Promise<FileOperationResult>;
+  setPermissions(server: ServerRecord, credentials: ServerCredentials, request: SetPermissionsRequest): Promise<FileOperationResult>;
+}
+
+export interface ServerInventoryConnector {
+  listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
+  listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
+  pendingUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<PackageUpdate[]>;
+  listFirewallRules(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<FirewallRuleInfo[]>;
+  listScheduledTasks(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<ScheduledTaskInfo[]>;
+  rebootRequired(server: ServerRecord, credentials: ServerCredentials): Promise<RebootStatus>;
+  timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus>;
+  listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]>;
 }
 
 export interface ServerAdminConnector {

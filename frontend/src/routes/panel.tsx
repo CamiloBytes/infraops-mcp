@@ -1,22 +1,14 @@
 import { useEffect } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import type { AuditEvent, CloudInstance } from "@infraops/contracts";
-import { useApprovals } from "../hooks/useApprovals";
-import { useInventory } from "../hooks/useInventory";
-import { useMcpAccess } from "../hooks/useMcpAccess";
-import { useQuery } from "../hooks/useQuery";
-import { useRevision } from "../hooks/useRevision";
-import { useUserPolicies } from "../hooks/useUserPolicies";
-import { EmptyState } from "../molecules/EmptyState";
-import { QueryPage } from "../molecules/QueryPage";
-import { RequestError } from "../molecules/RequestError";
-import { ServerFormModal } from "../organisms/ServerFormModal";
+import { useApprovals, useInventory, useMcpAccess, useQuery, useReadiness, useRevision, useUserPolicies, cloudInventoryQuery } from "../hooks";
+import { EmptyState, QueryPage, RequestError } from "../molecules";
+import { ServerFormModal, CloudRequests } from "../organisms";
 import { usePanel } from "../pages/Dashboard";
 import { AccessPage, ActionsPage, AuditPage, OverviewPage, ServersPage, UsersPage } from "../pages/DashboardPages";
 import { ServerDetailsPage } from "../pages/ServerDetailsPage";
 import { can } from "../permissions";
-import { CloudRequests } from "../organisms/CloudRequests";
-import { cloudInventoryQuery } from "../hooks/useCloudInventory";
+import { Button } from "../atoms";
 
 type Inventory = ReturnType<typeof useInventory>;
 type InventoryContext = ReturnType<typeof usePanel> & { inventory: Inventory };
@@ -89,8 +81,9 @@ export function ApprovalsRoute() {
   const { user, feedback } = usePanel();
   const approvals = useApprovals(true, feedback);
   return <><QueryPage result={approvals.result} retry={approvals.refresh}>
-    {({ actions }) => <ActionsPage actions={actions} pending={actions.filter((action) => action.status === "pending").length}
-      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} />}
+    {({ actions, fileChanges }) => <ActionsPage actions={actions} fileChanges={fileChanges}
+      pending={actions.filter((action) => action.status === "pending").length}
+      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} decideFileChange={approvals.decideFileChange} />}
   </QueryPage><CloudRequests user={user} feedback={feedback} /></>;
 }
 
@@ -126,19 +119,28 @@ export function AuditRoute() {
 export function AccessRoute() {
   const { feedback } = usePanel();
   const access = useMcpAccess(true, feedback);
+  const readiness = useReadiness();
+  const tokenStatus = access.result.status === "ready" ? "ready" : access.result.status === "error" ? "error" : "loading";
   return <>
-    <QueryPage result={access.result} retry={access.refresh}>
-      {({ apiTokens }) => <AccessPage tokens={apiTokens} copy={access.copy} createToken={access.create} revokeToken={access.revoke} />}
-    </QueryPage>
-    {access.token && <div className="modal-backdrop">
-      <section className="modal token-modal">
-        <div className="modal-header">
-          <div><span className="eyebrow">TOKEN MCP</span><h2>Token creado</h2></div>
-          <button className="icon-button" onClick={access.closeToken}>×</button>
+    <AccessPage
+      tokens={access.result.status === "ready" ? access.result.data.apiTokens : []}
+      tokenStatus={tokenStatus}
+      tokenError={access.result.status === "error" ? access.result.error : undefined}
+      retryTokens={access.refresh}
+      copy={access.copy}
+      createToken={access.create}
+      revokeToken={access.revoke}
+      readiness={readiness}
+    />
+    {access.token && <div className="fixed inset-0 z-30 grid place-items-center overflow-auto bg-[rgba(13,33,36,0.53)] p-3.5 backdrop-blur-sm">
+      <section className="w-[min(570px,100%)] rounded-2xl border border-line bg-paper p-7 shadow-[0_30px_100px_rgba(9,29,34,0.34)]">
+        <div className="mb-4 flex items-center justify-between">
+          <div><span className="text-[10px] font-bold uppercase tracking-widest text-brand">Token MCP</span><h2 className="m-0 font-display text-2xl font-bold text-ink">Token creado</h2></div>
+          <button type="button" className="grid size-9 place-items-center rounded-full bg-bg text-xl text-muted" onClick={access.closeToken} aria-label="Cerrar">×</button>
         </div>
-        <p>Cópialo ahora y guárdalo en un gestor de secretos. InfraOps no volverá a mostrarlo.</p>
-        <div className="token-reveal"><code>{access.token}</code><button className="copy-button" onClick={() => access.copy(access.token)}>Copiar</button></div>
-        <div className="modal-actions"><button className="button primary" onClick={access.closeToken}>Listo</button></div>
+        <p className="text-[13px] leading-relaxed text-muted">Cópialo ahora y guárdalo en un gestor de secretos. InfraOps no volverá a mostrarlo.</p>
+        <div className="flex items-center gap-2 rounded-md border border-line bg-brand-soft px-3 py-2.5"><code className="flex-1 break-all font-mono text-[11px] text-brand">{access.token}</code><button type="button" className="cursor-pointer border-0 bg-transparent text-brand" onClick={() => access.copy(access.token)}>Copiar</button></div>
+        <div className="mt-5 flex justify-end border-t border-line pt-4"><Button variant="primary" onClick={access.closeToken}>Listo</Button></div>
       </section>
     </div>}
   </>;

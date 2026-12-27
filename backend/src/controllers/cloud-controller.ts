@@ -1,5 +1,5 @@
 import type { CloudAction, CloudConnectionInput } from "@infraops/contracts";
-import type { CloudService } from "../services/cloud-service.js";
+import type { CloudService } from "../services/index.js";
 import { currentUser, guardResolver } from "./graphql-controller.js";
 
 export function createCloudResolvers(service: CloudService) {

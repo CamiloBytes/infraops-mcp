@@ -1,9 +1,9 @@
 import type { Request, Response, Router } from "express";
 import { z } from "zod";
-import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import { AuthenticationService } from "../services/authentication-service.js";
-import { requireAuthentication } from "../middleware/authentication.js";
-import { rateLimit } from "../middleware/rate-limit.js";
+import type { InfrastructureRepository } from "../interfaces/index.js";
+import type { AuthenticationService } from "../services/index.js";
+import { getRolePermissionOverrides } from "../services/index.js";
+import { requireAuthentication, rateLimit } from "../middleware/index.js";
 import { config } from "../config.js";
 import type { PublicUser, User } from "../types/domain.js";
 import { safeReturnPath } from "@infraops/contracts";
@@ -11,7 +11,11 @@ import { safeReturnPath } from "@infraops/contracts";
 const localLoginSchema = z.object({ email: z.string().email(), password: z.string().min(1).max(256) });
 
 function publicUser({ permissionOverrides, ...user }: User): PublicUser {
-  return { ...user, permissionOverridesJson: JSON.stringify(permissionOverrides) };
+  return {
+    ...user,
+    permissionOverridesJson: JSON.stringify(permissionOverrides),
+    rolePermissions: getRolePermissionOverrides(user.role),
+  };
 }
 
 export function registerAuthController(router: Router, repository: InfrastructureRepository, auth: AuthenticationService): void {
@@ -37,7 +41,7 @@ export function registerAuthController(router: Router, repository: Infrastructur
       request.session.regenerate((error) => {
         if (error) { response.redirect("/login?auth=error"); return; }
         request.session.userId = user.id;
-        void repository.addAudit(user.id, "auth.sso.login", "user", user.id).catch(() => undefined);
+        void auth.recordSessionEvent(user.id, "auth.sso.login").catch(() => undefined);
         request.session.save((saveError) => response.redirect(saveError ? "/login?auth=error" : safeReturnPath(expected.returnTo)));
       });
     } catch {
@@ -54,7 +58,7 @@ export function registerAuthController(router: Router, repository: Infrastructur
       request.session.regenerate((error) => {
         if (error) { next(error); return; }
         request.session.userId = user.id;
-        void repository.addAudit(user.id, "auth.local.login", "user", user.id).catch(() => undefined);
+        void auth.recordSessionEvent(user.id, "auth.local.login").catch(() => undefined);
         request.session.save((saveError) => {
           if (saveError) next(saveError);
           else response.json({ user: publicUser(user) });
@@ -72,7 +76,7 @@ export function registerAuthController(router: Router, repository: Infrastructur
     request.session.destroy((error) => {
       if (error) { next(error); return; }
       response.clearCookie("infraops.sid", { secure: config.isHttps, httpOnly: true, sameSite: "lax" });
-      if (user) void repository.addAudit(user.id, "auth.logout", "user", user.id).catch(() => undefined);
+      if (user) void auth.recordSessionEvent(user.id, "auth.logout").catch(() => undefined);
       response.status(204).end();
     });
   });

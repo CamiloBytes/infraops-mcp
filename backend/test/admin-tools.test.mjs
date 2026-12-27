@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-process.env.NODE_ENV = "test";
-process.env.CREDENTIAL_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+Object.assign(process.env, {
+  NODE_ENV: "test",
+  LOCAL_AUTH_ENABLED: "true",
+  PUBLIC_URL: "http://localhost:5173",
+  DATABASE_URL: "postgresql://localhost:5432/infraops_test",
+  SESSION_SECRET: randomBytes(32).toString("hex"),
+  CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+});
 
 const { encryptSecret } = await import("../dist/crypto.js");
 const { InfrastructureService, AccessError, ValidationError } = await import("../dist/services/infrastructure-service.js");

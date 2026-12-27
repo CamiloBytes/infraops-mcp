@@ -1,29 +1,80 @@
-import type { ActionRequest, ActionStatus, AuditEvent, ConnectorType, OsType, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 
 export type AuditDetails = Record<string, string | number | boolean | null>;
-export type AuditEntry = Omit<AuditEvent, "detailsJson"> & { details: unknown };
+export type AuditEntry = Omit<AuditEvent, "detailsJson"> & {
+  details: unknown;
+  actorId?: string | null;
+  chainIndex?: number | null;
+  previousHash?: string | null;
+  hash?: string | null;
+};
+
+export interface AuditFilter {
+  eventType?: string;
+  actor?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface ServerScope {
+  allowedServerIds: string[] | null;
+}
+
+export interface ActionFilter extends ServerScope {
+  requestedBy?: string;
+}
+
+export interface ActionActor extends ServerScope {
+  id: string;
+}
+
+export type FileChangeFilter = ActionFilter;
+export type FileChangeActor = ActionActor;
+
+export interface LocalUserCredentials {
+  user: User;
+  passwordHash: string | null;
+}
+
+export interface ApiTokenOwner {
+  id: string;
+  user: User;
+}
 
 export interface InfrastructureRepository {
-  verifyLocalUser(email: string, password: string): Promise<User | null>;
+  getLocalUserCredentials(email: string): Promise<LocalUserCredentials | null>;
+  findUserByEmail(email: string): Promise<User | null>;
+  upsertOidcUser(input: { sub: string; email: string; name: string; role: Role }): Promise<User>;
   getUserById(id: string): Promise<User | null>;
-  findOrCreateOidcUser(input: { sub: string; email: string; name: string; groups: string[] }): Promise<User>;
   listUsers(): Promise<User[]>;
   updateUserPolicy(id: string, role: Role, allowedServerIds: string[] | null, permissionOverrides: Record<string, boolean>): Promise<User | null>;
+  listRolePermissions(): Promise<Array<{ role: Role; overrides: Record<string, boolean> }>>;
+  getRolePermission(role: Role): Promise<Record<string, boolean> | null>;
+  upsertRolePermission(role: Role, overrides: Record<string, boolean>): Promise<Record<string, boolean>>;
   insertServer(input: ServerStorageInput): Promise<PublicServer>;
   updateServer(id: string, input: ServerStorageInput): Promise<PublicServer | null>;
   getServer(id: string): Promise<ServerRecord | null>;
-  listServers(user: User): Promise<PublicServer[]>;
+  listServers(scope: ServerScope): Promise<PublicServer[]>;
   deleteServer(id: string): Promise<boolean>;
   createAction(input: { serverId: string; serviceName: string; action: ServiceAction; requestedBy: User }): Promise<ActionRequest>;
-  listActions(user: User): Promise<ActionRequest[]>;
-  getAction(id: string, user: User): Promise<ActionRequest | null>;
-  decideAction(id: string, approver: User, decision: "approved" | "rejected"): Promise<ActionRequest | null>;
+  listActions(filter: ActionFilter): Promise<ActionRequest[]>;
+  getAction(id: string, filter: ActionFilter): Promise<ActionRequest | null>;
+  decideAction(id: string, actor: ActionActor, decision: "approved" | "rejected"): Promise<ActionRequest | null>;
   finishAction(id: string, status: Extract<ActionStatus, "succeeded" | "failed">, result: string): Promise<void>;
+  createFileChange(input: { serverId: string; operation: FileChangeOperation; params: Record<string, unknown>; requestedBy: User }): Promise<FileChangeRequest>;
+  listFileChanges(filter: FileChangeFilter): Promise<FileChangeRequest[]>;
+  getFileChange(id: string, filter: FileChangeFilter): Promise<FileChangeRequest | null>;
+  decideFileChange(id: string, actor: FileChangeActor, decision: Extract<FileChangeStatus, "approved" | "rejected">): Promise<FileChangeRequest | null>;
+  finishFileChange(id: string, status: Extract<FileChangeStatus, "succeeded" | "failed">, result: string): Promise<void>;
   addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details?: AuditDetails): Promise<void>;
-  listAudit(limit?: number): Promise<AuditEntry[]>;
+  listAudit(limit?: number, filter?: AuditFilter): Promise<AuditEntry[]>;
+  listAuditForExport?(filter?: AuditFilter, limit?: number): Promise<AuditEntry[]>;
   createApiToken(userId: string, tokenHash: string, label: string): Promise<{ id: string; label: string; createdAt: string }>;
-  verifyApiToken(tokenHash: string): Promise<User | null>;
+  findApiToken(tokenHash: string): Promise<ApiTokenOwner | null>;
+  touchApiToken(id: string): Promise<boolean>;
   listApiTokens(userId: string): Promise<Array<{ id: string; label: string; createdAt: string; lastUsedAt: string | null }>>;
   revokeApiToken(userId: string, tokenId: string): Promise<boolean>;
 }

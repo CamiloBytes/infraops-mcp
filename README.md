@@ -1,12 +1,12 @@
 # InfraOps MCP
 
-Consulta la [guía de AWS y Azure](GUIA_NUBE.md) para configurar descubrimiento, importación y acciones sobre instancias con aprobación.
+Consulta la [guía de AWS y Azure](docs/guias/GUIA_NUBE.md) para configurar descubrimiento, importación y acciones sobre instancias con aprobación.
 
 Root y Admin con alcance general pueden registrar cuentas desde **AWS y Azure → Añadir conexión**. El formulario guarda la conexión y sus credenciales cifradas con Prisma; `INFRAOPS_CLOUD_CONNECTIONS` queda como una alternativa de configuración por entorno.
 
 Servidor MCP instalable por empresa para consultar servidores Linux y Windows y solicitar operaciones controladas sobre servicios. Incluye panel web, inicio de sesión SSO OIDC, cuentas locales solo para desarrollo/pruebas y API GraphQL.
 
-El [manual de usuario](MANUAL_USUARIO.md) explica el acceso, el cambio de contraseña local, los servidores, las aprobaciones y los tokens MCP.
+El [manual de usuario](docs/guias/MANUAL_USUARIO.md) explica el acceso, el cambio de contraseña local, los servidores, las aprobaciones y los tokens MCP. La [guía de permisos](docs/guias/GUIA_PERMISOS.md) explica los roles, las excepciones por rol y por usuario, el alcance y las protecciones de los permisos críticos. La [guía de operaciones MCP](docs/guias/GUIA_MCP_OPERACIONES.md) reúne el catálogo de herramientas, permisos, límites y casos de uso.
 
 El detalle de un servidor Linux con SSH ofrece una terminal web a Root y Admin con permiso `servers:terminal` y alcance sobre el host. Primero se confirma **Comprobar conexión** y luego se abre **Terminal del servidor**. La conexión usa las credenciales SSH y la huella verificadas del inventario; la apertura y el cierre se auditan sin guardar lo escrito ni la salida. El canal WebSocket comparte el origen y la sesión del panel. En desarrollo, Vite reenvía `/api/terminal` al backend; en producción, el proxy HTTPS debe permitir el upgrade de WebSocket.
 
@@ -21,7 +21,7 @@ Producción requiere un certificado TLS para el panel y el endpoint MCP. Para op
 
 ## Desarrollo local desde terminales
 
-El frontend y el backend se pueden ejecutar por separado sin TLS. Vite sirve el panel en `http://localhost:5173` y reenvía `/api`, `/auth`, `/mcp`, `/graphql` y `/healthz` al backend HTTP en `http://127.0.0.1:3000`. Las sesiones locales usan cookies sin el atributo `Secure`; HSTS solo se envía cuando `PUBLIC_URL` usa HTTPS. No se requieren certificados ni configuración OIDC para iniciar sesión con una cuenta local.
+El frontend y el backend se pueden ejecutar por separado sin TLS. Vite sirve el panel en `http://localhost:5173` y reenvía `/api`, `/auth`, `/mcp`, `/graphql`, `/healthz` y `/readyz` al backend HTTP en `http://127.0.0.1:3000`. Las sesiones locales usan cookies sin el atributo `Secure`; HSTS solo se envía cuando `PUBLIC_URL` usa HTTPS. No se requieren certificados ni configuración OIDC para iniciar sesión con una cuenta local.
 
 Instala las dependencias desde la raíz:
 
@@ -130,6 +130,10 @@ En producción solo se admiten identidades OIDC. Las sesiones y tokens MCP asoci
 
 El panel se sirve desde la misma instalación HTTPS que GraphQL y MCP. Tiene enlaces directos a `/login`, `/`, `/servidores`, `/servidores/:id`, `/aprobaciones`, `/usuarios`, `/auditoria` y `/acceso-mcp`. React Router utiliza un solo árbol. La rama de servidores conserva el inventario al navegar entre lista y detalle, y el inicio de sesión vuelve a un destino interno válido con su consulta y fragmento. El panel distingue la falta de sesión, el acceso denegado y los errores de disponibilidad. Las consultas que fallan por disponibilidad pueden reintentarse.
 
+## Comprobaciones de disponibilidad
+
+`GET /healthz` conserva la comprobación de liveness y responde `{ "status": "ok" }`. `GET /readyz` comprueba la conexión a PostgreSQL y responde `{ "status": "ready" }` con HTTP 200 o `{ "status": "not_ready" }` con HTTP 503; no devuelve detalles de conexión. En **Acceso MCP**, el estado se consulta al abrir la página, se actualiza cada 30 segundos y puede revisarse manualmente.
+
 ## API GraphQL
 
 Las consultas y mutaciones de inventario, políticas, acciones, auditoría y tokens se sirven en `POST /graphql`, con la cookie de sesión del panel y el origen configurado. Bajo HTTPS la cookie usa el atributo `Secure`. Los tokens personales autorizan solicitudes a `/mcp`.
@@ -200,9 +204,16 @@ Herramientas disponibles:
 - `servers.list_files` y `servers.download_file`: listan y descargan archivos regulares directamente bajo `/var/www/infraops-demo`, dentro del alcance de la cuenta. Las descargas se entregan como Base64, con un máximo de 1 MiB por archivo y 100 entradas por listado.
 - `servers.write_file` y `servers.deploy`: escriben únicamente `/var/www/infraops-demo/index.html`, con contenido UTF-8 de hasta 1 MiB. El despliegue exige un documento HTML completo y reemplaza el archivo de forma atómica; la cuenta SSH debe tener permisos de escritura en la raíz y el servidor SFTP debe admitir `posix-rename@openssh.com`. Estas herramientas no cambian la configuración de nginx ni ejecutan comandos con el contenido. nginx sí sirve el HTML al navegador: despliega solo contenido revisado.
 - `servers.run_command`: acepta solo identificadores de operación enumerados: `hostname`, `uptime`, `disk_usage`, `memory_usage`, `nginx_status`, `nginx_test`, `nginx_start`, `nginx_reload` y `nginx_restart`. No acepta shell ni argumentos libres. Requiere simultáneamente rol Root/Admin y `servers:exec`; `start`, `reload` y `restart` requieren que el usuario remoto tenga `sudo -n` permitido para la operación exacta. La salida remota y el tiempo están limitados a 64 KiB y 15 segundos.
-- `cloud.instances`, `cloud.refresh`, `cloud.request_action` y `cloud.actions`: inventario y solicitudes de AWS/Azure según el alcance del usuario. Las decisiones se toman desde el panel. Consulta [GUIA_NUBE.md](GUIA_NUBE.md).
+- `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users` y `servers.network_info`: diagnóstico de solo lectura por SSH y WinRM, limitado al alcance del usuario y al permiso `servers:diagnostics:read`. `servers.list_processes` limita a 100 procesos (25 por defecto); `servers.tail_log` lee hasta 200 líneas de un servicio systemd, un archivo de la allowlist de logs o un registro de eventos de Windows (`Application`, `System` o `Security`); `servers.search_logs` busca texto literal en esas fuentes.
+- `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con ruta: lectura acotada a las raíces permitidas (`fileRoots`) con permiso `servers:files:read`, sin `..`, sin enlaces simbólicos fuera de raíz, texto máximo 64 KiB y bloqueo de archivos sensibles por nombre.
+- `servers.create_folder`, `servers.create_shared_folder` y `servers.set_permissions`: crean una solicitud pendiente en **Aprobaciones** que otra persona debe aprobar; requieren `servers:files:write` o `servers:shares:manage` según la operación. Linux usa `chmod`/`chown` y Windows crea recursos SMB y ACL con `icacls`.
+- `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`: inventario de solo lectura con permiso `servers:inventory:read`.
+- `audit.search`: consulta eventos de auditoría con filtros por tipo, actor, objetivo y fecha (permiso `audit:read`). `infra.overview`: resumen consolidado de servidores, solicitudes y nube según permisos efectivos.
+- `cloud.instances`, `cloud.refresh`, `cloud.request_action` y `cloud.actions`: inventario y solicitudes de AWS/Azure según el alcance del usuario. Las decisiones se toman desde el panel. Consulta [GUIA_NUBE.md](docs/guias/GUIA_NUBE.md).
 
-Las herramientas de archivos y comandos están limitadas a SSH y al servidor dentro del alcance autorizado. Listar/descargar requiere `servers:read`; escribir/publicar requiere `servers:write`. Las transferencias verifican la huella del host, rechazan enlaces simbólicos y rutas fuera de la raíz permitida. La auditoría registra actor, rol, servidor, operación, resultado, duración y correlación, sin almacenar credenciales, tokens ni contenido transferido. Las denegaciones relevantes también se registran.
+La migración `20261226010000_file_changes` añade `file_roots` a los servidores y la tabla `file_change_requests`; ejecuta `pnpm db:deploy` antes de arrancar esta versión. Las raíces permitidas se pueden configurar por servidor desde **Configuración → Carpetas permitidas** (o con `fileRoots` en `createServer`/`updateServer`); si se omite se usan las raíces por defecto.
+
+Las herramientas de archivos y comandos están limitadas a SSH y al servidor dentro del alcance autorizado. Listar/descargar requiere `servers:read`; escribir/publicar requiere `servers:write`. Las herramientas de diagnóstico requieren `servers:diagnostics:read` y registran auditoría `server.diagnostic.operation`, `server.diagnostic.denied` o `server.diagnostic.failed` con operación, resultado y duración, sin guardar salidas ni secretos. Las operaciones de archivos registran `server.files.operation`, `server.files.denied` o `server.files.failed`; los cambios en archivos generan `file.change.requested`, `file.change.approved`/`rejected`/`succeeded`/`failed`. La auditoría nunca guarda contenido de archivos ni credenciales. Las transferencias verifican la huella del host, rechazan enlaces simbólicos y rutas fuera de la raíz permitida. La auditoría registra actor, rol, servidor, operación, resultado, duración y correlación, sin almacenar credenciales, tokens ni contenido transferido. Las denegaciones relevantes también se registran.
 
 El conector usa únicamente las credenciales ya cifradas por InfraOps. Si el host exige `keyboard-interactive`, MFA o un desafío OTP, la operación se rechaza explícitamente; no se solicita ni almacena el código ni se cambia a un método de autenticación más débil. Una UX segura de pausa/continuación MFA queda pendiente. La persona que solicita un cambio de servicio no puede aprobar su propia solicitud.
 
@@ -214,13 +225,13 @@ El conector usa únicamente las credenciales ya cifradas por InfraOps. Si el hos
 - `contracts/src` comparte los DTO públicos y las reglas de permisos y de retorno entre ambos paquetes.
 - `pnpm-workspace.yaml` y `pnpm-lock.yaml` describen el espacio de trabajo desde la raíz.
 
-El [catálogo de desarrollo](REGLAS_DESARROLLO.md) describe los componentes, hooks, contratos y reglas de reutilización del panel.
+El [catálogo de desarrollo](docs/reglas/REGLAS_DESARROLLO.md) describe los componentes, hooks, contratos y reglas de reutilización del panel.
 
 Para añadir otro protocolo del sistema operativo, implementa `ServerConnector`. Para otro proveedor cloud, implementa `CloudInventoryProvider` y registra su adaptador. Reutiliza los servicios de autorización y los repositorios Prisma.
 
 ## Pruebas
 
-`pnpm test` compila los paquetes y verifica el proxy HTTP de Vite, cookies de desarrollo sin `Secure`, rutas, sesiones, separación de MCP y GraphQL, alcance y aprobaciones. Incluye un servidor SSH de prueba en loopback y un proveedor OIDC HTTPS local con descubrimiento, JWKS e intercambio de códigos. OpenSSL genera certificados efímeros. Si OpenSSL no está en el `PATH`, indica su ejecutable en `OPENSSL_BIN`. Las opciones `OPENCODE_BIN` y `BROWSER_BIN` aceptan las rutas a los ejecutables de OpenCode y Chromium o Edge para incluir esas pruebas.
+`pnpm test` compila los paquetes y verifica el proxy HTTP de Vite, cookies de desarrollo sin `Secure`, rutas, sesiones, separación de MCP y GraphQL, alcance y aprobaciones. `pnpm lint` ejecuta ESLint sobre `backend/src`, `frontend/src` y `contracts/src` con las reglas esenciales de TypeScript y React; CI lo ejecuta antes de `typecheck` y `test`. Incluye un servidor SSH de prueba en loopback y un proveedor OIDC HTTPS local con descubrimiento, JWKS e intercambio de códigos. OpenSSL genera certificados efímeros. Si OpenSSL no está en el `PATH`, indica su ejecutable en `OPENSSL_BIN`. Las opciones `OPENCODE_BIN` y `BROWSER_BIN` aceptan las rutas a los ejecutables de OpenCode y Chromium o Edge para incluir esas pruebas.
 
 Para repetir las comprobaciones adicionales de migración y React sin navegador, ejecuta desde la raíz con un usuario de Linux sin privilegios de root:
 
@@ -243,6 +254,6 @@ Para verificar la instalación con servicios reales, aplica las migraciones en P
 
 ## CI y promoción de ramas
 
-GitHub Actions ejecuta `pnpm install --frozen-lockfile`, `pnpm typecheck` y `pnpm test` en pull requests hacia `develop` o `main`, y en pushes a ambas ramas. La promoción solo se inicia tras el éxito del job `CI / verify` para un push a `develop`: crea o reutiliza un pull request de `develop` a `main` y solicita squash auto-merge. No despliega la aplicación.
+GitHub Actions ejecuta `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck` y `pnpm test` en pull requests hacia `develop` o `main`, y en pushes a ambas ramas. La promoción solo se inicia tras el éxito del job `CI / verify` para un push a `develop`: crea o reutiliza un pull request de `develop` a `main` y solicita squash auto-merge. No despliega la aplicación.
 
 Antes de habilitar la promoción en GitHub, activa **Allow auto-merge** y **Allow squash merging**, permite a GitHub Actions crear pull requests y protege `main` exigiendo el status check `CI / verify` para la fusión. Configura también la regla para impedir que una fusión sin el check requerido pueda omitir esa protección. Sin estas opciones el workflow informa el error o, si no hay una regla de protección, GitHub podría fusionar el PR sin esperar un check requerido. La configuración de Settings y las reglas de ramas deben hacerse en el repositorio remoto; no se modifican desde este workspace.

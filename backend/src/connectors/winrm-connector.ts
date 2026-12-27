@@ -1,49 +1,594 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { HealthSnapshot, ServerCredentials, ServerRecord, ServiceAction, ServiceInfo } from "../types/domain.js";
-import type { ServerConnector } from "../interfaces/server-connector.js";
+import type {
+  CertificateInfo,
+  CreateFolderRequest,
+  CreateSharedFolderRequest,
+  DiskUsageEntry,
+  FileOperationResult,
+  FilePermissionInfo,
+  FirewallRuleInfo,
+  FolderUsage,
+  ListeningPort,
+  LogSearchQuery,
+  LogSearchResult,
+  LogSources,
+  LogTail,
+  LogTailQuery,
+  NetworkConnectionInfo,
+  NetworkInfo,
+  PackageInfo,
+  PackageUpdate,
+  PortProcessInfo,
+  ProcessInfo,
+  ProcessQuery,
+  RebootStatus,
+  RemoteDirectoryListing,
+  RemoteFileSearchRequest,
+  RemoteFileSearchResult,
+  RemotePathRequest,
+  RemoteTextFile,
+  ScheduledTaskInfo,
+  ServerConnector,
+  ServerDiagnosticsConnector,
+  ServerFilesConnector,
+  ServerInventoryConnector,
+  SetPermissionsRequest,
+  SharedFolderInfo,
+  SystemAccounts,
+  SystemInfo,
+  TimeSyncStatus,
+} from "../interfaces/server-connector.js";
 import { config } from "../config.js";
+import {
+  applyProcessQuery,
+  normalizeDiskUsage,
+  normalizeListeningPorts,
+  normalizeLogQuery,
+  normalizeLogTail,
+  normalizeNetworkInfo,
+  normalizePortProcess,
+  normalizeProcesses,
+  normalizeProcessQuery,
+  normalizeSearchQuery,
+  normalizeSystemAccounts,
+  normalizeSystemInfo,
+  validatePort,
+} from "./diagnostic-parsers.js";
+import {
+  MAX_TEXT_BYTES,
+  normalizeCertificates,
+  normalizeConnections,
+  normalizeDirectoryListing,
+  normalizeFileSearch,
+  normalizeFirewallRules,
+  normalizeFolderUsage,
+  normalizeLogSearch,
+  normalizeLogSources,
+  normalizePackages,
+  normalizePendingUpdates,
+  normalizeRebootStatus,
+  normalizeScheduledTasks,
+  normalizeTextFile,
+  normalizeTimeSync,
+  validateSearchPattern,
+} from "./operations-parsers.js";
 
-type WinRmMode = "connection" | "health" | "services" | "service-action";
+export type WinRmMode =
+  | "connection" | "health" | "services" | "service-action"
+  | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network"
+  | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
+  | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections";
+
+export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
+
+const MAX_WINRM_OUTPUT_BYTES = 256 * 1024;
 
 const powershell = String.raw`
 $ErrorActionPreference = 'Stop'
 $p = ConvertFrom-Json -InputObject $env:INFRAOPS_WINRM_PAYLOAD
 $sec = ConvertTo-SecureString -String $p.password -AsPlainText -Force
 $cred = [System.Management.Automation.PSCredential]::new($p.username, $sec)
-$out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authentication Negotiate -Credential $cred -ArgumentList @($p.mode, $p.serviceName, $p.action) -ScriptBlock {
-  param($mode, $serviceName, $action)
+$requestJson = ConvertTo-Json -InputObject $p.request -Compress -Depth 6
+$out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authentication Negotiate -Credential $cred -ArgumentList @($p.mode, $requestJson) -ScriptBlock {
+  param($mode, $requestJson)
+  $req = ConvertFrom-Json -InputObject $requestJson
+
+  function Assert-InAllowedRoot($root, $path, $allowEqual) {
+    $fullRoot = [System.IO.Path]::GetFullPath([string]$root).TrimEnd('\')
+    $fullPath = [System.IO.Path]::GetFullPath([string]$path).TrimEnd('\')
+    $within = $fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase) -or $fullPath.StartsWith($fullRoot + '\', [System.StringComparison]::OrdinalIgnoreCase)
+    if (-not $within) { throw 'La ruta remota sale de la raíz permitida' }
+    if (-not $allowEqual -and $fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'La ruta remota no puede ser la raíz permitida' }
+    return $fullPath
+  }
+
+  function Assert-SafeItem($item) {
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'La ruta remota es un enlace simbólico' }
+  }
+
+  function Get-LogEvents($logName, $since, $level, $lineCount) {
+    $filter = @{ LogName = [string]$logName }
+    if ($since) {
+      $parsed = [datetime]::Parse([string]$since, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal)
+      $filter['StartTime'] = $parsed.ToLocalTime()
+    }
+    if ($level) {
+      $levelMap = @{ critical = 1; error = 2; warning = 3; info = 4; debug = 5 }
+      $filter['Level'] = [int]$levelMap[[string]$level]
+    }
+    if ($filter.Count -gt 1) {
+      return @(Get-WinEvent -FilterHashtable $filter -MaxEvents ([int]$lineCount) -ErrorAction Stop)
+    }
+    return @(Get-WinEvent -LogName ([string]$logName) -MaxEvents ([int]$lineCount) -ErrorAction Stop)
+  }
+
+  function Format-EventLine($evt) {
+    $message = if ($evt.Message) { ($evt.Message -replace '\r?\n', ' ') } else { '' }
+    if ($message.Length -gt 500) { $message = $message.Substring(0, 500) }
+    return ('{0:o} [{1}] {2} {3}: {4}' -f $evt.TimeCreated, $evt.LevelDisplayName, $evt.ProviderName, $evt.Id, $message)
+  }
+
   if ($mode -eq 'connection') {
     $true
   } elseif ($mode -eq 'health') {
     $os = Get-CimInstance Win32_OperatingSystem
     $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" | Select-Object -First 1
+    $uptime = (Get-Date) - $os.LastBootUpTime
     [pscustomobject]@{
       hostname = $env:COMPUTERNAME
       os = $os.Caption
-      uptime = ((Get-Date) - $os.LastBootUpTime).ToString('d\d h\h m\m')
+      uptime = ('{0}d {1}h {2}m' -f $uptime.Days, $uptime.Hours, $uptime.Minutes)
       cpuLoad = "$cpu%"
       memory = "$([math]::Round(($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)/1MB,1))/$([math]::Round($os.TotalVisibleMemorySize/1MB,1)) GiB"
       disk = "$([math]::Round(($disk.Size-$disk.FreeSpace)/1GB,1))/$([math]::Round($disk.Size/1GB,1)) GiB ($([math]::Round(100*($disk.Size-$disk.FreeSpace)/$disk.Size))%)"
     }
   } elseif ($mode -eq 'services') {
-    Get-Service | Select-Object -First 100 | ForEach-Object { [pscustomobject]@{ name=$_.Name; state=$_.Status.ToString(); description=$_.DisplayName } }
+    Get-CimInstance Win32_Service | Select-Object -First 100 | ForEach-Object {
+      [pscustomobject]@{
+        name = $_.Name
+        state = [string]$_.State
+        description = $_.DisplayName
+        enabled = ($_.StartMode -ne 'Disabled')
+        startupType = [string]$_.StartMode
+        pid = [int]$_.ProcessId
+        memoryMb = $null
+      }
+    }
   } elseif ($mode -eq 'service-action') {
+    $serviceName = [string]$req.serviceName
+    $action = [string]$req.action
     $service = Get-Service -Name $serviceName -ErrorAction Stop
     if ($action -eq 'start') { Start-Service -InputObject $service }
     elseif ($action -eq 'stop') { Stop-Service -InputObject $service -Force }
     elseif ($action -eq 'restart') { Restart-Service -InputObject $service -Force }
     "$action solicitado para $serviceName"
+  } elseif ($mode -eq 'systemInfo') {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $load = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+    $uptime = (Get-Date) - $os.LastBootUpTime
+    [pscustomobject]@{
+      hostname = $env:COMPUTERNAME
+      os = $os.Caption
+      kernel = $os.Version
+      architecture = $os.OSArchitecture
+      uptime = ('{0}d {1}h {2}m' -f $uptime.Days, $uptime.Hours, $uptime.Minutes)
+      loadAverage = "$([math]::Round($load,1))%"
+      cpuCount = [int]$env:NUMBER_OF_PROCESSORS
+      memory = "$([math]::Round(($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)/1MB,1))/$([math]::Round($os.TotalVisibleMemorySize/1MB,1)) GiB"
+    }
+  } elseif ($mode -eq 'ports') {
+    @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Sort-Object LocalPort | Select-Object -First 200 | ForEach-Object {
+      $proc = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+      [pscustomobject]@{
+        protocol = 'tcp'
+        address = [string]$_.LocalAddress
+        port = [int]$_.LocalPort
+        process = $(if ($proc) { $proc.ProcessName } else { $null })
+        pid = [int]$_.OwningProcess
+      }
+    })
+  } elseif ($mode -eq 'processByPort') {
+    $portNumber = [int]$req.port
+    $connection = Get-NetTCPConnection -LocalPort $portNumber -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $connection) {
+      $null
+    } else {
+      $processId = [int]$connection.OwningProcess
+      $proc = Get-Process -Id $processId -ErrorAction SilentlyContinue
+      $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$processId" -ErrorAction SilentlyContinue
+      $owner = $null
+      if ($null -ne $cim) {
+        try { $owner = ($cim | Invoke-CimMethod -MethodName GetOwner -ErrorAction Stop).User } catch { $owner = $null }
+      }
+      [pscustomobject]@{
+        port = $portNumber
+        protocol = 'tcp'
+        address = [string]$connection.LocalAddress
+        process = $(if ($proc) { $proc.ProcessName } elseif ($cim) { $cim.Name } else { $null })
+        pid = $processId
+        user = $owner
+        command = $(if ($cim) { $cim.CommandLine } else { $null })
+        workingDirectory = $null
+      }
+    }
+  } elseif ($mode -eq 'processes') {
+    $sortBy = [string]$req.sortBy
+    $perf = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' })
+    if ($perf.Count -gt 0) {
+      $sortProperty = if ($sortBy -eq 'memory') { 'WorkingSetPrivate' } else { 'PercentProcessorTime' }
+      @($perf | Sort-Object -Property $sortProperty -Descending | Select-Object -First 200 | ForEach-Object {
+        [pscustomobject]@{
+          user = $null
+          pid = [int]$_.IDProcess
+          cpuPercent = [double]$_.PercentProcessorTime
+          memoryPercent = $null
+          memoryMb = [math]::Round([double]$_.WorkingSetPrivate / 1MB, 1)
+          name = [string]$_.Name
+          command = $null
+        }
+      })
+    } else {
+      $fallbackSort = if ($sortBy -eq 'memory') { 'WorkingSet64' } else { 'CPU' }
+      @(Get-Process -ErrorAction SilentlyContinue | Sort-Object -Property $fallbackSort -Descending | Select-Object -First 200 | ForEach-Object {
+        [pscustomobject]@{
+          user = $null
+          pid = [int]$_.Id
+          cpuPercent = $null
+          memoryPercent = $null
+          memoryMb = [math]::Round([double]$_.WorkingSet64 / 1MB, 1)
+          name = [string]$_.ProcessName
+          command = $null
+        }
+      })
+    }
+  } elseif ($mode -eq 'diskUsage') {
+    @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | ForEach-Object {
+      $size = [double]$_.Size
+      $free = [double]$_.FreeSpace
+      $used = $size - $free
+      $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+      $usePercent = if ($size -gt 0) { [string]::Format($invariant, '{0}%', [math]::Round(100 * $used / $size)) } else { '0%' }
+      [pscustomobject]@{
+        filesystem = [string]$_.DeviceID
+        mountPoint = ([string]$_.DeviceID) + '\'
+        size = [string]::Format($invariant, '{0:N1} GiB', $size / 1GB)
+        used = [string]::Format($invariant, '{0:N1} GiB', $used / 1GB)
+        available = [string]::Format($invariant, '{0:N1} GiB', $free / 1GB)
+        usePercent = $usePercent
+      }
+    })
+  } elseif ($mode -eq 'tailLog') {
+    $logName = [string]$req.logName
+    $events = @(Get-LogEvents $logName ([string]$req.since) ([string]$req.level) ([int]$req.lines))
+    $lines = @($events | Sort-Object TimeCreated | ForEach-Object { Format-EventLine $_ })
+    [pscustomobject]@{
+      source = "eventlog:$logName"
+      lines = $lines
+    }
+  } elseif ($mode -eq 'searchLogs') {
+    $logName = [string]$req.logName
+    $pattern = [string]$req.pattern
+    $maxMatches = [int]$req.maxMatches
+    $lines = @(Get-LogEvents $logName ([string]$req.since) ([string]$req.level) ([int]$req.lines))
+    $found = @()
+    $lineNumber = 0
+    foreach ($evt in @($lines | Sort-Object TimeCreated)) {
+      $lineNumber += 1
+      $message = if ($evt.Message) { ($evt.Message -replace '\r?\n', ' ') } else { '' }
+      if ($message.IndexOf($pattern, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        if ($found.Count -ge $maxMatches) { break }
+        $entry = Format-EventLine $evt
+        $found += [pscustomobject]@{ line = $lineNumber; text = $entry }
+      }
+    }
+    [pscustomobject]@{
+      source = "eventlog:$logName"
+      pattern = $pattern
+      matches = @($found)
+      truncated = ($found.Count -ge $maxMatches)
+    }
+  } elseif ($mode -eq 'logSources') {
+    [pscustomobject]@{
+      files = @()
+      units = @()
+      eventLogs = @('Application', 'System', 'Security')
+    }
+  } elseif ($mode -eq 'users') {
+    [pscustomobject]@{
+      users = @(Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 200 | ForEach-Object {
+        [pscustomobject]@{
+          username = [string]$_.Name
+          uid = $null
+          home = $null
+          shell = $null
+          enabled = (-not [bool]$_.Disabled)
+          description = $(if ($_.Description) { [string]$_.Description } else { $null })
+        }
+      })
+      groups = @(Get-CimInstance Win32_Group -Filter "LocalAccount=True" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 200 | ForEach-Object {
+        [pscustomobject]@{
+          name = [string]$_.Name
+          gid = $null
+        }
+      })
+    }
+  } elseif ($mode -eq 'network') {
+    [pscustomobject]@{
+      interfaces = @(Get-NetIPAddress -ErrorAction SilentlyContinue | Sort-Object InterfaceIndex, IPAddress | Select-Object -First 200 | ForEach-Object {
+        $family = if ($_.AddressFamily.ToString() -eq 'IPv6') { 'ipv6' } else { 'ipv4' }
+        [pscustomobject]@{
+          name = [string]$_.InterfaceAlias
+          family = $family
+          address = ('{0}/{1}' -f $_.IPAddress, $_.PrefixLength)
+        }
+      })
+      routes = @(Get-NetRoute -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 100 | ForEach-Object {
+        ('{0} via {1} dev {2} metric {3}' -f $_.DestinationPrefix, $_.NextHop, $_.InterfaceAlias, $_.RouteMetric)
+      })
+      dnsServers = @(Get-DnsClientServerAddress -ErrorAction SilentlyContinue | Where-Object { $_.ServerAddresses } | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
+    }
+  } elseif ($mode -eq 'listDirectory') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $true
+    $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    Assert-SafeItem $item
+    if (-not $item.PSIsContainer) { throw 'La ruta remota no es un directorio' }
+    $limit = [int]$req.limit
+    $entries = @(Get-ChildItem -LiteralPath $fullPath -Force -ErrorAction Stop | Select-Object -First ($limit + 1) | ForEach-Object {
+      $isLink = (($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+      $type = if ($isLink) { 'symlink' } elseif ($_.PSIsContainer) { 'directory' } else { 'file' }
+      [pscustomobject]@{
+        name = $_.Name
+        type = $type
+        size = if ($_.PSIsContainer) { $null } else { [long]$_.Length }
+        modifiedAt = $_.LastWriteTimeUtc.ToString('o')
+      }
+    })
+    [pscustomobject]@{
+      path = $fullPath
+      entries = @($entries | Select-Object -First $limit)
+      truncated = ($entries.Count -gt $limit)
+    }
+  } elseif ($mode -eq 'readTextFile') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $false
+    $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    Assert-SafeItem $item
+    if ($item.PSIsContainer) { throw 'La ruta remota no es un archivo regular' }
+    $maxBytes = [int]$req.maxBytes
+    if ($maxBytes -le 0 -or $maxBytes -gt ${MAX_TEXT_BYTES}) { throw 'El límite de lectura no es válido' }
+    $length = [int][Math]::Min([long]$item.Length, [long]$maxBytes)
+    $buffer = New-Object byte[] $length
+    $read = 0
+    if ($length -gt 0) {
+      $stream = [System.IO.File]::OpenRead($fullPath)
+      try { $read = $stream.Read($buffer, 0, $length) } finally { $stream.Dispose() }
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
+    try { $content = $utf8.GetString($buffer, 0, $read) } catch { throw 'El archivo no es texto UTF-8 válido' }
+    [pscustomobject]@{
+      path = $fullPath
+      size = [long]$item.Length
+      content = $content
+      truncated = ([long]$item.Length -gt [long]$maxBytes)
+    }
+  } elseif ($mode -eq 'searchFiles') {
+    $searchRoot = Assert-InAllowedRoot $req.root $req.path $true
+    $rootItem = Get-Item -LiteralPath $searchRoot -Force -ErrorAction Stop
+    Assert-SafeItem $rootItem
+    if (-not $rootItem.PSIsContainer) { throw 'La ruta remota no es un directorio' }
+    $entries = @(Get-ChildItem -LiteralPath $searchRoot -Recurse -Depth 3 -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName.StartsWith($searchRoot + '\', [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1000 | ForEach-Object {
+      $isLink = (($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+      $type = if ($isLink) { 'symlink' } elseif ($_.PSIsContainer) { 'directory' } else { 'file' }
+      [pscustomobject]@{
+        path = $_.FullName
+        name = $_.Name
+        type = $type
+        size = if ($_.PSIsContainer) { $null } else { [long]$_.Length }
+        modifiedAt = $_.LastWriteTimeUtc.ToString('o')
+      }
+    })
+    [pscustomobject]@{ entries = $entries }
+  } elseif ($mode -eq 'folderUsage') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $true
+    $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    Assert-SafeItem $item
+    $sum = 0
+    if ($item.PSIsContainer) {
+      $measured = Get-ChildItem -LiteralPath $fullPath -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+      if ($measured -and $null -ne $measured.Sum) { $sum = [long]$measured.Sum }
+    } else {
+      $sum = [long]$item.Length
+    }
+    [pscustomobject]@{ path = $fullPath; bytes = $sum; humanSize = $null }
+  } elseif ($mode -eq 'getPermissions') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $true
+    $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    Assert-SafeItem $item
+    $acl = Get-Acl -LiteralPath $fullPath
+    $aclLines = @($acl.Access | Select-Object -First 50 | ForEach-Object {
+      '{0}|{1}|{2}|{3}' -f $_.IdentityReference, $_.AccessControlType, $_.FileSystemRights, $_.IsInherited
+    })
+    [pscustomobject]@{
+      path = $fullPath
+      owner = $(if ($acl.Owner) { [string]$acl.Owner } else { $null })
+      group = $(if ($acl.Group) { [string]$acl.Group } else { $null })
+      mode = $null
+      acl = $aclLines
+    }
+  } elseif ($mode -eq 'listShares') {
+    @(Get-SmbShare -ErrorAction SilentlyContinue | Select-Object -First 100 | ForEach-Object {
+      $shareName = $_.Name
+      $permissions = @(Get-SmbShareAccess -Name $shareName -ErrorAction SilentlyContinue | ForEach-Object {
+        ('{0}:{1}' -f $_.AccountName, $_.AccessControlType)
+      })
+      [pscustomobject]@{
+        name = [string]$shareName
+        path = $(if ($_.Path) { [string]$_.Path } else { $null })
+        description = $(if ($_.Description) { [string]$_.Description } else { $null })
+        permissions = $permissions
+      }
+    })
+  } elseif ($mode -eq 'createFolder') {
+    $fullRoot = Assert-InAllowedRoot $req.root $req.root $true
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $false
+    if (-not (Test-Path -LiteralPath $fullRoot -PathType Container)) { throw 'La raíz permitida no existe' }
+    New-Item -ItemType Directory -Path $fullPath -Force -ErrorAction Stop | Out-Null
+    [pscustomobject]@{ path = $fullPath; summary = 'Carpeta creada' }
+  } elseif ($mode -eq 'createSharedFolder') {
+    $fullRoot = Assert-InAllowedRoot $req.root $req.root $true
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $false
+    if (-not (Test-Path -LiteralPath $fullRoot -PathType Container)) { throw 'La raíz permitida no existe' }
+    $shareName = [string]$req.shareName
+    $principal = [string]$req.principal
+    $access = [string]$req.access
+    if ($shareName -notmatch '^[A-Za-z0-9._-]{1,80}$') { throw 'El nombre del recurso compartido no es válido' }
+    if ($principal -notmatch '^[A-Za-z0-9 ._\\@-]{1,128}$') { throw 'El principal no es válido' }
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
+      New-Item -ItemType Directory -Path $fullPath -Force -ErrorAction Stop | Out-Null
+    }
+    if ($access -eq 'read') {
+      New-SmbShare -Name $shareName -Path $fullPath -ReadAccess $principal -ErrorAction Stop | Out-Null
+      $rights = 'RX'
+    } elseif ($access -eq 'modify') {
+      New-SmbShare -Name $shareName -Path $fullPath -ChangeAccess $principal -ErrorAction Stop | Out-Null
+      $rights = 'M'
+    } else {
+      New-SmbShare -Name $shareName -Path $fullPath -FullAccess $principal -ErrorAction Stop | Out-Null
+      $rights = 'F'
+    }
+    & icacls $fullPath /grant ($principal + ':(OI)(CI)' + $rights) /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudieron aplicar los permisos NTFS' }
+    [pscustomobject]@{ path = $fullPath; summary = "Carpeta compartida $shareName creada" }
+  } elseif ($mode -eq 'setPermissions') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $true
+    if (-not (Test-Path -LiteralPath $fullPath)) { throw 'La ruta remota no existe' }
+    $recursive = [bool]$req.recursive
+    $owner = [string]$req.owner
+    if ($owner) {
+      if ($owner -notmatch '^[A-Za-z0-9 ._\\@-]{1,128}$') { throw 'El propietario no es válido' }
+      $ownerArgs = @($fullPath, '/setowner', $owner, '/Q')
+      if ($recursive) { $ownerArgs += '/T' }
+      & icacls @ownerArgs | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw 'No se pudo cambiar el propietario' }
+    }
+    foreach ($entry in @($req.acl)) {
+      $principal = [string]$entry.principal
+      if ($principal -notmatch '^[A-Za-z0-9 ._\\@-]{1,128}$') { throw 'El principal no es válido' }
+      $rights = switch ([string]$entry.rights) { 'read' { 'RX' } 'modify' { 'M' } default { 'F' } }
+      $spec = $principal + ':(OI)(CI)' + $rights
+      $icaclsArgs = @($fullPath)
+      if ([string]$entry.access -eq 'deny') { $icaclsArgs += '/deny' } else { $icaclsArgs += '/grant' }
+      $icaclsArgs += @($spec, '/Q')
+      if ($recursive) { $icaclsArgs += '/T' }
+      & icacls @icaclsArgs | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw 'No se pudieron aplicar los permisos' }
+    }
+    [pscustomobject]@{ path = $fullPath; summary = 'Permisos actualizados' }
+  } elseif ($mode -eq 'listCertificates') {
+    $certificates = @()
+    foreach ($store in @('Cert:\LocalMachine\My', 'Cert:\LocalMachine\Root')) {
+      $certificates += @(Get-ChildItem -Path $store -ErrorAction SilentlyContinue | Select-Object -First 100 | ForEach-Object {
+        [pscustomobject]@{
+          subject = [string]$_.Subject
+          issuer = [string]$_.Issuer
+          validFrom = $_.NotBefore.ToUniversalTime().ToString('o')
+          validTo = $_.NotAfter.ToUniversalTime().ToString('o')
+          daysRemaining = [int][math]::Floor(($_.NotAfter - (Get-Date)).TotalDays)
+          source = $store
+          serialNumber = [string]$_.SerialNumber
+        }
+      })
+    }
+    @($certificates | Select-Object -First 200)
+  } elseif ($mode -eq 'listPackages') {
+    $keys = @(
+      'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+      'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Select-Object -First 500 | ForEach-Object {
+      [pscustomobject]@{ name = [string]$_.DisplayName; version = $(if ($_.DisplayVersion) { [string]$_.DisplayVersion } else { '' }) }
+    })
+  } elseif ($mode -eq 'pendingUpdates') {
+    try {
+      $session = New-Object -ComObject Microsoft.Update.Session
+      $searcher = $session.CreateUpdateSearcher()
+      $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+      @($result.Updates | Select-Object -First 100 | ForEach-Object {
+        $kb = $(if ($_.KBArticleIDs -and $_.KBArticleIDs.Count -gt 0) { 'KB' + [string]$_.KBArticleIDs[0] } else { $null })
+        [pscustomobject]@{ name = [string]$_.Title; currentVersion = $null; availableVersion = $kb }
+      })
+    } catch {
+      @()
+    }
+  } elseif ($mode -eq 'listFirewallRules') {
+    @(Get-NetFirewallRule -Enabled True -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object {
+      [pscustomobject]@{
+        name = [string]$_.DisplayName
+        action = [string]$_.Action
+        details = ('{0} | {1} | {2}' -f $_.Name, $_.Direction, $_.Profile)
+      }
+    })
+  } elseif ($mode -eq 'listScheduledTasks') {
+    @(Get-ScheduledTask -ErrorAction SilentlyContinue | Select-Object -First 100 | ForEach-Object {
+      $taskInfo = $null
+      try { $taskInfo = Get-ScheduledTaskInfo -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction SilentlyContinue } catch { $taskInfo = $null }
+      [pscustomobject]@{
+        name = ([string]$_.TaskPath + [string]$_.TaskName)
+        schedule = [string]$_.State
+        nextRun = $(if ($taskInfo -and $taskInfo.NextRunTime) { $taskInfo.NextRunTime.ToUniversalTime().ToString('o') } else { $null })
+        state = [string]$_.State
+        source = 'TaskScheduler'
+      }
+    })
+  } elseif ($mode -eq 'rebootRequired') {
+    $reasons = @()
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reasons += 'Component Based Servicing' }
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reasons += 'Windows Update' }
+    $rename = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue
+    if ($null -ne $rename) { $reasons += 'Pending file renames' }
+    [pscustomobject]@{ required = ($reasons.Count -gt 0); reasons = $reasons }
+  } elseif ($mode -eq 'timeSync') {
+    $status = @(w32tm /query /status 2>$null)
+    $sourceLine = @($status | Where-Object { $_ -match '^Source:' } | Select-Object -First 1)
+    $configured = ($sourceLine.Count -gt 0)
+    $synchronized = $null
+    if ($configured) { $synchronized = ($sourceLine[0] -notmatch 'Local CMOS Clock|Free-running') }
+    [pscustomobject]@{
+      synchronized = $synchronized
+      configured = $configured
+      timezone = [string](Get-TimeZone).Id
+      detail = $(if ($status.Count -gt 0) { (($status | Select-Object -First 5) -join ' | ') } else { $null })
+    }
+  } elseif ($mode -eq 'listConnections') {
+    @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object {
+      $proc = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+      [pscustomobject]@{
+        protocol = 'tcp'
+        localAddress = [string]$_.LocalAddress
+        localPort = [int]$_.LocalPort
+        remoteAddress = $(if ($_.RemoteAddress) { [string]$_.RemoteAddress } else { $null })
+        remotePort = $(if ($_.RemotePort) { [int]$_.RemotePort } else { $null })
+        state = [string]$_.State
+        process = $(if ($proc) { $proc.ProcessName } else { $null })
+        pid = [int]$_.OwningProcess
+      }
+    })
   }
 }
-if ($p.mode -eq 'services') {
-  ConvertTo-Json -InputObject @($out | Where-Object { $null -ne $_ }) -Compress -Depth 4
+if ($null -eq $out) {
+  'null'
+} elseif ($p.mode -in @('services', 'ports', 'processes', 'diskUsage', 'listShares', 'listCertificates', 'listPackages', 'pendingUpdates', 'listFirewallRules', 'listScheduledTasks', 'listConnections')) {
+  ConvertTo-Json -InputObject @($out | Where-Object { $null -ne $_ }) -Compress -Depth 6
 } else {
-  ConvertTo-Json -InputObject $out -Compress -Depth 4
+  ConvertTo-Json -InputObject $out -Compress -Depth 6
 }
 `;
 
-function runPowerShell<T>(server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra: Record<string, string> = {}): Promise<T> {
+function runPowerShell(server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra: Record<string, unknown> = {}): Promise<unknown> {
   if (!credentials.password) return Promise.reject(new Error("WinRM requiere una contraseña de cuenta de servicio"));
   const payload = JSON.stringify({
     host: server.host,
@@ -51,47 +596,296 @@ function runPowerShell<T>(server: ServerRecord, credentials: ServerCredentials, 
     username: credentials.username,
     password: credentials.password,
     mode,
-    ...extra,
+    request: extra,
   });
+  let scriptDir: string;
+  let scriptFile: string;
+  try {
+    // El script completo supera el límite de línea de comandos de Windows si se pasa
+    // con -EncodedCommand; se ejecuta desde un archivo temporal corto.
+    scriptDir = mkdtempSync(join(tmpdir(), "infraops-winrm-"));
+    scriptFile = join(scriptDir, "winrm.ps1");
+    writeFileSync(scriptFile, "\uFEFF" + powershell, { encoding: "utf8", mode: 0o600 });
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error("No se pudo preparar el script WinRM"));
+  }
   return new Promise((resolve, reject) => {
-    const encoded = Buffer.from(powershell, "utf16le").toString("base64");
-    const child = spawn(config.powershellBin, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
-      windowsHide: true,
-      env: { ...process.env, INFRAOPS_WINRM_PAYLOAD: payload },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      try { rmSync(scriptDir, { recursive: true, force: true }); } catch { /* el archivo temporal se limpia al salir */ }
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(config.powershellBin, [
+        "-NoLogo", "-NoProfile", "-NonInteractive",
+        ...(process.platform === "win32" ? ["-ExecutionPolicy", "Bypass"] : []),
+        "-File", scriptFile,
+      ], {
+        windowsHide: true,
+        env: { ...process.env, INFRAOPS_WINRM_PAYLOAD: payload },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      cleanup();
+      reject(error);
+      return;
+    }
     let stdout = "";
     let stderr = "";
-    const timeout = setTimeout(() => child.kill(), 25_000);
-    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
-    child.on("error", (error) => { clearTimeout(timeout); reject(error); });
-    child.on("close", (code) => {
+    let outputBytes = 0;
+    let settled = false;
+    const finish = (error: Error | null, value?: unknown) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
-      if (code !== 0) { reject(new Error(stderr.slice(0, 500) || "Falló la conexión WinRM sobre TLS")); return; }
-      try { resolve(JSON.parse(stdout.trim()) as T); }
-      catch { reject(new Error("WinRM devolvió una respuesta no válida")); }
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timeout = setTimeout(() => {
+      child.kill();
+      finish(new Error("La conexión WinRM excedió el tiempo límite"));
+    }, 25_000);
+    const acceptOutput = (chunk: Buffer, target: "stdout" | "stderr"): boolean => {
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_WINRM_OUTPUT_BYTES) {
+        child.kill();
+        finish(new Error("La respuesta WinRM superó el tamaño permitido"));
+        return false;
+      }
+      if (target === "stdout") stdout += chunk.toString("utf8");
+      else stderr += chunk.toString("utf8");
+      return true;
+    };
+    child.stdout?.on("data", (chunk: Buffer) => { acceptOutput(chunk, "stdout"); });
+    child.stderr?.on("data", (chunk: Buffer) => { acceptOutput(chunk, "stderr"); });
+    child.on("error", (error) => {
+      finish(error);
+      cleanup();
+    });
+    child.on("close", (code) => {
+      if (!settled) {
+        if (code !== 0) finish(new Error(stderr.slice(0, 500) || "Falló la conexión WinRM sobre TLS"));
+        else {
+          try { finish(null, JSON.parse(stdout.trim()) as unknown); }
+          catch { finish(new Error("WinRM devolvió una respuesta no válida")); }
+        }
+      }
+      cleanup();
     });
   });
 }
 
-export class WinRmConnector implements ServerConnector {
+/** Acepta true directo o serializado (bool, "true", `[true]` o `{ value: true }`). */
+function isConfirmedTrue(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === "string") return value.trim().toLowerCase() === "true";
+  if (Array.isArray(value)) return value.some(isConfirmedTrue);
+  if (value && typeof value === "object" && "value" in value) {
+    return isConfirmedTrue((value as { value?: unknown }).value);
+  }
+  return false;
+}
+
+function asArray<T>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[];
+  return value === null || value === undefined ? [] : [value as T];
+}
+
+function asObject<T>(value: unknown, fallback: T): T {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
+}
+
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector {
+  constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
+
   async checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void> {
-    if (await runPowerShell<boolean>(server, credentials, "connection") !== true) {
-      throw new Error("WinRM no confirmó la conexión");
+    const result = await this.run(server, credentials, "connection");
+    if (!isConfirmedTrue(result)) {
+      throw new Error(`WinRM no confirmó la conexión (respuesta: ${JSON.stringify(result).slice(0, 200)})`);
     }
   }
 
   health(server: ServerRecord, credentials: ServerCredentials): Promise<HealthSnapshot> {
-    return runPowerShell<HealthSnapshot>(server, credentials, "health");
+    return this.run(server, credentials, "health") as Promise<HealthSnapshot>;
   }
 
   async listServices(server: ServerRecord, credentials: ServerCredentials): Promise<ServiceInfo[]> {
-    const result = await runPowerShell<ServiceInfo[] | ServiceInfo>(server, credentials, "services");
-    return Array.isArray(result) ? result : [result];
+    return asArray<ServiceInfo>(await this.run(server, credentials, "services"));
   }
 
   changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string> {
-    return runPowerShell<string>(server, credentials, "service-action", { serviceName, action });
+    return this.run(server, credentials, "service-action", { serviceName, action }) as Promise<string>;
+  }
+
+  async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {
+    return normalizeSystemInfo(await this.run(server, credentials, "systemInfo"));
+  }
+
+  async listeningPorts(server: ServerRecord, credentials: ServerCredentials): Promise<ListeningPort[]> {
+    return normalizeListeningPorts(await this.run(server, credentials, "ports"));
+  }
+
+  async processByPort(server: ServerRecord, credentials: ServerCredentials, port: number): Promise<PortProcessInfo | null> {
+    const validPort = validatePort(port);
+    return normalizePortProcess(await this.run(server, credentials, "processByPort", { port: String(validPort) }), validPort);
+  }
+
+  async listProcesses(server: ServerRecord, credentials: ServerCredentials, options: ProcessQuery = {}): Promise<ProcessInfo[]> {
+    const query = normalizeProcessQuery(options);
+    const processes = normalizeProcesses(await this.run(server, credentials, "processes", { sortBy: query.sortBy }));
+    return applyProcessQuery(processes, query);
+  }
+
+  async diskUsage(server: ServerRecord, credentials: ServerCredentials): Promise<DiskUsageEntry[]> {
+    return normalizeDiskUsage(await this.run(server, credentials, "diskUsage"));
+  }
+
+  async tailLog(server: ServerRecord, credentials: ServerCredentials, query: LogTailQuery): Promise<LogTail> {
+    const logQuery = normalizeLogQuery(query);
+    if (logQuery.kind !== "eventlog") throw new Error("El conector WinRM solo admite registros de eventos");
+    return normalizeLogTail(
+      await this.run(server, credentials, "tailLog", {
+        logName: logQuery.value,
+        lines: String(logQuery.lines),
+        ...(logQuery.level ? { level: logQuery.level } : {}),
+        ...(logQuery.since ? { since: logQuery.since } : {}),
+      }),
+      `eventlog:${logQuery.value}`,
+      logQuery.lines,
+    );
+  }
+
+  async searchLogs(server: ServerRecord, credentials: ServerCredentials, query: LogSearchQuery): Promise<LogSearchResult> {
+    const parsed = normalizeSearchQuery(query);
+    if (parsed.kind !== "eventlog") throw new Error("El conector WinRM solo admite registros de eventos");
+    validateSearchPattern(parsed.pattern);
+    return normalizeLogSearch(
+      await this.run(server, credentials, "searchLogs", {
+        logName: parsed.value,
+        pattern: parsed.pattern,
+        lines: String(parsed.lines),
+        maxMatches: String(parsed.maxMatches),
+        ...(parsed.level ? { level: parsed.level } : {}),
+        ...(parsed.since ? { since: parsed.since } : {}),
+      }),
+      `eventlog:${parsed.value}`,
+      parsed.pattern,
+      parsed.maxMatches,
+    );
+  }
+
+  async logSources(server: ServerRecord, credentials: ServerCredentials): Promise<LogSources> {
+    return normalizeLogSources(await this.run(server, credentials, "logSources"));
+  }
+
+  async systemUsers(server: ServerRecord, credentials: ServerCredentials): Promise<SystemAccounts> {
+    return normalizeSystemAccounts(await this.run(server, credentials, "users"));
+  }
+
+  async networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
+    return normalizeNetworkInfo(await this.run(server, credentials, "network"));
+  }
+
+  async listDirectory(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { limit: number }): Promise<RemoteDirectoryListing> {
+    return normalizeDirectoryListing(await this.run(server, credentials, "listDirectory", { root: request.root, path: request.path, limit: request.limit }), request.path, request.limit);
+  }
+
+  async readTextFile(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { maxBytes: number }): Promise<RemoteTextFile> {
+    const maxBytes = Math.min(Math.max(1, request.maxBytes), MAX_TEXT_BYTES);
+    return normalizeTextFile(await this.run(server, credentials, "readTextFile", { root: request.root, path: request.path, maxBytes }), request.path, maxBytes);
+  }
+
+  async searchFiles(server: ServerRecord, credentials: ServerCredentials, request: RemoteFileSearchRequest): Promise<RemoteFileSearchResult> {
+    const pattern = validateSearchPattern(request.pattern);
+    return normalizeFileSearch(
+      await this.run(server, credentials, "searchFiles", { root: request.root, path: request.path, pattern }),
+      request.root,
+      pattern,
+      request.maxResults,
+    );
+  }
+
+  async folderUsage(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FolderUsage> {
+    return normalizeFolderUsage(await this.run(server, credentials, "folderUsage", { root: request.root, path: request.path }), request.path);
+  }
+
+  async getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo> {
+    const result = asObject<Partial<FilePermissionInfo>>(await this.run(server, credentials, "getPermissions", { root: request.root, path: request.path }), {});
+    return {
+      path: result.path ?? request.path,
+      owner: result.owner ?? null,
+      group: result.group ?? null,
+      mode: result.mode ?? null,
+      acl: Array.isArray(result.acl) ? result.acl.map(String).slice(0, 50) : [],
+    };
+  }
+
+  async listShares(server: ServerRecord, credentials: ServerCredentials): Promise<SharedFolderInfo[]> {
+    return asArray<SharedFolderInfo>(await this.run(server, credentials, "listShares"));
+  }
+
+  async createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult> {
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "createFolder", { root: request.root, path: request.path }), {});
+    return { path: result.path ?? request.path, summary: result.summary ?? "Carpeta creada" };
+  }
+
+  async createSharedFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateSharedFolderRequest): Promise<FileOperationResult> {
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "createSharedFolder", {
+      root: request.root,
+      path: request.path,
+      shareName: request.shareName,
+      principal: request.principal,
+      access: request.access ?? "read",
+    }), {});
+    return { path: result.path ?? request.path, summary: result.summary ?? "Carpeta compartida creada" };
+  }
+
+  async setPermissions(server: ServerRecord, credentials: ServerCredentials, request: SetPermissionsRequest): Promise<FileOperationResult> {
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "setPermissions", {
+      root: request.root,
+      path: request.path,
+      owner: request.owner,
+      acl: request.acl ?? [],
+      recursive: request.recursive === true,
+    }), {});
+    return { path: result.path ?? request.path, summary: result.summary ?? "Permisos actualizados" };
+  }
+
+  async listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]> {
+    return normalizeCertificates(await this.run(server, credentials, "listCertificates"));
+  }
+
+  async listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]> {
+    const limit = Math.min(Math.max(1, options.limit), 200);
+    return normalizePackages(await this.run(server, credentials, "listPackages"), options.filter, limit);
+  }
+
+  async pendingUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<PackageUpdate[]> {
+    return normalizePendingUpdates(await this.run(server, credentials, "pendingUpdates"));
+  }
+
+  async listFirewallRules(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<FirewallRuleInfo[]> {
+    const resolved = Math.min(Math.max(1, limit), 200);
+    return normalizeFirewallRules(await this.run(server, credentials, "listFirewallRules"), resolved);
+  }
+
+  async listScheduledTasks(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<ScheduledTaskInfo[]> {
+    const resolved = Math.min(Math.max(1, limit), 200);
+    return normalizeScheduledTasks(await this.run(server, credentials, "listScheduledTasks"), resolved);
+  }
+
+  async rebootRequired(server: ServerRecord, credentials: ServerCredentials): Promise<RebootStatus> {
+    return normalizeRebootStatus(await this.run(server, credentials, "rebootRequired"));
+  }
+
+  async timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus> {
+    return normalizeTimeSync(await this.run(server, credentials, "timeSync"));
+  }
+
+  async listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]> {
+    const resolved = Math.min(Math.max(1, limit), 200);
+    return normalizeConnections(await this.run(server, credentials, "listConnections"), resolved);
   }
 }

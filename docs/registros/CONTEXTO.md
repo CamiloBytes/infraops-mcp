@@ -1,0 +1,1451 @@
+# Contexto del proyecto
+
+## Avance — 2026-12-27 — Plan maestro / Subplan 01: auditoría tamper-evident y exportación
+
+### Objetivo
+
+Iniciar la ejecución del plan maestro por la Fase 1 (Subplan 01) con el primer bloque de plataforma confiable: cadena de hashes en la auditoría, verificación de integridad y exportación de evidencia en JSONL/CSV para analistas/exportadores, con permiso `audit:read` y auditoría de la propia exportación.
+
+### Archivos involucrados
+
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261227000000_audit_chain/migration.sql`: campos `chain_index` (único), `previous_hash` y `hash` en `audit_events` para la cadena tamper-evident.
+- `backend/src/audit-integrity.ts` (nuevo): canonicalización JSON estable, cálculo SHA-256 del eslabón, hash génesis y verificación de cadena (detecta alteración, enlace roto y salto de secuencia).
+- `backend/src/models/prisma-infrastructure-repository.ts`: `addAudit` escribe la cadena bajo transacción con bloqueo de auditoría (`pg_advisory_xact_lock`); `listAudit` expone metadatos de cadena y `listAuditForExport` devuelve eventos ordenados para exportar.
+- `backend/src/interfaces/infrastructure-repository.ts`: `AuditEntry` ampliado con metadatos de cadena y método opcional `listAuditForExport`.
+- `backend/src/services/infrastructure-service.ts`: `exportAudit` (filtros, límite, auditoría `audit.exported`) y `verifyAudit` (verificación y `audit.chain.verified`).
+- `backend/src/controllers/audit-controller.ts` (nuevo), `backend/src/controllers/index.ts` y `backend/src/app.ts`: `GET /api/audit/export` (JSONL/CSV) y `GET /api/audit/verify`, autenticados con permiso `audit:read`, rate limit y `no-store`.
+- `backend/test/audit-chain.test.mjs` (nuevo): pruebas de cadena válida, alteración de detalles, enlace roto, salto de secuencia, exportación JSONL/CSV, verificación, validación y permisos.
+- `docs/planes/PLAN_SUB_01_PLATAFORMA_SEGURIDAD_ESCALA.md` y `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`: estado inicial de ejecución de la Fase 1.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md` y `docs/registros/CONTEXTO.md`: documentación de la cadena y endpoints.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: sin errores.
+- `node --test backend/test/audit-chain.test.mjs`: 2 aprobadas, 0 fallidas.
+- Los eventos previos a la migración quedan sin cadena (legado) y la cadena nueva comienza en el índice 1; la verificación cubre los eventos encadenados. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Evitar salto por cambio de altura de contenido y suavizar indicadores
+
+### Objetivo
+
+Eliminar el salto visual al cambiar pestañas de Configuración cuando las páginas tienen distinta altura y evitar que el indicador se mueva junto con el contenido; hacer que el indicador deslizante siga siendo suave y uniforme sin importar la distancia.
+
+### Archivos involucrados
+
+- `frontend/src/styles.css`: `scrollbar-gutter: stable` en `html` para que la aparición/desaparición de scrollbar no desplace el ancho de la página al cambiar de pestaña.
+- `frontend/src/templates/DashboardLayout.tsx`: la transición global de contenido usa solo opacidad (sin desplazamiento vertical) y se omite en `/configuracion/*`; las pestañas permanecen inmóviles mientras `SettingsRoute` anima solo el contenido inferior.
+- `frontend/src/routes/settings.tsx`: contenedor del `Outlet` con altura mínima y entrada suave (`opacity` + `y` pequeño) keyed por ruta; la barra de pestañas queda fuera de esa animación.
+- `frontend/src/motion.ts`: duración de pastilla deslizante `0.38 s`.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: nota del ajuste.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `frontend/test/ui-standards.test.mjs`: 2 aprobadas, 0 fallidas.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Indicadores deslizantes por medición y scroll estable del modal
+
+### Objetivo
+
+Corregir el salto de las pestañas de Configuración y del menú lateral reemplazando `layoutId` por un indicador único medido que se desplaza y estira suavemente; normalizar la duración sin importar la distancia; y hacer que el cuerpo del modal de servidor tenga scroll interno real con el pie fijo.
+
+### Archivos involucrados
+
+- `frontend/src/hooks/useSlidingIndicator.ts` (nuevo): mide pestaña/ítem activo y contenedor con `ResizeObserver`, devuelve posición y tamaño del indicador.
+- `frontend/src/atoms/SlidingIndicator.tsx` (nuevo): indicador absoluto animado con `motion` (`x`, `y`, `width`, `height`, opacidad).
+- `frontend/src/motion.ts`: `slidingTransition` con duración fija de `0.34 s`.
+- `frontend/src/routes/settings.tsx`: pestañas de Configuración con indicador medido que se estira y sigue la pestaña activa.
+- `frontend/src/templates/DashboardLayout.tsx`: `SidebarNav` con indicador medido para el menú lateral; transición de contenido mantenida.
+- `frontend/src/organisms/ServerFormModal.tsx` y `CloudConnectionForm.tsx`: contenedor de scroll separado del `fieldset`, `scrollbar-gutter:stable`, pie/encabezado fijos y cuerpo desplazable.
+- `frontend/test/ui-standards.test.mjs`: comprueba indicadores medidos y scroll del modal.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: ajuste posterior registrado.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Ajuste de modal SSH, indicadores deslizantes y transiciones de página
+
+### Objetivo
+
+Corregir el formulario de servidor para que todos los campos SSH sean visibles sin redimensionar la llave; hacer que el indicador activo de las pestañas de Configuración y del menú lateral se desplace con `layoutId`; y suavizar la navegación/carga de páginas con `motion`.
+
+### Archivos involucrados
+
+- `frontend/src/organisms/ServerFormModal.tsx`: distribución compacta en dos columnas; contraseña/passphrase en la misma fila; llave privada con altura reducida; huella y etiquetas visibles; scroll interno conservado.
+- `frontend/src/routes/settings.tsx`: indicador deslizante `layoutId="settings-active-tab"` en pestañas de Configuración.
+- `frontend/src/templates/DashboardLayout.tsx`: indicador deslizante por ámbito en menú lateral (`layoutId`), animación de contenido al cambiar de ruta con `useAnimationControls` y `useReducedMotion`.
+- `frontend/src/molecules/QueryPage.tsx`: transición `AnimatePresence` entre carga, error y datos.
+- `frontend/test/ui-standards.test.mjs`: comprueba indicadores `layoutId` y transición de contenido.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: nota de ajuste posterior.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Implementación de mejora de interfaz, alertas y animaciones
+
+### Objetivo
+
+Ejecutar el plan `PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: corregir el formulario de servidor Linux, reemplazar alertas nativas por diálogos y toasts accesibles, unificar navegación de retorno, mejorar responsive/estados de carga y añadir animaciones con `motion`.
+
+### Archivos involucrados
+
+- `frontend/package.json` y `pnpm-lock.yaml`: dependencias `@radix-ui/react-dialog`, `@radix-ui/react-alert-dialog` y `sonner`.
+- `frontend/src/providers/FeedbackProvider.tsx`: proveedor global de confirmaciones (`AlertDialog`), formularios de entrada (`Dialog`) y notificaciones (`Toaster`); hook `useFeedback`.
+- `frontend/src/main.tsx`: `MotionConfig reducedMotion="user"` y `FeedbackProvider` en la raíz.
+- `frontend/src/motion.ts`: tokens/variantes de movimiento (`modalMotion`, `overlayMotion`, `pageMotion`, `listItemMotion`).
+- `frontend/src/organisms/ServerFormModal.tsx` y `CloudConnectionForm.tsx`: layout flex con `min-h-0`, scroll interno estable, footer fijo, campos SSH agrupados y animados, `resize-y` acotado.
+- `frontend/src/hooks/useInventory.ts`, `useMcpAccess.ts`, `useCloudInventory.ts`, `useCloudApprovals.ts`, `useApprovals.ts`: reemplazo de `window.confirm`/`window.prompt` por `useFeedback` con confirmaciones/prompts propios y estados de envío.
+- `frontend/src/routes/settings.tsx` y `pages/Dashboard.tsx`: feedback global real para Configuración, toasts centralizados y `SettingsRoute` estable.
+- `frontend/src/atoms/BackButton.tsx`, `Skeleton.tsx`, `atoms/index.ts`: navegación de retorno, esqueleto de carga y exportaciones.
+- `frontend/src/molecules/Headings.tsx`, `QueryPage.tsx`: animación de encabezados, soporte de retorno y skeleton de carga.
+- `frontend/src/templates/DashboardLayout.tsx`: navegación móvil con drawer animado, overlay, Escape y cierre al cambiar de ruta.
+- `frontend/src/pages/ServerDetailsPage.tsx`, `CloudPage.tsx`, `FileRootsPage.tsx`, `PermissionsPage.tsx`, `RolePermissionsPage.tsx`: botones/encabezados de retorno consistentes, skeletons y animación de tarjetas.
+- `frontend/src/organisms/FileRootCard.tsx`: confirmación propia al restablecer raíces.
+- `frontend/src/ui.ts`, `atoms/Input.tsx`, `Select.tsx`, `TextArea.tsx`: foco visible/transiciones consistentes.
+- `frontend/test/ui-standards.test.mjs` (nuevo): comprueba ausencia de diálogos nativos y presencia de base de movimiento/feedback/layout estable.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: estado actualizado.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto (backend y frontend).
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin `window.alert`, `window.confirm` ni `window.prompt` en `frontend/src`.
+- Revisión visual manual en navegador pendiente de confirmación del usuario. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan de mejora de interfaz, alertas y animaciones por partes
+
+### Objetivo
+
+Crear un plan ejecutable por partes para mejorar toda la interfaz del panel, corregir el defecto del formulario de servidor Linux (campos de passphrase y huella SSH ocultos hasta redimensionar el textarea de llave), reemplazar `window.confirm`/`window.prompt` por diálogos y notificaciones con librería accesible, estandarizar navegación/retorno, añadir estados de carga/error y aplicar animaciones suaves con `motion`.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md` (nuevo): diagnóstico concreto del código actual, decisiones de librerías (Radix UI AlertDialog/Dialog + Sonner sobre `motion` existente), siete partes de ejecución (0–6), archivos previsibles, criterios de aceptación, pruebas y riesgos.
+- `docs/planes/PLAN_SUB_07_EXPERIENCIA_PANEL_INTEGRACIONES_DISENO.md`: referencia al plan de ejecución detallado.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Plan dividido en partes secuenciales con validación entre cada una; no se modificó código de frontend en esta tarea.
+- Hallazgos verificados en el código: 6 usos de `window.confirm`/`window.prompt` en hooks, `motion` solo aplicado al toast del panel, diálogo nativo con área desplazable sin `min-h-0` en `ServerFormModal` y botones de retorno inconsistentes.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan maestro de cobertura empresarial y limpieza de planes obsoletos
+
+### Objetivo
+
+Incorporar al repositorio el plan maestro y sus ocho subplanes de cobertura empresarial (plataforma/seguridad, operaciones Windows, Linux, observabilidad/analítica, red/almacenamiento/respaldo/PKI, nube/virtualización/contenedores, experiencia/diseño e identidad/AD al final), y retirar los planes anteriores ya completados o reemplazados para dejar una única hoja de ruta vigente.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md` (nuevo, movido desde el directorio de planificación): visión, principios, línea base actual, personas, orden de fases, arquitectura objetivo, estándares de aceptación y riesgos.
+- `docs/planes/PLAN_SUB_01_PLATAFORMA_SEGURIDAD_ESCALA.md` … `docs/planes/PLAN_SUB_08_IDENTIDAD_DIRECTORIO_AD.md` (nuevos): subplanes detallados en orden de ejecución, con AD/identidad como última fase.
+- Planes retirados de `docs/planes/`: `PLAN_ADMINISTRACION_MCP.md`, `PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `PLAN_DASHBOARD.md`, `PLAN_DISENO_FRONTEND.md`, `PLAN_GIT.md`, `PLAN_INSTALADOR_CERTIFICADOS.md`, `PLAN_MCP_DISPONIBILIDAD.md`, `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `PLAN_REFACTOR_FRONTEND.md`, `PLAN_TERMINAL_WEB.md`, `PLAN_TIPOGRAFIA_FRONTEND.md` y `PLAN_UI_MODULAR.md`; su historial permanece en este registro.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `docs/planes` contiene únicamente el plan maestro y sus ocho subplanes vigentes.
+- Las referencias internas del plan maestro apuntan a los nombres `PLAN_SUB_*.md` existentes.
+- El directorio temporal de planificación de OpenCode quedó sin copias duplicadas.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Configuración de raíces permitidas (`fileRoots`) desde la vista
+
+### Objetivo
+
+Permitir que un administrador configure las raíces permitidas de archivos por servidor desde **Configuración → Carpetas permitidas**, sin reenviar credenciales, con validación por sistema operativo, alcance, auditoría y sin exponer rutas fuera de la allowlist.
+
+### Archivos involucrados
+
+- `backend/src/services/infrastructure-service.ts`: métodos `listFileRootSettings` y `updateServerFileRoots`; vista de raíces configuradas/efectivas/predeterminadas, validación reutilizada (`normalizeFileRoots`), actualización sin alterar credenciales y auditoría `server.file_roots.updated` (sin secretos).
+- `backend/src/controllers/settings-controller.ts`: `GET /api/settings/file-roots` y `PUT /api/settings/file-roots/:serverId` con permiso `servers:write`, validación Zod y rate limit.
+- `backend/src/app.ts`: inyección de `InfrastructureService` en el controlador de configuración.
+- `frontend/src/validation.ts`: `parseFileRootsText` para validar y normalizar rutas Windows/Linux en el cliente.
+- `frontend/src/hooks/useFileRoots.ts` y `frontend/src/hooks/index.ts`: carga con cancelación, estado de guardado por servidor y actualización de raíces.
+- `frontend/src/organisms/FileRootCard.tsx` y `frontend/src/organisms/index.ts`: tarjeta por servidor con rutas efectivas, editor, guardar y restablecer predeterminadas.
+- `frontend/src/pages/FileRootsPage.tsx` y `frontend/src/pages/index.ts`: página de configuración con permisos `settings:manage` y `servers:write`.
+- `frontend/src/routes/settings.tsx` y `frontend/src/routes/Router.tsx`: pestaña **Carpetas permitidas** y ruta `/configuracion/archivos`, más el fallback SPA existente `/configuracion/:section`.
+- `backend/test/settings-file-roots.test.mjs` (nuevo): listado, normalización, credenciales intactas, auditoría, validación de rutas Windows/Linux, permisos y alcance.
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto en contratos, backend y frontend.
+- `pnpm lint`: sin errores.
+- `pnpm test` (con `OPENSSL_BIN`): 66 pruebas, 62 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 4 pruebas nuevas de `backend/test/settings-file-roots.test.mjs`.
+- Pruebas dirigidas `backend/test/settings-file-roots.test.mjs`: 4 aprobadas; `frontend/test/dev-proxy.test.mjs`: 1 aprobada.
+- `git diff --check`: solo avisos esperados de conversión LF/CRLF en Windows.
+- La vista permite dejar la lista vacía para volver a las raíces predeterminadas del SO; los cambios quedan auditados. El plan de animaciones y diseño visual queda pendiente para una tarea posterior. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Fix WinRM `spawn ENAMETOOLONG` tras añadir diagnósticos
+
+### Objetivo
+
+Corregir el fallo de todas las operaciones WinRM (`health`, `services`, diagnósticos) en Windows Server después de ampliar el script PowerShell del conector: `spawn ENAMETOOLONG` al superar el límite de línea de comandos de Windows.
+
+### Causa
+
+El script PowerShell embebido en `winrm-connector.ts` creció hasta 25,662 caracteres; al codificarlo en UTF-16LE/Base64 para `-EncodedCommand` ocupaba 68,432 caracteres, por encima del máximo de Windows (~32,767). El proceso Node fallaba al lanzar PowerShell antes de conectar por WinRM.
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: se eliminó `-EncodedCommand`; el script se escribe con BOM UTF-8 en un archivo temporal exclusivo (`infraops-winrm-*/winrm.ps1`) y se ejecuta con `-File` (con `-ExecutionPolicy Bypass` en Windows). El temporal se elimina al cerrar/fallar y se propaga el error de creación.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- Pruebas dirigidas `diagnostics.test.mjs` y `mcp-diagnostics.test.mjs`: 7 aprobadas, 0 fallidas.
+- Prueba manual del conector compilado contra un host local sin WinRM: el proceso lanza PowerShell y devuelve error de conexión remota (ya no `ENAMETOOLONG`), sin dejar directorios temporales.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 6 (documentación y validación final)
+
+### Objetivo
+
+Cerrar el plan con la guía de operaciones MCP actualizada a 5A–5C (archivos/compartidos, logs/auditoría e inventario), enlazarla desde la documentación principal y registrar la validación final.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_MCP_OPERACIONES.md` (nuevo): catálogo completo de las 42 herramientas MCP agrupadas por inventario/servicios, diagnóstico, archivos/permisos/compartidos, logs/auditoría, inventario de cumplimiento, nube y resumen; tabla de permisos, casos de uso, allowlists `fileRoots`, límites, aprobaciones, diferencias Linux/Windows, errores frecuentes y verificación rápida.
+- `README.md` y `docs/guias/MANUAL_USUARIO.md`: enlace a la guía de operaciones MCP.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`: estado **completado**, Fase 6 detallada (5A–5C) y pendientes de validación marcados.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- `pnpm db:validate`: esquema válido.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 62 pruebas, 58 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Enlaces relativos de la guía nueva y documentos enlazados: sin destinos rotos. Sin secretos registrados.
+- Plan `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` cerrado (Fases 1–6 completadas).
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 5 (archivos/compartidos, logs/auditoría e inventario)
+
+### Objetivo
+
+Implementar la ampliación de la Fase 5 propuesta tras la investigación: 5A archivos, permisos y carpetas compartidas con allowlist y aprobaciones; 5B búsqueda de logs y auditoría por MCP; 5C inventario de seguridad/cumplimiento y resumen consolidado.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: permisos `servers:files:read`, `servers:files:write`, `servers:shares:manage` y `servers:inventory:read` (Root/Admin/Operador según perfil), tipo `FileChangeRequest`, `fileRoots` en `PublicServer` y campos opcionales en `ServiceInfo`.
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261226010000_file_changes/migration.sql`: columna `servers.file_roots` y tabla/enums `file_change_requests`.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos de archivos, logs, inventario y cambios; interfaces `ServerFilesConnector` y `ServerInventoryConnector`; `tailLog` con `level`/`since`, `searchLogs` y `logSources` en `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts` y `backend/src/connectors/operations-parsers.ts`: parsers, normalizadores y validaciones de archivos, logs, inventario, allowlists y límites.
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: implementación SSH (SFTP/SSH) y WinRM (PowerShell 5.1) de archivos, permisos, recursos compartidos, logs y las ocho consultas de inventario; `services.list` ampliado.
+- `backend/src/services/infrastructure-service.ts`: allowlist `fileRoots` por servidor (con valores por defecto), resolución de rutas sin `..`, bloqueo de archivos sensibles, validación OS-specific, auditoría `server.files.*`, `server.inventory.*`, `file.change.*`, `audit.searched`; métodos de lectura, solicitud, aprobación y ejecución de cambios de archivos, `searchLogs`, `logSources`, `searchAudit` y `overview`.
+- `backend/src/controllers/mcp-controller.ts`: herramientas `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares`, `servers.create_folder`, `servers.create_shared_folder`, `servers.set_permissions`, `servers.search_logs`, `servers.log_sources`, `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync`, `servers.list_connections`, `audit.search` e `infra.overview`; `servers.disk_usage` acepta `path`.
+- `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/models/prisma-infrastructure-repository.ts`: persistencia y filtros de `file_change_requests`, `fileRoots`, consultas de auditoría con filtros y `ServerStorageInput`.
+- `backend/src/graphql/schema.ts`, `backend/src/controllers/graphql-controller.ts`: `FileChangeRequest`, `fileChanges`, `decideFileChange`, `Server.fileRoots` y `ServerInput.fileRoots`.
+- Frontend: `frontend/src/hooks/useApprovals.ts`, `frontend/src/pages/DashboardPages.tsx`, `frontend/src/routes/panel.tsx`: consulta de cambios de archivos y sección **Archivos y permisos** con aprobación/rechazo en **Aprobaciones**.
+- Pruebas: `backend/test/mcp-files-inventory.test.mjs` (nuevo), `backend/test/operations.test.mjs` (nuevo), `backend/test/mcp-diagnostics.test.mjs` (herramientas registradas), `backend/test/diagnostics.test.mjs` (ajuste de comando citado).
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_PERMISOS.md`, `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck` y `pnpm build`: correctos en contracts, backend y frontend.
+- Script PowerShell validado con el parser de `powershell.exe`: `SYNTAX_OK` (4694 tokens).
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 62 pruebas, 58 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Requiere aplicar la migración `20261226010000_file_changes` (`pnpm db:deploy`) antes de usar la nueva versión. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 4 (herramientas MCP de diagnóstico)
+
+### Objetivo
+
+Exponer las operaciones de diagnóstico de solo lectura como herramientas MCP con permiso y alcance, validación, auditoría y pruebas, incluyendo `servers.tail_log` con orígenes permitidos.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: nuevo permiso `servers:diagnostics:read` en `allPermissions` y en los valores por defecto de Admin y Operador (Root lo hereda de `*`; Lector no lo trae por defecto y puede recibirlo por excepción).
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `LogTailQuery`/`LogTail`, allowlist inicial de archivos de log y registros de eventos de Windows, y `tailLog` en `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts`: normalización de log, allowlist y validación de líneas (`1..200`, 50 por defecto).
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: `tailLog` en Linux (`journalctl -u` o `tail` sobre archivo permitido) y Windows (`Get-WinEvent` sobre `Application`, `System` o `Security`).
+- `backend/src/services/infrastructure-service.ts`: métodos de diagnóstico con permiso `servers:diagnostics:read`, alcance, validación Zod de parámetros y auditoría `server.diagnostic.operation`, `server.diagnostic.denied` y `server.diagnostic.failed` (sin salida ni credenciales); `findPort`, `listProcesses` y `tailLog` registran solo metadatos acotados.
+- `backend/src/controllers/mcp-controller.ts`: herramientas `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.list_system_users` y `servers.network_info`.
+- `backend/test/mcp-diagnostics.test.mjs` (nuevo): contratos, permisos, alcance, validación, auditoría, sanitización de errores y registro/llamada de herramientas MCP; `backend/test/diagnostics.test.mjs` ampliado con `tailLog` SSH y WinRM.
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_PERMISOS.md`, `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- Script PowerShell validado con el parser de `powershell.exe`: `SYNTAX_OK`.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 53 pruebas, 49 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 5 pruebas nuevas de `backend/test/mcp-diagnostics.test.mjs` y las pruebas ampliadas de `backend/test/diagnostics.test.mjs`.
+- Fase 4 completada. Pendientes del plan: Fase 5 (explorador de archivos y carpetas compartidas con allowlists por servidor y aprobaciones) y Fase 6 (guía de operaciones MCP y validación final). Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fase 3 (conectores de diagnóstico)
+
+### Objetivo
+
+Ampliar los conectores SSH y WinRM con operaciones enumeradas de solo lectura para diagnosticar el sistema (información general, puertos en escucha, proceso por puerto, procesos, discos, usuarios/grupos y red), con límites, validación de parámetros y pruebas con fixtures, sin exponer aún herramientas MCP ni permisos nuevos (eso corresponde a la Fase 4).
+
+### Archivos involucrados
+
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: nuevos tipos (`SystemInfo`, `ListeningPort`, `PortProcessInfo`, `ProcessInfo`, `ProcessQuery`, `DiskUsageEntry`, `SystemAccounts`, `NetworkInfo`) e interfaz `ServerDiagnosticsConnector`.
+- `backend/src/connectors/diagnostic-parsers.ts` (nuevo): parsers de salidas Linux (secciones `--INFRAOPS-*--`, puertos, procesos, discos, usuarios y red), normalizadores de respuestas WinRM y validación de puerto/consulta de procesos; límites de 200 elementos/100 discos y 25 procesos por defecto (máximo 100).
+- `backend/src/connectors/ssh-connector.ts`: `SshConnector` implementa `ServerDiagnosticsConnector` con comandos fijos; `processByPort` valida el puerto y consulta `ss`, `ps` y `readlink /proc/<pid>/cwd`; el filtro de procesos se aplica en Node.
+- `backend/src/connectors/winrm-connector.ts`: nuevos modos del script PowerShell (5.1 compatible) para las siete operaciones, tope de salida de 256 KiB en `runPowerShell` y constructor con runner inyectable para pruebas; se conservan las operaciones existentes.
+- `backend/test/diagnostics.test.mjs` (nuevo): fixture SSH real con `ssh2` y fixture WinRM por runner inyectado para las siete operaciones, validación de parámetros y no inyección de filtros.
+- Documentación: `docs/reglas/REGLAS_DESARROLLO.md` (fila de reutilización), `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (estado y validación de Fase 3) y este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm typecheck`: correcto en contracts, backend y frontend.
+- Script PowerShell validado sintácticamente con el parser de `powershell.exe`: `SYNTAX_OK`.
+- `pnpm test` (con OpenSSL de Git en `OPENSSL_BIN`): 48 pruebas, 44 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 2 pruebas nuevas de `backend/test/diagnostics.test.mjs`.
+- Fase 3 completada. Pendientes del plan: Fase 4 (herramientas MCP de diagnóstico y permiso `servers:diagnostics:read`), Fase 5 (archivos/carpetas compartidas) y Fase 6 (documentación y validación de las nuevas herramientas). Sin secretos registrados.
+
+## Avance — 2026-12-26 — Guía de permisos
+
+### Objetivo
+
+Crear una guía de usuario y administración que explique los roles, los permisos disponibles, las excepciones por rol y por usuario, el alcance, las protecciones y la resolución de permisos efectivos.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_PERMISOS.md` (nuevo): modelo de resolución `usuario → rol → defecto`, regla derivada de `servers:read`, tabla de los 20 permisos con valores por defecto, permisos por pantalla, alcance, gestión en el panel, protecciones y auditoría, ejemplos y problemas frecuentes.
+- `README.md` y `docs/guias/MANUAL_USUARIO.md`: enlaces a la nueva guía.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Guía redactada a partir del código vigente (`contracts/src/index.ts`, `authorization-service.ts`, `settings-controller.ts`, `Router.tsx`, `RolePermissionsPage.tsx` y `PermissionsPage.tsx`); sin cambios de código.
+- `git diff --check`: sin errores de whitespace.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan operaciones MCP: Fases 1–2 (permisos por rol y por usuario)
+
+### Objetivo
+
+Implementar permisos editables en dos niveles (rol y usuario) con resolución `usuario → rol → defecto` y las páginas del panel para gestionarlos.
+
+### Archivos involucrados
+
+- `contracts/src/index.ts`: `allPermissions`, `criticalPermissions`, `defaultRolePermissions`, `defaultPermissionFor`, `hasPermission(role, overrides, permission, roleOverrides)`; `PublicUser.rolePermissions`; `safeReturnPath` con `/configuracion/roles`.
+- `backend/prisma/schema.prisma` + migración `20261226000000_role_permissions`: tabla `role_permissions` (role UserRole PK, overrides JSONB, updated_at).
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: `listRolePermissions`, `getRolePermission`, `upsertRolePermission`.
+- `backend/src/services/authorization-service.ts`: cache de overrides por rol (`setRolePermissionOverrides`, `replaceRolePermissionOverrides`, `getRolePermissionOverrides`) y `can()` con precedencia usuario→rol→defecto.
+- `backend/src/controllers/auth-controller.ts`: `publicUser` incluye `rolePermissions`.
+- `backend/src/controllers/settings-controller.ts`: `GET/POST /api/settings/roles` (agregar/quitar por rol, protecciones root/self/críticos, auditoría `role.permission.updated`); `POST /api/settings/permissions` acepta `enabled: null` para restablecer.
+- `backend/src/middleware/permission.ts`: corregido `require()` inexistente en ESM (import de `can`).
+- `backend/src/middleware/error-handler.ts`: mapea `ValidationError`→400, `AccessError`→403, `MissingEntityError`→404.
+- `frontend/src/permissions.ts`: `can()` usa `user.rolePermissions`.
+- `frontend/src/pages/RolePermissionsPage.tsx` (nuevo) y `frontend/src/pages/PermissionsPage.tsx` (reescrita: heredado/override/restablecer).
+- `frontend/src/routes/settings.tsx` (pestañas Certificados / Roles y permisos / Permisos por usuario) y `Router.tsx` (ruta `roles`).
+- Pruebas: `backend/test/role-permissions.test.mjs` y `backend/test/settings-roles.test.mjs`.
+- Documentación: `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores. `pnpm test`: 46 pruebas (42 aprobadas, 0 fallidas, 4 omitidas por diseño).
+- Endpoints exigen `permissions:manage`; roles sin permiso reciben 403; cambios auditados.
+- Fase 1 y 2 completadas; siguientes: conectores de diagnóstico y herramientas MCP.
+
+## Avance — 2026-12-26 — Cierre de la fase del instalador y arranque del plan de operaciones MCP
+
+### Objetivo
+
+Cerrar la validación del instalador (Linux y Windows Server) y pasar al plan `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: marcado cerrado; Windows Server 2022 validado; pendientes futuros documentados (Debian/global/Win10/11/Docker).
+- `docs/guias/GUIA_INSTALACION.md`: checklist actualizado con Windows Server 2022 y nota de servicio del sistema (PM2/nginx) para un plan posterior.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`: siguiente plan a ejecutar (herramientas MCP de infraestructura + permisos por rol y por usuario).
+
+### Resultado
+
+- Fase de instalador cerrada por el usuario (2026-12-26): probado en Ubuntu Server y Windows Server 2022 (modo usuario, PostgreSQL embebido, asistente, HTTPS, login local, WinRM/TLS, MCP desde OpenCode).
+- Pendiente futuro: correr como verdadero servicio (PM2/nginx/arranque automático) en un plan posterior.
+
+## Avance — 2026-12-26 — Fix salud WinRM: uptime incompatible con Windows PowerShell 5.1
+
+### Objetivo
+
+Corregir el fallo de "Salud del servidor" en Windows (`Get-CimInstance` funcionaba; fallaba el formateo del uptime).
+
+### Causa
+
+`TimeSpan.ToString('d\d h\h m\m')` lanza `FormatException` en Windows PowerShell 5.1 / .NET Framework (comprobado localmente).
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: uptime calculado con `('{0}d {1}h {2}m' -f $uptime.Days, $uptime.Hours, $uptime.Minutes)`.
+
+### Resultado y validación
+
+- Verificado en PowerShell 5.1: el formato anterior lanzaba `FormatException`; el nuevo produce `0d 2h 14m`.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Log de fallos en salud y servicios del servidor
+
+### Objetivo
+
+Registrar en consola el error real cuando falla `serverHealth` o `listServices` (se ocultaba con mensajes genéricos en la UI).
+
+### Archivos involucrados
+
+- `backend/src/services/infrastructure-service.ts`: `serverHealth` y `listServices` registran `Fallo al consultar salud/servicios (<conector>) con <host>: <detalle>` (recortado a 500 caracteres, sin credenciales).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — WinRM: aceptar respuesta booleana serializada en `checkConnection`
+
+### Objetivo
+
+Corregir `WinRM no confirmó la conexión` cuando PowerShell 5.1 devuelve el booleano serializado (array/objeto/string) en lugar de `true` plano.
+
+### Archivos involucrados
+
+- `backend/src/connectors/winrm-connector.ts`: `isConfirmedTrue` acepta `true`, `"true"`, arrays y `{ value: true }`; si no coincide, el error incluye la respuesta JSON recibida (recortada, sin credenciales) para diagnóstico.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Diagnóstico del fallo "Comprobar conexión" WinRM
+
+### Objetivo
+
+Exponer el motivo real del fallo de comprobación de conexión y usar `powershell.exe` por defecto en Windows (antes `pwsh`, ausente en Windows Server).
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: `powershellBin` por defecto `powershell.exe` en `win32`, `pwsh` en otros; `POWERSHELL_BIN` sigue teniendo prioridad.
+- `backend/src/services/infrastructure-service.ts`: `checkServerConnection` registra en consola `Fallo al comprobar conexión (<conector>) con <host>: <detalle>` (sin secretos) y mantiene el mensaje genérico en la UI.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — PostgreSQL embebido reutilizable entre reinicios (fix initdb repetido)
+
+### Objetivo
+
+Evitar que al reiniciar la app con Postgres embebido se ejecute `initdb` otra vez (fallaba con “directory exists but is not empty”), que la contraseña cambiara en cada arranque y que `CREATE DATABASE` fallara si ya existía.
+
+### Archivos involucrados
+
+- `backend/src/runtime/embedded-postgres.ts`: detecta clúster inicializado por `PG_VERSION` y solo ejecuta `initdb` la primera vez; persiste la contraseña en `postgres-password` (0600) y la reutiliza; crea la base `infraops` solo si no existe; mensaje claro si el directorio de datos quedó incompleto.
+
+### Resultado y validación
+
+- Prueba local de reinicio: dos arranques consecutivos de `startEmbeddedPostgres()` con el mismo directorio se conectan (`start #1` y `start #2` con `SELECT 1`), incluyendo `stop()` entre ambos.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Windows: evitar chmod de `embedded-postgres` en `Program Files`
+
+### Objetivo
+
+Corregir `EPERM: operation not permitted, chmod ... postgres.exe` al ejecutar InfraOps con un usuario estándar desde `C:\Program Files\InfraOps`.
+
+### Causa
+
+`embedded-postgres` llama `fs.chmod` sobre sus binarios al iniciar; en Windows no es necesario y un usuario estándar no tiene permiso de modificar archivos en Program Files.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: tras `pnpm deploy`, parchea `node_modules/embedded-postgres/dist/index.js` añadiendo `process.platform !== "win32"` a la condición del `chmod`; registra si el patrón existe antes de parchear.
+
+### Resultado y validación
+
+- Empaquetado regenerado y parche verificado en `installer/runtime/backend/node_modules/embedded-postgres/dist/index.js` línea 72.
+- Alternativa inmediata en instalaciones existentes: `icacls` con Modify solo sobre `backend\node_modules\@embedded-postgres` para el usuario estándar.
+- Pendiente: prueba real en Windows Server.
+
+## Avance — 2026-12-26 — Runtime Windows con `node-linker=hoisted` (fix `exit-hook` tras robocopy)
+
+### Objetivo
+
+Evitar que la copia con robocopy rompa las dependencias transitivas de pnpm (junctions `.pnpm`) al instalar en Windows Server.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: `pnpm deploy` ahora con `--config.node-linker=hoisted` (dependencias planas sin symlinks/junctions; `exit-hook` en el nivel superior).
+- `installer/install.ps1`: copia con robocopy (commit anterior `b0cf182`).
+
+### Resultado y validación
+
+- Runtime hoisted copiado con robocopy a una carpeta temporal y arrancado desde la copia: `GET /api/setup` responde 200 `{"installed":false,...}`.
+- `node_modules/.pnpm` vacío, `exit-hook` presente en `backend/node_modules`. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Preparación de instalación para Windows Server
+
+### Objetivo
+
+Dejar listos los instaladores para probar en Windows Server (incluido Server Core) y documentar el procedimiento.
+
+### Archivos involucrados
+
+- `installer/install.ps1`: escribe `infraops.env` en ambos modos (NODE_ENV=development para poder abrir el asistente HTTP antes del certificado, PORT=3000, BIND_HOST=0.0.0.0; `INFRAOPS_RUNTIME_DIR` en global), omite el acceso directo si no hay escritorio (Server Core) y muestra la URL para acceso por LAN.
+- `installer/install.sh`: escribe `infraops.env` en ambos modos con `NODE_ENV=development` y `BIND_HOST=0.0.0.0` (antes el modo usuario dependía de variables pasadas a mano y el global fallaba en el primer arranque por `NODE_ENV=production` sin certificado).
+- `installer/runtime/` regenerado en Windows con `pnpm deploy` (incluye binarios `embedded-postgres` windows-x64).
+
+### Resultado y validación
+
+- `install.ps1` validado sintácticamente con el parser de PowerShell (0 errores).
+- Runtime de Windows contiene `start.bat`, `backend/dist`, `frontend/dist` y dependencias `windows-x64`. Pendiente: prueba real en Windows Server.
+
+## Avance — 2026-12-26 — Prueba Linux superada, Windows pendiente y nuevo plan de herramientas MCP
+
+### Objetivo
+
+Registrar que la instalación en Linux (Ubuntu Server) quedó validada, dejar pendiente Windows (cliente y Windows Server), y planificar la siguiente etapa de capacidades MCP + permisos por rol.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_INSTALADOR_CERTIFICADOS.md`: estado actualizado, prueba Linux marcada como superada, Windows/Windows Server y Debian pendientes, sección de pruebas de instalación.
+- `docs/guias/GUIA_INSTALACION.md`: alcance de Windows Server (PowerShell 5.1+, Server Core sin GUI) y checklist de validación actualizado.
+- `docs/planes/PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md` (nuevo, plan futuro): herramientas MCP de diagnóstico (puertos, procesos, discos, usuarios, logs, red), archivos/carpetas y carpetas compartidas con permisos, y gestión de permisos en **dos niveles**: por rol (matriz editable) y por usuario (override: agregar/quitar/restablecer), con resolución usuario > rol > defecto.
+
+### Resultado
+
+- Linux (Ubuntu Server): prueba de instalación por usuario con base externa, asistente por LAN, HTTPS autofirmado y login local — **superada**.
+- Windows 10/11 y **Windows Server** (incluido Server Core): contemplado por diseño, pendiente de prueba real.
+- Nuevo plan propuesto para después de cerrar el instalador. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Fase 6: login local habilitado para instalaciones del asistente
+
+### Objetivo
+
+Permitir que el administrador creado en el asistente pueda iniciar sesión con correo y contraseña en la instalación (antes solo aparecía el aviso de OIDC).
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: `localAuthEnabled` se activa automáticamente cuando existe `runtimeConfig.admin` (administrador del asistente); en `production` se exige OIDC solo si no hay administrador local del asistente.
+- `backend/src/services/authentication-service.ts`, `backend/src/middleware/authentication.ts`, `backend/src/services/infrastructure-service.ts`: el filtro que rechaza usuarios locales en producción no aplica a instalaciones creadas por el asistente (`config.installed`).
+- `frontend/src/pages/Login.tsx`: muestra el formulario local cuando `providers.local` está activo y oculta el aviso de OIDC; textos neutrales (sin “pruebas”).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Causa raíz del 500 en `/`: dotfiles en la ruta de instalación por usuario
+
+### Objetivo
+
+Corregir el `500 {"error":"Error interno..."}` al abrir `/` cuando la app está instalada bajo una ruta con un segmento que empieza por punto (p. ej. `~/.local/opt/infraops`).
+
+### Causa
+
+`res.sendFile` usa el paquete `send` con `dotfiles: "ignore"` por defecto; al recibir una ruta absoluta con el segmento `.local`, `send` responde `404 Not Found`, que el manejador convertía en 500.
+
+### Archivos involucrados
+
+- `backend/src/app.ts`: `res.sendFile(index.html, { dotfiles: "allow" }, callback)` (la ruta es fija y calculada por el servidor). Se mantiene la resolución robusta de `frontend/dist`.
+
+### Resultado y validación
+
+- Prueba local: ruta absoluta con `.local` sin opción → 500 `Not Found`; con `{ dotfiles: "allow" }` → 200 HTML.
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Diagnóstico de frontend no encontrado en runtime instalado
+
+### Objetivo
+
+Hacer robusta la resolución del directorio `frontend/dist` en runtime y registrar qué petición provoca errores 500.
+
+### Archivos involucrados
+
+- `backend/src/app.ts`: `publicDirectory` se elige probando varios candidatos (`../../frontend/dist`, `../frontend/dist`, `process.cwd()/frontend/dist`, `../frontend/dist`) hasta encontrar `index.html`; se exporta.
+- `backend/src/start.ts`: registra la ruta de frontend resuelta al arrancar.
+- `backend/src/middleware/error-handler.ts`: el log incluye método y ruta (`Error no controlado en GET /...: mensaje`).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+
+## Avance — 2026-12-26 — Fase 6: corrección del modo base de datos externa
+
+### Objetivo
+
+Corregir el arranque instalado con base de datos **externa** (URL de PostgreSQL), que no aplicaba migraciones ni creaba el administrador inicial.
+
+### Archivos involucrados
+
+- `backend/src/index.ts`: `startNormalMode` resuelve la URL (embebida o externa), ejecuta `runMigrations` y `createInitialAdmin` en ambos modos; el admin se crea solo si no existe (`upsert` con `update: {}`).
+- `backend/src/setup/setup-app.ts`: valida que la URL externa empiece por `postgresql://` o `postgres://`.
+- `backend/src/config.ts`: prioridad de variables de entorno con `trim() ||` (evita que un valor vacío anule la configuración de runtime); validación de URL de BD solo para modo externo.
+- `backend/src/middleware/error-handler.ts`: registra `Error no controlado: <mensaje>` en consola.
+- `backend/src/app.ts` y `contracts/src/index.ts`: rutas SPA `/configuracion/:section` y `safeReturnPath`.
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+- Prueba local de punta a punta con PostgreSQL temporal como base externa: `/healthz` 200, `GET /` 200 (`text/html`), login local 200 (migraciones y admin aplicados al arrancar).
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Fase 6: asistente accesible por LAN durante la instalación
+
+### Objetivo
+
+Permitir abrir el asistente de instalación desde otro equipo (p. ej. Windows hacia la IP `192.168.243.130` de la VM) sin relajar la seguridad una vez instalado.
+
+### Archivos involucrados
+
+- `backend/src/config.ts`: la restricción de HTTP a localhost se aplica solo cuando `installed` es `true`.
+- `backend/src/setup/setup-app.ts`: `startSetupServer` escucha en `config.bindHost`; al completar el asistente se exige HTTPS para `publicUrl` cuando el host no es loopback.
+- `backend/src/setup/wizard-page.ts`: texto de ayuda actualizado (HTTP solo en localhost; acceso remoto con HTTPS).
+
+### Resultado y validación
+
+- `pnpm test`: 33 aprobadas, 0 fallidas, 4 omitidas por diseño.
+- Runtime empaquetado arranca con `BIND_HOST=0.0.0.0` y `PUBLIC_URL=http://192.168.243.130:3125` en modo instalación y responde `GET /api/setup` 200.
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Fase 6: corrección del empaquetado del runtime (pnpm deploy)
+
+### Objetivo
+
+Corregir el empaquetado del runtime portable, que fallaba al iniciar con `Cannot find package 'exit-hook'` porque la copia manual de `node_modules` no preservaba la estructura de symlinks de pnpm (`.pnpm`).
+
+### Archivos involucrados
+
+- `installer/package-runtime.js`: reescrito para usar `pnpm --filter @infraops/backend deploy installer/runtime/backend`, que genera un backend autocontenido con todas las dependencias transitivas. Copia `frontend/dist` a `installer/runtime/frontend/dist` y genera `start.sh`/`start.bat` en la raíz del runtime.
+- `.gitignore`: agregado `installer/runtime/` (es generado).
+- `installer/runtime/*`: retirados del índice de Git (`git rm --cached`).
+
+### Resultado y validación
+- `node installer/package-runtime.js` genera `runtime/backend/` (con `dist`, `prisma`, `node_modules` con `embedded-postgres` y `exit-hook`), `runtime/frontend/dist/`, `runtime/start.sh` y `runtime/start.bat`.
+- El runtime empaquetado arranca en modo instalación y `GET /api/setup` responde `{"installed":false,...}`.
+- Pendiente: probar el instalador completo en Ubuntu Server (reempaquetar con `pnpm deploy`).
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 6 (instaladores nativos por SO)
+
+### Objetivo
+
+Crear los instaladores nativos para Windows y Linux (Ubuntu Server / Debian Server) que permitan a un usuario sin conocimientos de servidores instalar InfraOps sin tocar archivos de configuración ni la terminal.
+
+### Archivos involucrados
+
+- `installer/package-runtime.js` (nuevo): script de empaquetado del runtime portable. Copia `backend/dist`, `frontend/dist`, `contracts/dist`, `node_modules` y crea `start.bat` (Windows) y `start.sh` (Linux).
+- `installer/runtime/` (generado): carpeta con el runtime portable listo para distribuir.
+- `installer/install.ps1` (nuevo): script de PowerShell para Windows. Pregunta modo de instalación (global/usuario), ruta de instalación (con opción "Examinar" implícita via parámetro), copia el runtime, crea acceso directo en Escritorio y opcionalmente lanza la app.
+- `installer/install.sh` (nuevo): script de Bash para Linux (Ubuntu/Debian). Equivalente al de PowerShell: crea directorios, copia runtime, configura `INFRAOPS_RUNTIME_DIR` en instalaciones globales, crea acceso directo en Escritorio y opcionalmente lanza la app.
+- `docs/guias/GUIA_INSTALACION.md`: actualizada con la sección de pendiente para el instalador (ruta + Examinar, tecnología del instalador).
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm test`: 33 pruebas aprobadas, 0 fallidas, 3 omitidas por diseño.
+- `backend build` y `frontend build`: compilan correctamente con TypeScript estricto.
+- El runtime portable incluye launchers para Windows y Linux, archivo de entorno de ejemplo y todos los módulos necesarios.
+- Sin secretos registrados.
+
+### Pendiente para validación del usuario
+
+- Probar `installer/install.ps1` en Windows (instalación global y por usuario).
+- Probar `installer/install.sh` en Ubuntu Server / Debian Server (instalación global y por usuario).
+- Verificar que el asistente web se abre en `http://localhost:3000` tras la instalación.
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 5 (Postgres embebido + migraciones automáticas)
+
+### Objetivo
+
+Implementar la página de gestión de certificados, la página de gestión de permisos por rol y el control de vistas basado en permisos, todo accesible solo por el admin de la aplicación.
+
+### Archivos involucrados
+
+- `backend/src/middleware/permission.ts` (nuevo): `requirePermission(permission)` middleware, falla cerrado con 403.
+- `backend/src/controllers/settings-controller.ts` (nuevo): endpoints `GET/POST /api/settings/certificates` y `GET/POST /api/settings/permissions`. Validación criptográfica del par cert+clave (firma/verificación SHA256), almacenamiento con permisos 0600, auditoría, rate limiting, protección contra auto-bloqueo de permisos críticos.
+- `backend/src/controllers/index.ts`: exporta `registerSettingsController`.
+- `backend/src/app.ts`: registra `registerSettingsController`.
+- `contracts/src/index.ts`: agrega `settings:manage` y `permissions:manage` a permisos por defecto de `admin`.
+- `frontend/src/routes/Router.tsx`: agrega ítem "Configuración" y rutas `/configuracion`, `/configuracion/certificados`, `/configuracion/permisos`.
+- `frontend/src/routes/settings.tsx` (nuevo): rutas de configuración.
+- `frontend/src/pages/CertificatesPage.tsx` (nuevo): estado del cert + formulario cert/clave con react-hook-form + Zod.
+- `frontend/src/pages/PermissionsPage.tsx` (nuevo): tabla de usuarios con checkboxes por permiso.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm test`: 33 pruebas aprobadas, 0 fallidas, 3 omitidas por diseño.
+- Solo admin con `settings:manage` accede a certificados; solo usuarios con `permissions:manage` acceden a permisos.
+- Las vistas y menús se ocultan por defecto; solo se muestran si el rol tiene el permiso asociado.
+- Sin secretos registrados.
+
+## Avance — 2026-12-25 — Instalador "sin código": ubicaciones de instalación (investigación y decisión)
+
+### Objetivo
+
+Investigar y decidir dónde se instala InfraOps y dónde guarda sus datos en cada sistema operativo, para dos modelos (global y por usuario), garantizando independencia del idioma del sistema.
+
+### Archivos involucrados
+
+- `docs/guias/GUIA_INSTALACION.md` (nuevo): matriz de ubicaciones (global/por usuario × Linux/Windows/macOS), elevación (sudo/UAC) e independencia del idioma.
+- `backend/src/runtime/runtime-dir.ts`: resuelve el directorio de datos por usuario según XDG (`~/.local/share/infraops`), `~/Library/Application Support/InfraOps` (macOS) y `%LOCALAPPDATA%\InfraOps` (Windows); `INFRAOPS_RUNTIME_DIR` sigue teniendo prioridad (lo fija el instalador en instalaciones globales).
+- `backend/test/runtime-dir.test.mjs` (nuevo): prueba la resolución por plataforma y `XDG_DATA_HOME`.
+
+### Resultado y decisión
+
+- Instalación global: binarios en `/opt/infraops` (Linux), `%ProgramFiles%\InfraOps` (Windows), `/Applications/InfraOps.app` (macOS); datos en `/var/opt/infraops`, `%ProgramData%\InfraOps` y `/Library/Application Support/InfraOps`.
+- Instalación por usuario: sin permisos, siguiendo XDG / `%LOCALAPPDATA%` / `~/Library/Application Support`.
+- Las rutas salen de variables de entorno y convenciones (FHS, XDG, Known Folders), no de nombres traducidos: independientes del idioma.
+- El instalador (Fase 6) fijará `INFRAOPS_RUNTIME_DIR` en instalaciones globales. Sin secretos registrados.
+- Validación: `pnpm lint` sin errores; `pnpm test` aprueba 33 pruebas, 0 fallidas y 4 omitidas por diseño.
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 3 (asistente de instalación web)
+
+### Objetivo
+
+Añadir el modo instalación: cuando la app no está configurada arranca un asistente web en `http://127.0.0.1` que recoge tipo de instalación (Docker/sin Docker), base de datos (local/externa + URL), URL pública y administrador inicial; genera un certificado autofirmado y persiste la configuración marcando `installed`.
+
+### Archivos involucrados
+
+- `backend/src/runtime/runtime-config.ts`: esquema ampliado (`deployment`, `database`, `publicUrl`, `tls`, `admin`) y `updateRuntimeConfig`.
+- `backend/src/runtime/tls.ts` (nuevo): certificado autofirmado con `selfsigned` (sin OpenSSL) y guardado en el directorio runtime (clave 0600).
+- `backend/src/setup/` (nuevo): `setup-app.ts` (asistente + `/api/setup`), `wizard-page.ts` (página HTML autocontenida), `index.ts`.
+- `backend/src/config.ts`: `databaseUrl`, `publicUrl` y rutas de certificado se resuelven desde la configuración de runtime; `installed`.
+- `backend/src/index.ts`: despacha a modo instalación (`setup`) o modo normal (`start.ts`); `backend/src/start.ts` (nuevo) conserva el arranque normal.
+- `backend/package.json` y `pnpm-lock.yaml`: dependencias `selfsigned` y `@types/selfsigned`.
+- `backend/test/setup.test.mjs` (nuevo): 5 pruebas del asistente.
+
+### Resultado y validación
+
+- `pnpm lint` sin errores; `pnpm test` aprueba 32 pruebas, 0 fallidas y 3 omitidas por diseño (con `OPENSSL_BIN` apuntando al OpenSSL de Git, igual que en CI).
+- El asistente valida con Zod, verifica la URL externa, hashea la contraseña con bcrypt (sin guardar texto plano) y persiste con permisos restrictivos. Sin secretos registrados.
+- Estado: Fase 3 completada; Fase 4 (página «Configuración → Certificados») pendiente. La creación real del admin y las migraciones quedan para la fase 5 (arranque normal tras reinicio).
+
+## Avance — 2026-12-25 — Instalador "sin código": Fase 2 (configuración de ejecución + secretos)
+
+### Objetivo
+
+Crear la capa de configuración de ejecución del instalador: un `config.json` persistente en el directorio runtime con secretos autogenerados en el primer arranque, sin depender de `.env` ni de Docker.
+
+### Archivos involucrados
+
+- `backend/src/runtime/runtime-dir.ts` (nuevo): resuelve el directorio runtime (`~/.infraops`, `%APPDATA%\InfraOps` o `INFRAOPS_RUNTIME_DIR`).
+- `backend/src/runtime/runtime-config.ts` (nuevo): carga/valida `config.json` (Zod), genera y persiste `SESSION_SECRET` y `CREDENTIAL_ENCRYPTION_KEY` cuando faltan (prioridad: entorno → archivo → generación).
+- `backend/src/runtime/index.ts` (nuevo): barril del módulo.
+- `backend/src/config.ts`: `SESSION_SECRET` y `CREDENTIAL_ENCRYPTION_KEY` ahora se resuelven desde `loadRuntimeConfig()` en lugar de `required()` / `?? ""`.
+- `backend/test/runtime-config.test.mjs` (nuevo): 6 pruebas (generación, persistencia, idempotencia, prioridad de entorno, permisos POSIX, archivos inválidos).
+
+### Resultado y validación
+
+- `pnpm lint` sin errores; `pnpm test` aprueba 27 pruebas, 0 fallidas y 3 omitidas por diseño (con `OPENSSL_BIN` apuntando al OpenSSL de Git, igual que en CI).
+- El arranque es idempotente: no regenera secretos existentes y no escribe si provienen del entorno. Sin secretos registrados.
+- Estado: Fase 2 completada; Fase 3 (asistente de instalación web) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 6 (validación y cierre)
+
+### Objetivo
+
+Ejecutar la validación completa y cerrar el plan de UI modular.
+
+### Archivos involucrados
+
+- Validación: `pnpm lint`, `pnpm typecheck`, `pnpm test` y `git diff --check`.
+- `docs/reglas/REGLAS_DESARROLLO.md`: inventario de átomos (`Button`, `ButtonLink`, `Field`, `Input`, `Select`, `TextArea`, `Panel`, `Badge`, `Status`) y `TextField` en la tabla de niveles; se retiró la nota «Pendiente» de inputs.
+- `docs/planes/PLAN_UI_MODULAR.md`: estado final y checklist.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: 0 problemas. `pnpm typecheck`: correcto (contracts, backend y frontend). `pnpm test`: 22 pruebas aprobadas, 0 fallidas y 2 omitidas opcionales por diseño.
+- `git diff --check`: sin errores de whitespace.
+- Revisión visual del navegador a 1265 y 1920 px queda pendiente de confirmación del usuario.
+- Estado: plan de UI modular completado. No se registraron secretos.
+
+## Avance — 2026-12-25 — UI modular: Lote 5 (limpieza de ui.ts)
+
+### Objetivo
+
+Retirar de `ui.ts` las variantes que ya no se usan y confirmar que ningún componente repite utilidades que ya están en un átomo.
+
+### Archivos involucrados
+
+- `frontend/src/ui.ts`: eliminadas `button.small` y `button.wide` (sin uso) y la propiedad `button.base`; quedan `button.primary/dark/outline/danger/text/mini`, `panel` y `table`.
+- `frontend/src/pages/Login.tsx`: el enlace SSO usa `cx(button.primary, "w-full")` en lugar de `button.wide`.
+
+### Resultado y validación
+
+- Los únicos `<input>`/`<select>`/`<textarea>` restantes en componentes son excepciones: el checkbox y el input JSON de excepciones en `UserPolicyTable`, y el enlace SSO (`<a>`); el resto usa `Input`/`Select`/`TextArea`.
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 5 completado; Lote 6 (validación final) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 4 (plantillas y páginas)
+
+### Objetivo
+
+Migrar plantillas, páginas y el modal de token a los átomos (`Panel`, `Button`, `ButtonLink`, `Badge`, `Select`, `Field`, `Input`).
+
+### Archivos involucrados
+
+- `frontend/src/pages/Login.tsx`: email/contraseña con `Field`+`Input` (React Hook Form) y submit con `Button`.
+- `frontend/src/pages/DashboardPages.tsx`: botones/enlaces a `Button`/`ButtonLink`, indicador de pendientes a `Badge`, paneles a `Panel`.
+- `frontend/src/pages/CloudPage.tsx` y `ServerDetailsPage.tsx`: botones a `Button`, selects a `Select`, secciones a `Panel`.
+- `frontend/src/routes/panel.tsx` (modal de token) y `routes/session.tsx`: botones a `Button`.
+- `frontend/src/atoms/Input.tsx`: acepta `ref` (React 19) para funcionar con React Hook Form.
+- Barrido de restos de lotes 2–3: `RequestError` usa `Button`; `CloudDiscovery` y `CloudRequests` usan `Panel`.
+- `DashboardLayout` (cromo de barra lateral) y `ServerTerminal` quedan sin cambios.
+
+### Resultado y validación
+
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Única excepción: el enlace SSO de `Login` sigue como `<a>` con clases de `ui.ts` (no es un `Link` interno).
+- Estado: Lote 4 completado; Lote 5 (limpieza de `ui.ts`) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 3 (organismos)
+
+### Objetivo
+
+Migrar los organismos a los átomos (`Field`, `Input`, `Select`, `TextArea`, `Button`).
+
+### Archivos involucrados
+
+- `frontend/src/organisms/CloudConnectionForm.tsx` y `ServerFormModal.tsx`: los `<select>`/`<textarea>`/botones pasan a `Field`+`Select`/`TextArea` y `Button`; los inputs de texto siguen con `TextField` (que ya compone `Field`+`Input`).
+- `frontend/src/organisms/CloudDiscovery.tsx`, `CloudRequests.tsx` y `UserPolicyTable.tsx`: `Select`/`Button` reemplazan selects y botones repetidos.
+- `frontend/src/atoms/Select.tsx`: se quitó `w-full` de la base (además de `min-h`) para que cada uso fije ancho y alto sin conflictos.
+- `ActivityList.tsx` (ya usa `Status`) y `ServerTerminal.tsx` (cromo propio de terminal) se dejan sin cambios.
+
+### Resultado y validación
+
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 3 completado; Lote 4 (plantillas y páginas) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 2 (moléculas)
+
+### Objetivo
+
+Migrar las moléculas que componen inputs y acciones para consumir los átomos.
+
+### Archivos involucrados
+
+- `frontend/src/molecules/TextField.tsx`: ahora compone `Field + Input`.
+- `frontend/src/molecules/ServiceRow.tsx`: ahora usa `Select + Button`.
+- `frontend/src/atoms/Select.tsx`: se quitó `min-h-[44px]` de la base para que cada uso fije su altura (evita conflictos de utilidades).
+
+### Resultado y validación
+
+- `EmptyState`, `Headings`, `QueryPage` y `RequestError` no necesitan `Panel`/`Badge` (son mensajes/encabezados centrados); se dejan igual.
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 2 completado; Lote 3 (organismos) pendiente.
+
+## Avance — 2026-12-25 — UI modular: Lote 1 (átomos)
+
+### Objetivo
+
+Crear los átomos base del sistema de UI modular.
+
+### Archivos involucrados
+
+- `frontend/src/atoms/{Button,ButtonLink,Field,Input,Select,TextArea,Panel,Badge}.tsx` (nuevos) y `frontend/src/atoms/index.ts` (reexporta los 8 + `Status`).
+
+### Resultado y validación
+
+- Átomos creados reutilizando las variantes de `ui.ts` (`button`, `panel`, `cx`); sin migrar aún las moléculas/organismos.
+- `corepack pnpm lint` sin errores; build del frontend correcto. Sin secretos registrados.
+- Estado: Lote 1 completado; Lote 2 (moléculas) pendiente.
+
+## Avance — 2026-12-25 — Plan de UI modular
+
+### Objetivo
+
+Crear el plan para modularizar la interfaz en un sistema atómico reutilizable, incorporando el átomo de inputs que estaba pendiente.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_UI_MODULAR.md` (nuevo): inventario de átomos (`Button`, `ButtonLink`, `Field`, `Input`, `Select`, `TextArea`, `Panel`, `Badge`), pasos por lotes atómicos, archivos, riesgos y validación.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado
+
+- El plan define los 8 átomos a crear además de `Status`, la migración de moléculas/organismos/páginas para consumirlos y la limpieza de variantes duplicadas en `ui.ts`.
+- Estado: plan **propuesto**, pendiente de confirmación para empezar. No se registraron secretos.
+
+## Avance — 2026-12-25 — Convención de componentes y utilidades
+
+### Objetivo
+
+Fijar en el catálogo cómo se crean los componentes, qué funciones se reutilizan y dónde van las utilidades compartidas, y registrar el átomo de inputs como pendiente.
+
+### Archivos involucrados
+
+- `docs/reglas/REGLAS_DESARROLLO.md`: nuevas secciones «Cómo crear un componente», «Reutilizar y crear utilidades» y «Pendiente».
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado
+
+- La convención queda explícita: orden atómico (`atoms → molecules → organisms → templates → pages → routes`), estilo solo con utilidades Tailwind, presentación por props y lógica en hooks/servicios.
+- Se documenta reutilizar `ui.ts` (`button`, `panel`, `table`, `cx`) y crear ahí las variantes nuevas; y reutilizar `api.ts`, `validation.ts`, `format.ts`, `permissions.ts`, `@infraops/contracts`, los hooks y los barriles.
+- Pendiente (para después): falta el átomo de inputs (`Input`/`Select`/`TextArea`); hoy los campos se estilizan con utilidades repetidas en `TextField`, `Login`, `CloudConnectionForm`, `ServerFormModal` y `UserPolicyTable`.
+- No se registraron secretos.
+
+## Avance — 2026-12-25 — Fase 7: validación y cierre
+
+### Objetivo
+
+Cerrar el plan de buenas prácticas ejecutando la validación completa, actualizando el catálogo de desarrollo con los archivos nuevos y dejando el registro final.
+
+### Archivos involucrados
+
+- Validación: `pnpm lint`, `pnpm typecheck`, `pnpm test` y `git diff --check`.
+- `docs/reglas/REGLAS_DESARROLLO.md`: actualizado con middlewares (`middleware/index.ts`), barrels (`index.ts` de frontend/backend), `ui.ts`, PrimeReact sin tema y `motion`.
+- `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`: estado final y checklist.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm lint`: 0 problemas. `pnpm typecheck`: correcto en contracts, backend y frontend. `pnpm test`: compila el workspace y aprueba 22 pruebas, 0 fallidas y 2 omitidas opcionales por diseño.
+- `git diff --check`: sin errores de whitespace.
+- Revisión visual del navegador a 1265 y 1920 px queda pendiente de confirmación del usuario (no hay navegador autorizado en este entorno).
+- Estado: Fases 1–7 completadas. No se registraron secretos.
+
+## Avance — 2026-12-25 — Fase 6 (revisión): migración completa a Tailwind + Motion, sin CSS propio
+
+### Objetivo
+
+Reescribir toda la interfaz con utilidades Tailwind, eliminar el CSS propio (componentes y hojas), estilizar PrimeReact sin tema y usar Motion para las animaciones, según lo pedido por el usuario.
+
+### Archivos involucrados
+
+- `frontend/src/styles.css`: reducido a `@import "tailwindcss"`, tokens `@theme` (colores y fuentes) y `@layer base` mínima (fuente, fondo, antialiasing).
+- `frontend/src/visual-refresh.css`: eliminado.
+- `frontend/src/main.tsx`: retirados `primereact/resources/themes/lara-light-teal/theme.css`, `primereact/resources/primereact.min.css` y `primeicons/primeicons.css`; `PrimeReactProvider` con `unstyled: true`.
+- `frontend/src/ui.ts` (nuevo): variantes de botón, panel y tabla como cadenas de clases Tailwind.
+- Reescritos con utilidades Tailwind: `atoms/Status.tsx`, `molecules/*`, `organisms/*` (salvo la terminal que conserva `@xterm/xterm/css/xterm.css`), `templates/DashboardLayout.tsx`, `pages/{Login,Dashboard,DashboardPages,CloudPage,ServerDetailsPage}.tsx`, `routes/{panel,session}.tsx`.
+- `frontend/src/pages/Dashboard.tsx`: toast con `motion` (`AnimatePresence`, `MotionConfig reducedMotion="user"`).
+- `frontend/package.json` y `pnpm-lock.yaml`: añadida `motion`; retirada `primeicons`.
+
+### Resultado y validación
+
+- El bundle CSS de Vite pasó de ~240 kB a ~34 kB (más la hoja de xterm de 3.6 kB); el código de componente ya no tiene reglas CSS propias.
+- PrimeReact (`Chart`, `DataTable`/`Column`) se estiliza con `pt` en modo `unstyled`; xterm conserva su hoja.
+- `corepack pnpm lint` sin errores; `corepack pnpm typecheck` correcto; `corepack pnpm test` compiló y aprobó 22 pruebas, 0 fallidas y 2 omitidas opcionales.
+- Revisión visual a 1265 y 1920 px pendiente de confirmación del usuario (sin navegador autorizado en este entorno).
+- Estado: Fase 6 completada (migración completa); Fase 7 (cierre/validación) pendiente. No se registraron secretos.
+
+## Avance — 2026-12-24 — Fase 5: archivos barril (`index.ts`)
+
+### Objetivo
+
+Crear barriles (`index.ts`) en los directorios de backend y frontend reexportando solo los símbolos públicos, migrar las importaciones entre capas para consumirlos y evitar imports circulares y pérdida de code-splitting.
+
+### Archivos involucrados
+
+- Backend (barriles nuevos): `middleware/index.ts`, `interfaces/index.ts`, `services/index.ts`, `models/index.ts`, `controllers/index.ts`.
+- Backend (imports migrados): `app.ts`, `index.ts`, `graphql/schema.ts`, `controllers/auth-controller.ts`, `controllers/graphql-controller.ts`, `controllers/mcp-controller.ts`, `controllers/terminal-controller.ts`, `controllers/cloud-controller.ts`.
+- Frontend (barriles nuevos): `atoms/index.ts`, `molecules/index.ts`, `organisms/index.ts`, `hooks/index.ts`, `pages/index.ts`, `routes/index.ts`, `templates/index.ts`.
+- Frontend (imports migrados): `App.tsx`, `routes/Router.tsx`, `routes/panel.tsx`, `routes/session.tsx`, `pages/{CloudPage,Dashboard,DashboardPages,ServerDetailsPage}.tsx`, `organisms/{ActivityList,CloudConnectionForm,CloudDiscovery,CloudRequests,ServerFormModal}.tsx`.
+- Documentación: `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- Barriles creados en los 12 directorios previstos y consumidos por las importaciones entre capas; se conservan los existentes (`contracts/src/index.ts`, `connectors/index.ts`, `cloud/index.ts`).
+- `ServerTerminal` queda fuera del barril de organismos y sigue con `import()` dinámico; el build de Vite mantiene el chunk separado de xterm.js.
+- Imports directos conservados donde un barril crearía ciclos (servicios entre sí, `cloud-controller` → `graphql-controller`, `pages` ↔ `routes`).
+- `corepack pnpm lint` sin errores; `corepack pnpm typecheck` correcto en contracts, backend y frontend.
+- `corepack pnpm test` (con OpenSSL de Git en `PATH`): 22 pruebas aprobadas, 0 fallidas y 2 omitidas opcionales por diseño.
+- Estado: Fase 5 completada; Fases 6–7 pendientes de confirmación explícita. No se registraron secretos.
+
+## Avance — 2026-12-24 — Fase 4: ESLint con reglas esenciales
+
+### Objetivo
+
+Instalar ESLint en el workspace con flat config y reglas esenciales para TypeScript y React, corregir los hallazgos iniciales y ejecutar el lint en CI.
+
+### Archivos involucrados
+
+- `eslint.config.mjs` (nuevo): flat config con `typescript-eslint` recomendado, `no-unused-vars`, `no-floating-promises`, `consistent-type-imports`, `react-hooks/rules-of-hooks` y `react-hooks/exhaustive-deps`; ignora `dist`, `node_modules` y `backend/src/generated`.
+- `package.json` y `pnpm-lock.yaml`: devDependencies `eslint`, `typescript-eslint` y `eslint-plugin-react-hooks`; script `lint`.
+- `.github/workflows/ci.yml`: paso `Lint` antes de `Typecheck` y `Build and test`.
+- Correcciones de lint:
+  - `backend/src/controllers/auth-controller.ts`, `graphql-controller.ts`, `terminal-controller.ts`: imports solo de tipo con `import type`.
+  - `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/models/prisma-infrastructure-repository.ts`: retirados `ConnectorType` y `OsType` sin uso.
+  - `frontend/src/organisms/ActivityList.tsx`: retirado `EmptyState` sin uso.
+  - `frontend/src/hooks/useReadiness.ts`: llamadas a `check()` con `.catch(() => undefined)` en montaje e intervalo.
+- Documentación: `README.md`, `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `corepack pnpm lint` finalizó sin errores (0 problemas).
+- `corepack pnpm typecheck` finalizó correctamente en contracts, backend y frontend.
+- `corepack pnpm test` (con OpenSSL de Git en `PATH`) compiló el workspace y aprobó 22 pruebas, 0 fallidas y 2 omitidas opcionales por diseño.
+- Reglas React limitadas a las esenciales acordadas (`rules-of-hooks`, `exhaustive-deps`); las reglas adicionales de React Compiler no se activaron en esta fase.
+- Estado: Fase 4 completada; Fases 5–7 pendientes de confirmación explícita. No se registraron secretos.
+
+## Avance — 2026-12-24 — Fase 3: aplicación de skills de buenas prácticas backend/frontend
+
+### Objetivo
+
+Cargar y aplicar `nodejs-backend-patterns` al backend y `vercel-react-best-practices` al frontend sin cambiar contratos, permisos ni planes de fases posteriores.
+
+### Archivos involucrados
+
+- Backend:
+  - `backend/src/middleware/error-handler.ts` (nuevo): `notFound` (404 JSON) y `errorHandler` (400 para `ZodError`, 500 con mensaje saneado) extraídos de `app.ts`.
+  - `backend/src/app.ts`: usa `notFound` y `errorHandler` importados; conserva orden de middlewares y respuestas.
+  - `backend/src/controllers/mcp-controller.ts`: `servers.list` y `actions.list` capturan errores con `toolError`; `transport.close()` captura rechazos al cerrar la respuesta.
+- Frontend:
+  - `frontend/src/pages/Dashboard.tsx`: `PanelShell` memoiza `showToast`, `handleError`, `feedback`, `logout` y el valor de contexto del `Outlet` con `useCallback`/`useMemo`.
+  - `frontend/src/pages/DashboardPages.tsx`: `OverviewPage` agrega estados, tasa de éxito y tendencia de siete días en una sola pasada con `useMemo`; `statusLabels`, `statuses`, opciones de Chart y renderizadores de columnas viven a nivel de módulo.
+- Documentación: `docs/reglas/REGLAS_DESARROLLO.md` y `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`.
+
+### Resultado y validación
+
+- `corepack pnpm typecheck` finalizó correctamente en contracts, backend y frontend.
+- `corepack pnpm test` (con OpenSSL de Git en `PATH`) compiló el workspace y aprobó 22 pruebas, 0 fallidas y 2 omitidas opcionales por diseño; Vite mantiene el aviso de tamaño del bundle principal.
+- Estado: Fase 3 completada; Fases 4–7 pendientes de confirmación explícita. No se registraron secretos.
+
+## Avance — 2026-12-23 — Cierre de Fase 2: límites de responsabilidad backend/frontend
+
+### Objetivo
+
+Completar la auditoría de responsabilidades de la Fase 2 corrigiendo los 7 desvíos detectados y centralizando auth, alcance y auditoría en servicios sin romper contratos, atomicidad ni pruebas.
+
+### Archivos involucrados
+
+- Backend:
+  - `backend/src/middleware/session.ts` (nuevo): `createSessionMiddleware` compartido por `app.ts` y la terminal.
+  - `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/interfaces/cloud-repository.ts`, `backend/src/interfaces/cloud-connection-repository.ts`: contratos de persistencia con `ServerScope`, `ActionFilter`, `ActionActor`, `CloudAuditSpec` y primitivas de usuario/token; la política queda en servicios.
+  - `backend/src/models/prisma-infrastructure-repository.ts`, `prisma-cloud-repository.ts`, `prisma-cloud-connection-repository.ts`: persistencia y auditoría transaccional con la especificación recibida del servicio.
+  - `backend/src/services/authentication-service.ts`, `infrastructure-service.ts`, `cloud-service.ts`, `cloud-connection-service.ts`: concentran política de auth, alcance, permisos y definición de eventos de auditoría.
+  - `backend/src/controllers/graphql-controller.ts`, `mcp-controller.ts`, `auth-controller.ts`, `terminal-controller.ts`, `backend/src/graphql/schema.ts`, `backend/src/app.ts`, `backend/src/index.ts`: adaptación HTTP/GraphQL/MCP y delegación en servicios.
+  - `backend/test/terminal.test.mjs`: import de `createSessionMiddleware` y nueva firma de `attachTerminalGateway`.
+- Frontend:
+  - `frontend/src/hooks/useServerDetails.ts` (nuevo) y `frontend/src/pages/ServerDetailsPage.tsx`: el hook coordina consultas, comprobación de conexión, cancelación y terminal; la página solo compone.
+  - `frontend/src/validation.ts`, `frontend/src/hooks/useInventory.ts`, `frontend/src/organisms/ServerFormModal.tsx`: `ServerForm` y `emptyForm` compartidos desde validación.
+  - `frontend/src/hooks/useAuthProviders.ts` (nuevo) y `frontend/src/routes/session.tsx`: carga, error y reintento de proveedores fuera de la ruta.
+  - `frontend/src/hooks/useCloudConnectionForm.ts`, `frontend/src/organisms/CloudConnectionForm.tsx`, `frontend/src/pages/CloudPage.tsx`: formulario cloud controlado por el hook, validación Zod y transformación `regionsText`→`regions` centralizadas.
+- Documentación: `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `mcp-controller.ts` ya no depende de `InfrastructureRepository`; `auth-controller.ts` audita sesiones mediante `AuthenticationService`; `terminal-controller.ts` autoriza con `InfrastructureService.authorizeTerminalConnection`.
+- La auditoría cloud conserva sus nombres de evento y se escribe en la misma transacción Prisma mediante `CloudAuditSpec` definido en los servicios.
+- Validación: `pnpm typecheck` pasado (contracts, backend y frontend); `pnpm test` con OpenSSL de Git en `PATH` aprobó 22 pruebas, omitió 2 por diseño y no tuvo fallos; `git diff --check` sin errores de whitespace.
+- **Estado:** Fase 2 completada; Fases 3–7 pendientes de confirmación explícita del usuario. No se registraron secretos.
+
+## Avance — 2026-12-23 — Auditoría de responsabilidades (Fase 2)
+
+- Se auditó la totalidad de `backend/src` (41 `.ts`, sin `generated/`) y `frontend/src` (40 `.ts`/`.tsx`) frente a `docs/reglas/REGLAS_DESARROLLO.md`.
+- Se extrajeron de `backend/src/app.ts` los middlewares `backend/src/middleware/security-headers.ts`, `backend/src/middleware/origin-check.ts` y `backend/src/middleware/cache-control.ts`, conservando orden de registro, cabeceras de seguridad, validación de origen y `Cache-Control: no-store` en rutas API, `/readyz` y fallback HTML.
+- Se corrigió un import tardío en `frontend/src/organisms/CloudRequests.tsx`; no se detectaron otros desvíos que exigieran mover código o reordenar archivos.
+- Validación: `pnpm typecheck` terminó correctamente; `pnpm test` aprobó 22 pruebas, omitió 2 por diseño y no tuvo fallos (la suite requirió OpenSSL de Git en el `PATH`). La compilación de Vite mantiene el aviso de tamaño del bundle principal.
+- Estado: Fases 1 y 2 completadas; Fase 3 pendiente de confirmación. Plan: `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`. No se registraron datos sensibles.
+
+## Avance — 2026-12-23 — Reorganización documental y buenas prácticas
+
+- Se creó la rama `chore/buenas-practicas-estructura` con el plan `docs/planes/PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`.
+- Fase 1: la documentación pasó a `docs/planes/` (`PLAN_*.md`), `docs/guias/` (`GUIA_NUBE.md`, `MANUAL_USUARIO.md`), `docs/reglas/` (`REGLAS_DESARROLLO.md`, `REGLAS_GIT_LOCAL.md`) y `docs/registros/` (`CONTEXTO.md`); `README.md` y `AGENTS.md` permanecen en la raíz. Se conservó la versión actualizada de `PLAN_MCP_DISPONIBILIDAD.md` y se retiró la copia anterior de `docs/`.
+- `AGENTS.md` exige leer la skill de buenas prácticas según el paquete antes de modificar código y registra que toda la documentación vive en `docs/`.
+- Estado: Fase 1 completada; Fase 2 (auditoría de responsabilidades) pendiente. No se registraron datos sensibles.
+- Validación Fase 1: comprobación automática de enlaces relativos en `AGENTS.md`, `README.md` y `docs/**/*.md` sin destinos rotos; `git check-ignore` confirmó que `REGLAS_GIT_LOCAL.md` sigue excluido en su nueva ruta.
+
+## Avance — Disponibilidad MCP
+
+- Se implementó `GET /readyz` con comprobación PostgreSQL, respuestas públicas estables 200/503 y errores internos ocultos; `/healthz` conserva su respuesta. La pantalla Acceso MCP consulta readiness al entrar y cada 30 segundos, permite reintento, muestra la última comprobación y cancela el ciclo al desmontar.
+- Se añadieron pruebas in-process que inyectan éxito/fallo y cubren el proxy local; no requieren PostgreSQL ni servicios externos.
+- Validación: `corepack pnpm run build` y `corepack pnpm --filter @infraops/frontend run build` finalizaron correctamente; `node --test backend/test/readiness.test.mjs frontend/test/dev-proxy.test.mjs` aprobó las 2 pruebas; `git diff --check` finalizó sin errores de whitespace. La suite de panel existente no pudo arrancar porque este entorno no tiene `openssl`; readiness se aisló en una prueba HTTP local sin TLS ni DB.
+- Estado: implementación completa.
+- Plan: `PLAN_MCP_DISPONIBILIDAD.md`. No se registraron datos sensibles.
+
+## Avance — Terminal web SSH
+
+- Se añadió una terminal interactiva para servidores Linux registrados: WebSocket con sesión humana y origen validado, SSH con huella verificada, permiso específico, límites de sesión y auditoría sin contenido. La vista del servidor habilita su apertura tras confirmar la conexión.
+- La compilación completa y la prueba del canal simulado pasaron. El usuario pidió no continuar probando; queda pendiente la revisión visual y la conexión con un host real.
+- Plan: `PLAN_TERMINAL_WEB.md`. No se registraron datos sensibles.
+
+## Avance — 2026-12-06 — Corrección de Git
+
+- Se detectó un repositorio Git sin commits en la raíz y otro repositorio vacío dentro de `main/`. El remoto configurado en el anidado no tiene ramas publicadas.
+- Se retiró `main/` después de conservar su configuración Git vacía en `.local/`. La raíz usa la rama `main` y el remoto anterior. Se creó el primer commit local con entorno, certificados, dependencias y compilación excluidos.
+- Plan: `PLAN_GIT.md`. No se registraron datos sensibles.
+
+## Avance — 2026-12-06 — Tipografía y distribución de actividad
+
+- Se reforzó la escala tipográfica del panel para distinguir encabezados, textos de ayuda, etiquetas y cifras mediante Inter variable, pesos y tamaños consistentes.
+- Se fijó el tamaño del gráfico circular de distribución y se separó su leyenda en una cuadrícula adaptable para evitar superposiciones.
+- Compilación correcta y revisión visual con datos simulados en anchos de 1265 y 1920 px. Vite mantiene el aviso de tamaño del paquete principal.
+- Plan: `PLAN_TIPOGRAFIA_FRONTEND.md`. No se registraron datos sensibles.
+
+## Avance — 2026-12-06 — Rediseño visual del panel
+
+- Se corrigió el diálogo nativo para centrarlo en la ventana, limitar su altura, desplazar el contenido y mantener visibles el encabezado y las acciones.
+- El resumen usa cuadrículas explícitas para métricas y gráficas. Inventario, detalle de servidor, nube, usuarios, auditoría y acceso MCP recibieron jerarquía tipográfica, paneles, tablas y estados visuales adaptables.
+- Se ajustaron las vistas y se añadió `frontend/src/visual-refresh.css` como capa de estilos compartidos después del CSS existente.
+- `corepack pnpm --filter @infraops/frontend run build` terminó correctamente; Vite advirtió que el bundle principal supera 500 kB. Se revisaron en navegador el resumen, el modal centrado, el detalle, nube, usuarios, auditoría y acceso MCP con datos simulados.
+- Plan: `PLAN_DISENO_FRONTEND.md`. No se registraron datos sensibles.
+
+## Avance — 2026-12-06 — Refactor del frontend
+
+- Se adoptó el patrón React Router DOM de TechNova indicado por el usuario: `BrowserRouter` en el punto de entrada y `AppRouter` declarativo con rutas y guards visibles.
+- Se integró Tailwind CSS y se usaron utilidades en el tablero y la página cloud. El ingreso local usa React Hook Form con Zod; formularios de servidor y conexión cloud validan con Zod antes de enviar.
+- Se retiró el operador `void` de los manejadores asíncronos del frontend. Las acciones de instancias, descubrimiento y aprobaciones cloud mantienen estado de ejecución en la vista.
+- Se guardó la preferencia de React en `AGENTS.md` para próximas tareas de este repositorio.
+- Validación: instalación de dependencias y compilación del frontend completadas. La compilación informó el aviso habitual de tamaño del bundle.
+- Plan y rutas no sensibles: `PLAN_REFACTOR_FRONTEND.md`.
+
+## Avance — 2026-12-06 — Panel de métricas
+
+- Se mejoró el resumen con indicadores de inventario y solicitudes, porcentaje de operaciones completadas, línea de actividad de siete días, distribución por estado y tabla PrimeReact ordenable con paginación.
+- Las métricas derivan de las listas existentes de inventario y solicitudes visibles para la sesión; no se agregaron datos ni endpoints.
+- Se añadieron PrimeReact, PrimeIcons y Chart.js al frontend y se actualizó el catálogo de desarrollo.
+- Estado: implementación preparada; validación de compilación pendiente.
+- Archivos: `frontend/package.json`, `pnpm-lock.yaml`, `frontend/src/main.tsx`, `frontend/src/pages/DashboardPages.tsx`, `frontend/src/molecules/ServerRow.tsx` (retirado), `frontend/src/styles.css`, `REGLAS_DESARROLLO.md`, `PLAN_DASHBOARD.md`.
+
+## Acordado
+
+El 2026-12-06 el usuario autorizó implementar directamente con el modelo activo, dejando sin efecto el reparto de agentes para esta tarea. Sol y Luna se detuvieron antes de continuar las ediciones.
+
+Separar backend, frontend y contratos en paquetes pnpm. El desarrollo local puede ejecutar backend y frontend de forma independiente por HTTP; Compose y producción conservan HTTPS. Mantener los flujos de inventario, operación, aprobaciones y auditoría con permisos coherentes para las sesiones humanas y acceso independiente para los tokens MCP.
+
+Documentar el diseño atómico, las responsabilidades de las funciones y los recursos que se deben reutilizar en [REGLAS_DESARROLLO.md](../reglas/REGLAS_DESARROLLO.md).
+
+## Implementado
+
+- [MANUAL_USUARIO.md](../guias/MANUAL_USUARIO.md) documenta el acceso, los perfiles, las contraseñas locales y SSO, el inventario, las aprobaciones y los tokens.
+
+- [AGENTS.md](../../AGENTS.md) registra las responsabilidades de Astra, Sol y Luna.
+- El espacio de trabajo usa `backend/`, `frontend/` y `contracts/` con un solo lockfile pnpm. Express sirve el panel compilado, GraphQL y MCP en Compose/producción HTTPS. En desarrollo, Vite sirve el panel por HTTP y proxifica las rutas de API al backend HTTP.
+- React Router usa un único árbol con layouts anidados para sesión, panel e inventario. El guard valida el destino de retorno y distingue sesión ausente, prohibición e indisponibilidad. Las pantallas montan sus propios hooks y usan enlaces navegables. La rama de inventario comparte los datos entre lista y detalle. El detalle cancela consultas cuando cambia el host o la revisión del inventario.
+- El backend aplica permisos y alcance. GraphQL exige sesión humana, MCP exige token personal y la aprobación requiere a otra persona. Los cuatro perfiles locales siguen disponibles en desarrollo y pruebas. Producción exige OIDC y rechaza las sesiones y los tokens que pertenecen a identidades locales.
+- `checkServerConnection` exige un servidor registrado, permiso de inventario y conexión, y alcance sobre ese servidor. SSH verifica la huella y ejecuta solo `hostname` con tamaño y tiempo acotados. WinRM valida el certificado TLS y pasa el modo y los argumentos al comando remoto. La auditoría registra si se confirmó la conexión.
+- OIDC comprueba la firma del token de identidad con el JWKS del proveedor. Una falla transitoria de descubrimiento permite un nuevo intento.
+- La migración de Prisma conserva el alcance de datos existentes con un indicador de alcance general y una lista no nula de servidores.
+- [README.md](../../README.md) describe instalación, rutas, permisos y pruebas. [REGLAS_DESARROLLO.md](../reglas/REGLAS_DESARROLLO.md) enlaza los componentes, hooks y contratos del panel y documenta cómo mantenerlos.
+
+## Verificado
+
+- Se añadió Docker Compose para PostgreSQL y la aplicación con frontend compilado. El servicio de migración ejecuta `prisma migrate deploy` antes del arranque. Un contenedor genera certificado TLS y secretos de desarrollo en un volumen nombrado. Los comandos usan un archivo de entorno Compose separado del `.env` raíz.
+- `docker compose config --quiet` y la construcción Docker finalizaron correctamente. Un proyecto Compose aislado en el puerto alternativo 18443 quedó saludable; las dos migraciones se aplicaron y `/healthz` y el frontend respondieron HTTP 200. Se detuvo solo ese proyecto de validación.
+- La instalación congelada con pnpm 9.15.9 y la compilación se completaron en el entorno anterior. Se generaron el cliente Prisma, el ejecutable de Node y los assets de Vite. `prisma validate` confirmó el esquema.
+- Ocho pruebas automatizadas pasaron. Incluyen rutas HTTPS, exclusiones del fallback, 401 y 403, autenticación MCP, alcance, aprobación propia, rechazo de identidades locales en producción y retorno. El servidor SSH de prueba confirmó huella, rechazo antes de autenticar con otra huella y límites de la lectura. El proveedor OIDC HTTPS local confirmó descubrimiento, JWKS, verificación de PKCE, `state`, `nonce` y firma, y el acceso tras un inicio válido.
+- El runner aplicó ambas migraciones desde cero y luego probó una actualización con filas anteriores en un PostgreSQL nativo efímero en loopback. El motor reportó 19.0, distribuido en el paquete de prueba `embedded-postgres@19.0.0-beta.20`. Prisma conservó los alcances general, vacío y parcial, sembró los cuatro perfiles y aplicó el filtro de tokens locales. Cinco carreras entre dos aprobadores produjeron una sola ejecución simulada por solicitud.
+- El bundle de Vite pasó ocho escenarios en Happy DOM. Se comprobó retorno al detalle con consulta y fragmento, acceso 403, reintento tras caída de la API, bloqueo de usuarios para un lector, cancelación al cambiar de host, enlaces e historial atrás/adelante, host fuera del alcance y ruta desconocida.
+- La instalación nativa histórica en `.local/` queda fuera del flujo soportado. Se dejaron intactos sus datos y procesos.
+
+## Pendiente
+
+- La prueba opcional con Edge se omitió. El lanzamiento del navegador con perfil temporal no fue autorizado.
+- Verificar la instalación con su versión de PostgreSQL, el proveedor OIDC y los hosts SSH y WinRM de la empresa cuando estén configurados. Las pruebas locales usaron datos temporales y pares controlados para SSH y OIDC. Queda pendiente una sesión WinRM sobre TLS con un host configurado.
+
+## Avance — 2026-12-06
+
+- Se añadieron `pnpm dev` en backend y frontend para iniciarlos en terminales separadas; el comando raíz inicia ambos paquetes en paralelo.
+- El backend usa HTTP y cookies no `Secure` cuando `PUBLIC_URL` es HTTP, omite HSTS en ese modo y exige HTTPS en producción. La URL pública local predeterminada es `http://localhost:5173`; Vite proxifica `/api`, `/auth`, `/mcp`, `/graphql` y `/healthz` a `http://127.0.0.1:3000`.
+- Compose conserva su URL HTTPS, certificados y cookies seguras. No se modificaron `.local`, `.env`, certificados ni datos existentes.
+- Se documentaron prerrequisitos, variables, PostgreSQL, migraciones, puertos y acceso local.
+- Se agregaron verificaciones enfocadas para cookie HTTP y proxy de Vite.
+- PostgreSQL de Compose publica `5432` solo en `127.0.0.1`, para el backend local. README documenta iniciar únicamente PostgreSQL con Compose, la URL local sin contraseña y cómo detenerlo; `down -v` elimina sus datos. No se iniciaron ni detuvieron servicios ni se modificaron datos existentes.
+- `docker compose --env-file compose.env config --quiet` terminó correctamente.
+- El backend y Prisma cargan el `.env` raíz o el archivo seleccionado por `INFRAOPS_ENV_FILE`. Las variables de proceso prevalecen y el HTTP del backend queda en loopback. Se conservaron `.env`, la instalación nativa anterior y los datos existentes.
+- El arranque valida la conexión PostgreSQL con Prisma y deja el seed como operación explícita. Compose aplica migraciones y después ejecuta un job que crea solo perfiles ausentes. La rotación cambia la contraseña sin modificar nombre, rol, alcance ni excepciones.
+- OpenCode 1.19.4 usa la URL y el bearer configurados por entorno.
+
+### Verificación del 2026-12-06
+
+- En el entorno anterior se verificaron la instalación congelada, el esquema Prisma, la comprobación de tipos y la suite de pruebas con pnpm 9.15.9. Prisma Client 7.10.1 y Vite compilaron. La suite reportó 10 pruebas aprobadas y una omitida, la prueba opcional de Edge.
+- El PostgreSQL nativo temporal verificó las migraciones, el seed con Prisma CLI, la rotación de contraseña con una política personalizada y el arranque efectivo del backend compilado. `/healthz`, la portada y el inicio de sesión respondieron correctamente.
+- OpenCode 1.19.4 se conectó al MCP de prueba por HTTPS con un bearer efímero y el certificado aportado al proceso. No se creó un token de usuario ni se conectó una instalación empresarial.
+- `docker compose --env-file compose.env config --quiet` validó la configuración. El motor Docker Linux no estaba activo durante esta verificación, por lo que el nuevo job Compose queda pendiente de prueba bajo Docker.
+
+### Documentación para Linux
+
+- README, manual y reglas de desarrollo usan Bash, `pnpm` directo y Docker Engine con Compose. Se documentaron por separado el frontend y backend HTTP de desarrollo, el stack HTTPS de Compose y el despliegue HTTPS de producción.
+- La guía de OpenCode exporta el token solo dentro de un subshell, con la entrada oculta, y permite indicar el certificado público de Compose para ese proceso.
+- Esta revisión fue documental. No se ejecutó el flujo en un host Linux ni se modificaron la configuración activa, los datos o los servicios.
+
+## Integración AWS y Azure del 2026-12-06
+
+- Se añadieron proveedores AWS EC2 y Azure Virtual Machines mediante sus SDK oficiales. `INFRAOPS_CLOUD_CONNECTIONS` configura cuentas/suscripciones, regiones e identidades del backend. No se consultaron cuentas cloud reales ni se leyeron credenciales corporativas durante la implementación.
+- Prisma modela instancias importadas y solicitudes de ciclo de vida en tablas nuevas, conservando los servidores y las solicitudes de servicios anteriores. La importación usa identidad única por proveedor, ámbito, región y recurso. El alcance de usuarios admite también los UUID de instancias cloud.
+- La ruta `/nube` permite descubrir, importar, consultar estado y solicitar start/stop/restart. En Azure stop detiene y desasigna. Los servicios internos siguen usando el inventario SSH/WinRM. Las importaciones cloud no requieren inventar credenciales del sistema operativo.
+- La aprobación humana se realiza en GraphQL desde el panel, con otra persona y revalidación del solicitante. Una transición atómica y un índice parcial impiden envíos o solicitudes activas duplicadas. La aceptación de la API produce `submitted`; la conciliación confirma el resultado observado. Los errores de envío dejan `unknown` y no provocan reintentos automáticos de mutaciones. MCP expone listado, estado y solicitudes, sin herramientas de aprobación.
+- [GUIA_NUBE.md](../guias/GUIA_NUBE.md) explica identidades, permisos, configuración Linux, comportamiento de apagado y conciliación. El catálogo de componentes incluye los hooks y organismos cloud.
+
+### Verificación de la integración cloud
+
+- La compilación de contratos, Prisma Client, backend y frontend pasó con `pnpm build`.
+- La suite ejecutada con Node aprobó 14 pruebas y omitió 2 opcionales (OpenCode y navegador), sin fallos. Se indicó `OPENSSL_BIN` porque OpenSSL no estaba en PATH. Las nuevas pruebas cubren ámbitos, importación repetida, permisos revocados, autoaprobación, decisiones concurrentes, errores saneados, comandos SDK y separación GraphQL/MCP. Los adaptadores usan pares controlados en estas pruebas.
+- El runner PostgreSQL nativo temporal aprobó las migraciones desde cero y sobre datos anteriores, el seed, el arranque y las pruebas previas. También verificó la migración cloud, importaciones y solicitudes concurrentes, una única ejecución simulada por aprobación, conciliación y auditoría con Prisma real. El clúster temporal se cerró al terminar.
+- Happy DOM aprobó 10 escenarios, incluidos el acceso directo cloud de Reader y el recorrido Admin para descubrir, importar y solicitar encendido. Esta verificación usa respuestas controladas.
+- Quedan pendientes configurar identidades y perfiles reales, aplicar la nueva migración en la instalación destino y probar una VM autorizada por proveedor. La validación no ejecutó operaciones contra AWS o Azure ni desplegó cambios sobre servicios corporativos. El flujo de Linux está documentado y no se probó en un host Linux durante este turno.
+
+## Alta cloud por formulario del 2026-12-06
+
+- Se añadió **AWS y Azure → Añadir conexión**. Root/Admin con `cloud:configure`, descubrimiento y alcance general pueden registrar los datos de cuenta/suscripción, regiones e identidad. AWS admite claves, rol de ejecución y perfil; Azure admite secreto de aplicación, identidad administrada/federada y CLI de desarrollo.
+- La tabla Prisma `cloud_connections` guarda los perfiles cifrados con AES-256-GCM y un evento de auditoría transaccional. La mutación devuelve solo los metadatos públicos. Las conexiones se cargan dinámicamente desde PostgreSQL y se combinan con las de entorno. `INFRAOPS_CLOUD_CONNECTIONS` puede permanecer vacío para configurar desde el panel.
+- El formulario usa un diálogo nativo, campos etiquetados y un hook de guardado. Los cambios de proveedor/autenticación limpian los secretos del estado y al cerrar se desmontan sus campos. La conexión se selecciona tras guardar; la comprobación del acceso real ocurre al descubrir.
+- La compilación pasó. La suite Node aprobó 15 pruebas, con 2 opcionales omitidas. Las pruebas de formulario validaron permisos, cifrado, recarga de las conexiones y respuestas GraphQL sin secretos. Happy DOM aprobó 11 escenarios, incluido el guardado y selección mediante el nuevo formulario.
+- El runner de PostgreSQL temporal terminó correctamente y aplicó la nueva migración. Comprobó persistencia del perfil cifrado, su reconstrucción mediante una nueva instancia del servicio y el evento de auditoría asociado. El clúster temporal se cerró al finalizar.
+- La nueva migración debe aplicarse a la instalación destino. Las identidades y cuentas reales siguen pendientes de configuración; estas comprobaciones usaron credenciales ficticias sin llamadas a las APIs cloud reales.
+- En la instalación local activa se aplicaron `20261206000000_cloud_instances` y `20261206010000_cloud_connection_form` a PostgreSQL `127.0.0.1:5432/infraops`. El despliegue de migraciones terminó correctamente. Se verificaron HTTP 200 en el backend `/healthz` y en `http://localhost:5173/nube`. No se registró ninguna cuenta cloud real.
+
+### Corrección del fallo del formulario (2026-12-06)
+
+- El formulario de alta de servidores y las consultas de inventario fallaban con `The column servers.location does not exist in the current database` en `prisma.server.findMany()` y `prisma.server.create()`.
+- Causa: la migración `20261206020000_server_location` (enum `ServerLocation` y columna `servers.location`) estaba declarada en el esquema pero no aplicada a la instalación local; solo se habían desplegado las dos migraciones cloud anteriores.
+- Se ejecutó `pnpm db:deploy`; la migración se aplicó sin errores sobre `127.0.0.1:5432/infraops`.
+- Verificación con sesión local root: `GET /healthz` → 200, `POST /api/auth/local` → 200 y `query { servers { id name location } }` → 200 con `data.servers: []` (sin errores de Prisma).
+
+## Fase local 1 del plan MCP — 2026-12-06
+
+### Objetivo
+
+Actualizar únicamente la plantilla HTML externa de prueba, dejar documentada la regla de registro de tareas del repositorio y registrar el estado, sin conexiones al host.
+
+### Archivos involucrados
+
+- `C:\Users\Camilo Parra\AppData\Local\Temp\opencode\index.html` — actualizado como demo genérica, autocontenida, accesible y responsive.
+- `AGENTS.md` — exige que cada tarea del repositorio deje o actualice un registro/plan con Objetivo y Archivos involucrados, estado y validación, sin secretos.
+- `PLAN_ADMINISTRACION_MCP.md` — crítica del HTML anterior, estado y validación de fase 1, archivos y bloqueo de fase 2.
+- `CONTEXTO.md` — este registro.
+
+La versión anterior mostraba datos concretos del servidor y afirmaba un estado publicado; la nueva solo ilustra una publicación estática y no revela datos de infraestructura. La revisión local se limita al HTML y no requiere iniciar servicios.
+
+**Estado:** fase local 1 completada. **Bloqueo:** la comprobación de TCP/80 indicada por el usuario dio `false`; no continuar a SSH, instalación de nginx ni publicación hasta que el usuario abra el puerto. No se hicieron conexiones remotas ni se tocaron `.env`, `.local`, la base de datos, tokens o llaves.
+## Intento autorizado de fase 2 MCP — 2026-12-06
+
+### Objetivo
+
+Inspeccionar por SSH el servidor `prueba` antes de instalar nginx o modificar contenido; continuar solo si se puede verificar la configuración existente y evitar alterar otros sitios.
+
+### Archivos involucrados
+
+- Servidor (solo destinos previstos, no modificados): `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo` y `/etc/nginx/sites-enabled/infraops-demo`.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+
+### Resultado y estado
+
+El usuario confirmó que abrió TCP/80 en el Security Group. La prueba pública `false` ocurrió antes de instalar nginx, cuando no había listener; no permite concluir que la regla esté cerrada. La llave indicada está disponible localmente y la verificación estricta de host encontró una entrada existente; no se leyó ni imprimió la llave.
+
+El comando de inspección SSH a `ubuntu@3.133.88.36`, con verificación estricta de host, modo no interactivo y timeout de 10 segundos, terminó con `Connection timed out` al conectar con TCP/22. No se ejecutó el comando remoto, así que los vhosts y symlinks no pudieron inspeccionarse. No se modificaron archivos del servidor: nginx no se instaló, el HTML no se copió y no se creó ni alteró configuración. No se cambió el Security Group ni se hicieron reintentos o pruebas adicionales de red.
+
+**Estado:** fase 2 bloqueada por falta de conectividad SSH desde este entorno; reanudar cuando haya una vía SSH autorizada. Fases 3 y 4 no iniciadas. Si nginx escucha y la prueba pública falla, recoger evidencia y parar sin buscar bypass.
+## Nueva autorización de fase 2 MCP — 2026-12-06
+
+### Objetivo
+
+Validar el fingerprint ECDSA de la instancia `prueba` y, solo después de una coincidencia exacta, continuar fase 2 usando `18.223.131.86`. El usuario confirmó que es la misma instancia y autorizó esa IP para esta fase. El perfil/registro InfraOps en la base de datos continúa apuntando a `3.133.88.36`; se mantiene sin cambios y no se debe usar MCP contra ese registro obsoleto.
+
+### Archivos involucrados
+
+- Host, destinos previstos solo tras verificación: `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo`, `/etc/nginx/sites-enabled/infraops-demo`.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+
+### Checks y resultado
+
+- El usuario reporta TCP/22=True y TCP/80=True en `18.223.131.86`; no se modificaron reglas de red.
+- La llave local indicada y `ssh-keyscan`/`ssh-keygen` están disponibles. No se leyó ni imprimió la llave.
+- Se intentó obtener solo la clave pública ECDSA con `ssh-keyscan -T 10 -t ecdsa 18.223.131.86` y compararla con el fingerprint aportado por el usuario. No se recibió clave; no fue posible verificar la coincidencia.
+- No se intentó autenticación SSH. No se ejecutaron comandos remotos, no se inspeccionó configuración/symlinks y no se instaló nginx, publicó HTML ni modificó archivos o servicios del host.
+- No se utilizó MCP token ni se modificó el perfil/registro o la base de datos.
+
+**Estado:** fase 2 bloqueada por falta de fingerprint verificable; detenerse y reanudar únicamente tras verificar coincidencia exacta. Fase 3 no iniciada.
+## Diagnóstico de claves SSH de fase 2 — 2026-12-06
+
+### Objetivo
+
+Consultar los tipos de clave de host ED25519, RSA y ECDSA en `18.223.131.86` y compararlos exclusivamente con las huellas confiables comunicadas por el usuario, sin autenticación SSH hasta obtener una coincidencia.
+
+### Archivos involucrados
+
+- Host (sin cambios): destinos previstos `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo` y `/etc/nginx/sites-enabled/infraops-demo`; no se inspeccionaron ni escribieron.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+
+### Checks y resultado
+
+- El usuario reporta TCP/22=True y TCP/80=True en `18.223.131.86`.
+- `ssh-keyscan -T 10 -t ed25519,rsa,ecdsa 18.223.131.86` terminó con código 1 y no produjo claves de host utilizables. No se calculó fingerprint para comparar con las huellas ECDSA y ED25519 confiables proporcionadas.
+- No se creó archivo `known_hosts` temporal porque no hubo ninguna clave que coincidiera. No se autenticó por SSH ni se ejecutaron comandos remotos.
+- No se inspeccionó ni modificó nginx, sitios, symlinks, archivos o servicios. No se publicó la página ni se modificó el Security Group.
+- El registro/base de datos sigue apuntando a `3.133.88.36` y no se tocó. No se usó MCP token.
+
+**Estado:** fase 2 bloqueada; no aceptar ninguna clave ni continuar hasta obtener una coincidencia exacta con una huella confiable. Fase 3 no iniciada.
+## Comparación de fingerprints y fallo SSH estricto — 2026-12-06
+
+### Objetivo
+
+Comparar las claves públicas aportadas para `18.223.131.86` solo con fingerprints confiables y, tras coincidencia, inspeccionar el host con `StrictHostKeyChecking=yes`.
+
+### Archivos involucrados
+
+- Host (sin cambios): destinos previstos `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo` y `/etc/nginx/sites-enabled/infraops-demo`; no inspeccionados ni escritos.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+- Se creó en la raíz y luego se eliminó un `known_hosts` temporal con solo las claves ECDSA y ED25519 coincidentes.
+
+### Resultado
+
+Los fingerprints calculados localmente fueron: ECDSA `SHA256:Npznf4wDISsvE3q/QziisPf4vaWtjqeeJCn3+16kHWg` (coincide exactamente con el confiable), ED25519 `SHA256:dpY6NRo+XKNIYz6ETBljGkEpDttw2A6Ca3wtSqhtOU0` (coincide exactamente) y RSA `SHA256:gnf4BRsJDhY0dUJtKdINZWAfPtmnL3+XgQyYXtHNgP0` (sin coincidencia confiable).
+
+El SSH con `StrictHostKeyChecking=yes`, `UserKnownHostsFile` temporal y algoritmos ECDSA/ED25519 falló con `No ECDSA host key is known for 18.223.131.86` / `Host key verification failed`. No se autenticó con la llave de usuario ni se ejecutó el comando remoto. No se inspeccionó nginx, ni se instaló, configuró o publicó nada. El archivo temporal local fue eliminado.
+
+El perfil/DB conserva `3.133.88.36`; no se modificó ni se usó MCP. **Estado:** fase 2 bloqueada por la verificación estricta; host sin cambios, fase 3 no iniciada.
+## Diagnóstico local de StrictHostKeyChecking — 2026-12-06
+
+### Objetivo
+
+Aislar si el rechazo SSH fue causado por la sintaxis/ruta de `known_hosts`, el alias del host o la clave ECDSA presentada, sin relajar la validación ni realizar una segunda conexión.
+
+### Archivos involucrados
+
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+- `known_hosts` temporal de diagnóstico en la raíz: eliminado después de las comprobaciones.
+- Host: sin cambios; no se ejecutó ningún comando remoto ni se inspeccionó nginx.
+
+### Checks y causa
+
+`ssh-keygen -lf` sobre las líneas exactas proporcionadas dio: ECDSA `SHA256:Npznf4wDISsvE3q/QziisPf4vaWtjqeeJCn3+16kHWg` (coincide), ED25519 `SHA256:dpY6NRo+XKNIYz6ETBljGkEpDttw2A6Ca3wtSqhtOU0` (coincide) y RSA `SHA256:gnf4BRsJDhY0dUJtKdINZWAfPtmnL3+XgQyYXtHNgP0` (sin fingerprint confiable coincidente).
+
+`ssh-keygen -F 18.223.131.86 -f <archivo temporal>` encontró la entrada (código 0). `ssh -G` confirmó las rutas temporales de `UserKnownHostsFile`/`GlobalKnownHostsFile`, `StrictHostKeyChecking=yes`, los algoritmos `ecdsa-sha2-nistp256,ssh-ed25519`, y el hostname/IP exactos; no había `HostKeyAlias`. Por ello, el primer rechazo no se explica por formato, ruta o alias local. OpenSSH informó `No ECDSA host key is known for 18.223.131.86`: el extremo presentó una clave ECDSA que no se pudo asociar a la entrada confiable. No se extrajo el fingerprint de esa clave y no se hizo otro intento.
+
+**Estado:** fase 2 bloqueada; no autenticación, no cambios en host/SG/perfil DB, y fase 3 no iniciada.
+## Intento estricto ED25519 de fase 2 — 2026-12-06
+
+### Objetivo
+
+Comprobar la huella ED25519 exacta proporcionada, construir una entrada `known_hosts` local verificable y hacer una sola conexión SSH de inspección con `BatchMode=yes` y `StrictHostKeyChecking=yes`.
+
+### Archivos involucrados
+
+- Host (sin cambios): `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo` y `/etc/nginx/sites-enabled/infraops-demo` eran destinos previstos; no se inspeccionaron ni escribieron.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+- `known_hosts` temporal local: creado con la clave ED25519 confiable y eliminado tras el rechazo.
+
+### Resultado
+
+`ssh-keygen -lf` confirmó la huella ED25519 `SHA256:dpY6NRo+XKNIYz6ETBljGkEpDttw2A6Ca3wtSqhtOU0`; `ssh-keygen -F 18.223.131.86` encontró la entrada. `ssh -G` confirmó hostname/IP, algoritmo `ssh-ed25519`, rutas de known_hosts y `StrictHostKeyChecking=yes`.
+
+La única conexión falló con `No ED25519 host key is known for 18.223.131.86` y `Host key verification failed`. No se autenticó con la llave de usuario, no se ejecutó el comando remoto ni se obtuvo el fingerprint presentado por esa conexión. No se puede determinar si el extremo difiere de la evidencia de depuración del usuario o hay otra discrepancia en la ruta de conexión. No se reintentó.
+
+No se inspeccionó ni modificó nginx, no se instaló ni publicó nada, y no se tocó host, Security Group, perfil/base de datos o MCP. **Estado:** fase 2 bloqueada; fase 3 no iniciada.
+## Reintento de inspección SSH con quoting solicitado — 2026-12-06
+
+### Objetivo
+
+Usar la entrada ED25519 con fingerprint confiable en `known_hosts` temporal correctamente citado, `BatchMode=yes` y `StrictHostKeyChecking=yes`, y solo tras autenticar inspeccionar nginx y webroot.
+
+### Archivos involucrados
+
+- Host (sin cambios): `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo`, `/etc/nginx/sites-enabled/infraops-demo`; no inspeccionados ni escritos.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+- `known_hosts` temporal local: entrada ED25519 verificada; eliminado después del intento fallido.
+
+### Resultado
+
+La llave local indicada y el HTML aprobado estaban disponibles; no se leyó la llave. `ssh-keygen -lf` confirmó la huella ED25519 confiable y `ssh-keygen -F` encontró la IP. `ssh -G` mostró la ruta temporal correctamente citada, `StrictHostKeyChecking=yes` y `HostKeyAlgorithms=ssh-ed25519`.
+
+La única conexión volvió a fallar con `No ED25519 host key is known for 18.223.131.86` y `Host key verification failed`. No se autenticó ni se ejecutó el comando remoto, así que no se inspeccionó nginx/webroot ni se instaló o publicó nada. El fingerprint presentado por esta conexión no fue obtenido; no se hicieron más intentos. El archivo temporal se eliminó.
+
+No se modificaron host, SG/firewall ni perfil/DB (`3.133.88.36`); no se usó MCP. **Estado:** fase 2 bloqueada, fase 3 no iniciada.
+## Requisito pendiente de autenticación SSH adaptable — 2026-12-06
+
+### Objetivo
+
+Registrar para el diseño futuro del conector/servicio y administración MCP que cada host puede requerir modos distintos de autenticación SSH, sin implementarlos en este seguimiento.
+
+### Archivos involucrados
+
+- `PLAN_ADMINISTRACION_MCP.md` — añadido requisito de diseño pendiente para conexión por host/usuario/puerto y modos de autenticación.
+- `CONTEXTO.md` — este registro.
+
+### Requisito acordado
+
+Abstraer la conexión SSH por host, usuario y puerto, y admitir según las capacidades del servidor llave privada o password/keyboard-interactive, incluyendo password más desafío 2FA con solicitud interactiva dentro de la sesión. No asumir que todos los hosts usan llave privada. Los OTP/códigos nunca se persisten, registran, auditan ni reutilizan. Una interacción MCP con MFA puede requerir pausa y continuación segura, con desafío efímero, de un solo uso, vinculado a la sesión/usuario/servidor, con expiración y cancelación; no debe convertirse en bypass ni autenticación automática. Un servidor password-only o con MFA podría no ser automatizable hasta implementar la UX segura de challenge, y debe quedar bloqueado en lugar de omitir el segundo factor.
+
+**Estado:** requisito pendiente, sin implementación. El estado actual de fase 2 permanece bloqueado por el rechazo de `StrictHostKeyChecking` en este entorno; fase 3 no iniciada. No se modificaron código, host, perfiles/DB, `.env`, `.local`, secretos ni firewall.
+## SSH local del usuario exitoso; acceso del agente bloqueado — 2026-12-06
+
+### Objetivo
+
+Obtener primero la inspección de solo lectura de nginx, sitios y webroot de la fase 2. Usar SSH desde este entorno solo si la clave ED25519 temporal y `StrictHostKeyChecking=yes` autentican sin errores.
+
+### Archivos involucrados
+
+- Host (sin cambios): destinos previstos `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo`, `/etc/nginx/sites-enabled/infraops-demo`; no inspeccionados ni escritos.
+- Espacio de trabajo actualizado: `PLAN_ADMINISTRACION_MCP.md` y `CONTEXTO.md`.
+- `known_hosts` temporal local: entrada ED25519 validada, eliminado tras el fallo.
+
+### Resultado
+
+El usuario confirmó que su PowerShell conectó exitosamente con StrictHostKeyChecking y la huella ED25519 confiable; `hostname` devolvió `ip-172-31-34-89`. En este entorno, la llave está disponible, `ssh-keygen -lf` y `ssh-keygen -F` validan el fingerprint/entrada, y `ssh -G` confirma quoting correcto con espacios. Sin embargo, la única conexión local de este intento volvió a fallar con `No ED25519 host key is known for 18.223.131.86` y `Host key verification failed`. No se autenticó ni se ejecutó el comando remoto. No se repitió. Se eliminó el archivo temporal.
+
+No se inspeccionó ni modificó nginx, webroot, host, firewall, perfil/DB (`3.133.88.36`) o MCP; no se inició fase 3. **Estado:** despliegue fase 2 pendiente. Para avanzar, solicitar al usuario la salida de inspección de solo lectura mediante la sesión PowerShell que ya logró conectar.
+
+## Seguimiento de administración MCP — 2026-12-06
+
+### Objetivo
+
+Actualizar el resultado reportado de fase 2 y entregar localmente las fases 3 y 4 del plan: operaciones MCP de archivos y comandos con límites, autorización, auditoría y fixtures, sin conectar al servidor real.
+
+### Fase 2 según el usuario
+
+El usuario informó que publicó la demo en `18.223.131.86`: nginx `1.28.3` activo, vhost por defecto intacto, sitio dedicado `/var/www/infraops-demo`, `nginx -t` correcto, HTTP 200 local y público y marcador UTF-8 `Una página sencilla` confirmado. Estos datos se registran como reporte del usuario, no como una validación remota del agente. El cambio reportado corresponde al HTML y al site nginx dedicados. No se alteró SG/firewall. La base de datos/perfil InfraOps sigue apuntando a `3.133.88.36`, sin modificar y sin usar MCP.
+
+### Implementación
+
+- Añadidas herramientas MCP `servers.list_files`, `servers.download_file`, `servers.write_file`, `servers.deploy` y `servers.run_command`.
+- Lectura/descarga usan `servers:read`; escritura/despliegue usan `servers:write`; todos respetan alcance por servidor y solo SSH. La raíz queda fijada a `/var/www/infraops-demo`. Se rechazan rutas no válidas, symlinks y archivos ocultos. Listado: máximo 100; transferencia: 1 MiB. Solo `index.html` se puede escribir/publicar; publicación UTF-8, validación HTML básica y reemplazo atómico SFTP.
+- El backend no ejecuta el HTML como comando; nginx lo sirve al navegador, por lo que la publicación requiere contenido revisado.
+- Comandos estructurados permitidos: hostname, uptime, uso de disco/memoria, estado y validación de nginx, iniciar/recargar/reiniciar nginx. Requieren Root/Admin **y** `servers:exec`, con tiempo de 15 segundos y salida máxima de 64 KiB; no se acepta shell ni parámetros libres y no hay acción `stop`.
+- Se limita el JSON de MCP a 2 MiB detrás del rate limit. Las auditorías incluyen actor, rol, servidor, operación, resultado, duración y correlation ID, sin secretos ni contenido.
+- El SSH existente conserva llave/password cifrados. `keyboard-interactive`/MFA no está implementado: se rechaza explícitamente, no se pide ni registra OTP. La UX segura de challenge/continuación queda pendiente. No se añadió auth nueva ni se cambió DB/perfiles. WinRM queda sin estas herramientas y se rechaza.
+
+### Archivos involucrados
+
+Espacio de trabajo modificado: `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/ssh-connector.ts`, `backend/src/services/infrastructure-service.ts`, `backend/src/controllers/mcp-controller.ts`, `backend/src/app.ts`, `backend/test/admin-tools.test.mjs` (nuevo), `backend/test/panel.test.mjs`, `backend/test/protocols.test.mjs`, `README.md`, `MANUAL_USUARIO.md`, `PLAN_ADMINISTRACION_MCP.md` y este `CONTEXTO.md`.
+
+Host, solo según reporte de fase 2: `/var/www/infraops-demo/index.html`, `/etc/nginx/sites-available/infraops-demo` y `/etc/nginx/sites-enabled/infraops-demo`; no se volvió a acceder. Revisados sin cambio: contratos, tipos, WinRM, configuración/permisos, `opencode.json`, `frontend/src/pages/DashboardPages.tsx` y `REGLAS_DESARROLLO.md`. `AGENTS.md` conserva la regla vigente de documentar Objetivo y Archivos involucrados, sin cambios en este avance. No se tocaron `.env`, `.local`, DB, perfil, tokens, llaves, firewall o HTML externo.
+
+### Verificación y límites
+
+- `pnpm typecheck` de todo el workspace pasó después de los cambios; también compilaron contratos y backend.
+- Pruebas dirigidas: 13 aprobadas, 2 opcionales omitidas (OpenCode y navegador). Cubren MCP, autorización/alcance, overrides, comandos y rutas no permitidos, tamaño, auditoría, list/download/write/deploy con fixture, SSH fingerprint y rechazo MFA. Se seleccionó localmente `OPENSSL_BIN` sin mostrar material secreto.
+- `opencode.json` ya referencia `{env:INFRAOPS_MCP_URL}` y `{env:INFRAOPS_MCP_TOKEN}` sin valores literales. No se verificó la sesión OpenCode. Ambas variables no están configuradas en este entorno (solo se comprobó su presencia booleana).
+- No se ha operado el servidor con las herramientas nuevas. Sigue pendiente resolver con autorización explícita la diferencia entre el perfil DB `3.133.88.36` y el host publicado `18.223.131.86`. La cuenta SSH del destino deberá poder escribir en la raíz y el SFTP debe admitir `posix-rename@openssh.com`; los comandos nginx requieren permisos exactos `sudo -n`.
+
+**Estado:** fase 2 completada según reporte del usuario; implementación local de fases 3 y 4 entregada. No se inició fase 3 remota.
+
+## CI y promoción automática develop → main — 2026-12-06
+
+### Objetivo
+
+Ejecutar validaciones en pull requests y pushes a `develop` y `main`, y solicitar la promoción automática `develop` → `main` únicamente después de que pase el CI de ese push, sin desplegar producción.
+
+### Archivos involucrados
+
+- `.github/workflows/ci.yml` — CI de monorepo y job de promoción condicionado al éxito del CI en push a `develop`.
+- `.gitignore` — excluye la regla local.
+- `REGLAS_GIT_LOCAL.md` — reglas locales de ramas y commits; ignorado por Git.
+- `README.md` — instrucciones públicas de CI y ajustes manuales de GitHub requeridos.
+- `CONTEXTO.md` — este registro.
+
+### Resultado y validación
+
+CI configura Node 22 y pnpm 9.15.9, instala con lockfile congelado, proporciona una URL PostgreSQL ficticia solo al job y ejecuta `pnpm typecheck` y `pnpm test`. Las acciones de promoción quedan acotadas a `develop` → `main`, comprueban que la rama no avanzó desde el commit validado, reutilizan un PR existente y solicitan squash auto-merge con permisos de escritura concedidos solo al job correspondiente.
+
+Validación: `pnpm typecheck` pasó; `pnpm test` pasó con 21 pruebas aprobadas y 2 opcionales omitidas al indicar el OpenSSL ya disponible en Git for Windows (sin instalar paquetes). `git check-ignore -v REGLAS_GIT_LOCAL.md` confirmó la exclusión exacta. `actionlint`, PyYAML y parsers YAML locales no están disponibles; se revisó estáticamente la estructura y sintaxis YAML del workflow. No se configuró CD/despliegue, Settings remoto, reglas de ramas, tokens ni secretos. La promoción efectiva depende de habilitar Auto-merge y squash, permitir a Actions crear PR y requerir `CI / verify` para `main`.
+
+## Ajuste del nombre del check CI — 2026-12-06
+
+### Objetivo
+
+Corregir el nombre visible del check para que coincida con el requerido `CI / verify`.
+
+### Archivos involucrados
+
+- `.github/workflows/ci.yml` — el workflow mantiene `name: CI`; el job `verify` ahora usa `name: verify`.
+- `CONTEXTO.md` — este registro.
+
+### Resultado y validación
+
+La combinación workflow/job produce el check `CI / verify`, que coincide con README y la instrucción de protección de `main`. Revisión estática YAML: estructura `jobs.verify.name` y separación de indentación verificadas; no se instalaron paquetes. No se repitieron `pnpm typecheck` ni `pnpm test`, porque el cambio afecta solo el YAML.
