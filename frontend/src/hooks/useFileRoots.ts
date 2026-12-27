@@ -20,7 +20,7 @@ type FileRootUpdateResponse = { server: FileRootServer };
 const endpoint = "/api/settings/file-roots";
 
 export function useFileRoots(enabled: boolean, feedback: SessionFeedback) {
-  const { handleError, onExpired } = feedback;
+  const { handleError, onExpired, showToast } = feedback;
   const [servers, setServers] = useState<FileRootServer[]>([]);
   const [loading, setLoading] = useState(false);
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
@@ -68,7 +68,9 @@ export function useFileRoots(enabled: boolean, feedback: SessionFeedback) {
         body: JSON.stringify({ fileRoots: roots }),
       });
       setServers((current) => current.map((item) => item.id === server.id ? data.server : item));
-      setMessage(successMessage.replace("{name}", data.server.name));
+      const success = successMessage.replace("{name}", data.server.name);
+      setMessage(success);
+      showToast(success);
       return true;
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "FORBIDDEN") onExpired();

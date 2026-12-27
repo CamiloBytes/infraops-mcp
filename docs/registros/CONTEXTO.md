@@ -1,5 +1,75 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Implementación de mejora de interfaz, alertas y animaciones
+
+### Objetivo
+
+Ejecutar el plan `PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: corregir el formulario de servidor Linux, reemplazar alertas nativas por diálogos y toasts accesibles, unificar navegación de retorno, mejorar responsive/estados de carga y añadir animaciones con `motion`.
+
+### Archivos involucrados
+
+- `frontend/package.json` y `pnpm-lock.yaml`: dependencias `@radix-ui/react-dialog`, `@radix-ui/react-alert-dialog` y `sonner`.
+- `frontend/src/providers/FeedbackProvider.tsx`: proveedor global de confirmaciones (`AlertDialog`), formularios de entrada (`Dialog`) y notificaciones (`Toaster`); hook `useFeedback`.
+- `frontend/src/main.tsx`: `MotionConfig reducedMotion="user"` y `FeedbackProvider` en la raíz.
+- `frontend/src/motion.ts`: tokens/variantes de movimiento (`modalMotion`, `overlayMotion`, `pageMotion`, `listItemMotion`).
+- `frontend/src/organisms/ServerFormModal.tsx` y `CloudConnectionForm.tsx`: layout flex con `min-h-0`, scroll interno estable, footer fijo, campos SSH agrupados y animados, `resize-y` acotado.
+- `frontend/src/hooks/useInventory.ts`, `useMcpAccess.ts`, `useCloudInventory.ts`, `useCloudApprovals.ts`, `useApprovals.ts`: reemplazo de `window.confirm`/`window.prompt` por `useFeedback` con confirmaciones/prompts propios y estados de envío.
+- `frontend/src/routes/settings.tsx` y `pages/Dashboard.tsx`: feedback global real para Configuración, toasts centralizados y `SettingsRoute` estable.
+- `frontend/src/atoms/BackButton.tsx`, `Skeleton.tsx`, `atoms/index.ts`: navegación de retorno, esqueleto de carga y exportaciones.
+- `frontend/src/molecules/Headings.tsx`, `QueryPage.tsx`: animación de encabezados, soporte de retorno y skeleton de carga.
+- `frontend/src/templates/DashboardLayout.tsx`: navegación móvil con drawer animado, overlay, Escape y cierre al cambiar de ruta.
+- `frontend/src/pages/ServerDetailsPage.tsx`, `CloudPage.tsx`, `FileRootsPage.tsx`, `PermissionsPage.tsx`, `RolePermissionsPage.tsx`: botones/encabezados de retorno consistentes, skeletons y animación de tarjetas.
+- `frontend/src/organisms/FileRootCard.tsx`: confirmación propia al restablecer raíces.
+- `frontend/src/ui.ts`, `atoms/Input.tsx`, `Select.tsx`, `TextArea.tsx`: foco visible/transiciones consistentes.
+- `frontend/test/ui-standards.test.mjs` (nuevo): comprueba ausencia de diálogos nativos y presencia de base de movimiento/feedback/layout estable.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: estado actualizado.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto (backend y frontend).
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin `window.alert`, `window.confirm` ni `window.prompt` en `frontend/src`.
+- Revisión visual manual en navegador pendiente de confirmación del usuario. Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan de mejora de interfaz, alertas y animaciones por partes
+
+### Objetivo
+
+Crear un plan ejecutable por partes para mejorar toda la interfaz del panel, corregir el defecto del formulario de servidor Linux (campos de passphrase y huella SSH ocultos hasta redimensionar el textarea de llave), reemplazar `window.confirm`/`window.prompt` por diálogos y notificaciones con librería accesible, estandarizar navegación/retorno, añadir estados de carga/error y aplicar animaciones suaves con `motion`.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md` (nuevo): diagnóstico concreto del código actual, decisiones de librerías (Radix UI AlertDialog/Dialog + Sonner sobre `motion` existente), siete partes de ejecución (0–6), archivos previsibles, criterios de aceptación, pruebas y riesgos.
+- `docs/planes/PLAN_SUB_07_EXPERIENCIA_PANEL_INTEGRACIONES_DISENO.md`: referencia al plan de ejecución detallado.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Plan dividido en partes secuenciales con validación entre cada una; no se modificó código de frontend en esta tarea.
+- Hallazgos verificados en el código: 6 usos de `window.confirm`/`window.prompt` en hooks, `motion` solo aplicado al toast del panel, diálogo nativo con área desplazable sin `min-h-0` en `ServerFormModal` y botones de retorno inconsistentes.
+- Sin secretos registrados.
+
+## Avance — 2026-12-26 — Plan maestro de cobertura empresarial y limpieza de planes obsoletos
+
+### Objetivo
+
+Incorporar al repositorio el plan maestro y sus ocho subplanes de cobertura empresarial (plataforma/seguridad, operaciones Windows, Linux, observabilidad/analítica, red/almacenamiento/respaldo/PKI, nube/virtualización/contenedores, experiencia/diseño e identidad/AD al final), y retirar los planes anteriores ya completados o reemplazados para dejar una única hoja de ruta vigente.
+
+### Archivos involucrados
+
+- `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md` (nuevo, movido desde el directorio de planificación): visión, principios, línea base actual, personas, orden de fases, arquitectura objetivo, estándares de aceptación y riesgos.
+- `docs/planes/PLAN_SUB_01_PLATAFORMA_SEGURIDAD_ESCALA.md` … `docs/planes/PLAN_SUB_08_IDENTIDAD_DIRECTORIO_AD.md` (nuevos): subplanes detallados en orden de ejecución, con AD/identidad como última fase.
+- Planes retirados de `docs/planes/`: `PLAN_ADMINISTRACION_MCP.md`, `PLAN_BUENAS_PRACTICAS_ESTRUCTURA.md`, `PLAN_DASHBOARD.md`, `PLAN_DISENO_FRONTEND.md`, `PLAN_GIT.md`, `PLAN_INSTALADOR_CERTIFICADOS.md`, `PLAN_MCP_DISPONIBILIDAD.md`, `PLAN_MCP_OPERACIONES_INFRAESTRUCTURA.md`, `PLAN_REFACTOR_FRONTEND.md`, `PLAN_TERMINAL_WEB.md`, `PLAN_TIPOGRAFIA_FRONTEND.md` y `PLAN_UI_MODULAR.md`; su historial permanece en este registro.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `docs/planes` contiene únicamente el plan maestro y sus ocho subplanes vigentes.
+- Las referencias internas del plan maestro apuntan a los nombres `PLAN_SUB_*.md` existentes.
+- El directorio temporal de planificación de OpenCode quedó sin copias duplicadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Configuración de raíces permitidas (`fileRoots`) desde la vista
 
 ### Objetivo

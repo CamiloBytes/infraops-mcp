@@ -28,6 +28,8 @@ La integración de nube usa [`CloudDiscovery`](../../frontend/src/organisms/Clou
 | --- | --- | --- | --- |
 | Átomo | [`Status`](../../frontend/src/atoms/Status.tsx) | Mostrar un estado de solicitud con su etiqueta y estilo consistentes. | Resumen y aprobaciones |
 | Átomo | [`Button`](../../frontend/src/atoms/Button.tsx) y [`ButtonLink`](../../frontend/src/atoms/ButtonLink.tsx) | Botón o enlace con las variantes `primary`, `dark`, `outline`, `danger`, `text` y `mini`. | Todo el panel |
+| Átomo | [`BackButton`](../../frontend/src/atoms/BackButton.tsx) | Enlace de retorno consistente con foco visible; usar en páginas y secciones de configuración. | Detalle, configuración y subflujos |
+| Átomo | [`Skeleton`](../../frontend/src/atoms/Skeleton.tsx) | Esqueleto animado para estados de carga. | Consultas y configuración |
 | Átomo | [`Field`](../../frontend/src/atoms/Field.tsx), [`Input`](../../frontend/src/atoms/Input.tsx), [`Select`](../../frontend/src/atoms/Select.tsx) y [`TextArea`](../../frontend/src/atoms/TextArea.tsx) | Campos de formulario con etiqueta, ayuda y error consistentes. | Login y formularios |
 | Átomo | [`Panel`](../../frontend/src/atoms/Panel.tsx) | Superficie de tarjeta reutilizable. | Secciones y páginas |
 | Átomo | [`Badge`](../../frontend/src/atoms/Badge.tsx) | Píldora genérica con tonos `brand`, `warn` y `neutral`. | Indicadores y resumen |
@@ -75,6 +77,8 @@ Reutiliza [`useCloudInventory`](../../frontend/src/hooks/useCloudInventory.ts) p
 | [`useAuthProviders`](../../frontend/src/hooks/useAuthProviders.ts) | Cargar `/api/auth/providers` al montar la ruta de ingreso con cancelación, estado de error y reintento manual. |
 | [`useCloudConnectionForm`](../../frontend/src/hooks/useCloudConnectionForm.ts) | Controlar el alta de conexiones cloud: estado del formulario, validación, limpieza de secretos al cambiar proveedor/autenticación, guardado y transformación de regiones. |
 | [`useFileRoots`](../../frontend/src/hooks/useFileRoots.ts) | Cargar y guardar las raíces permitidas por servidor en `/api/settings/file-roots` con cancelación al desmontar, estado de guardado por servidor y mensajes de éxito/error. |
+| [`FeedbackProvider` y `useFeedback`](../../frontend/src/providers/FeedbackProvider.tsx) | Confirmaciones, formularios de entrada (prompt) y toasts globales accesibles con Radix UI + Sonner. No usar `window.alert`, `window.confirm` ni `window.prompt`; las acciones destructivas/críticas deben confirmar y reflejar el estado de envío. |
+| [Tokens de movimiento](../../frontend/src/motion.ts) | Variantes y duraciones consistentes de `motion` (`modalMotion`, `overlayMotion`, `pageMotion`, `listItemMotion`) bajo `MotionConfig reducedMotion="user"`; usar animaciones suaves de opacidad/transformación sin bloquear la interacción. |
 | [`useQuery`](../../frontend/src/hooks/useQuery.ts) y [`useRevision`](../../frontend/src/hooks/useRevision.ts) | Cargar datos GraphQL en función de la ruta, el permiso, el host y una revisión de recarga. `useQuery` cancela al cambiar esas dependencias. `SessionFeedback` define los callbacks compartidos para el estado de sesión y los avisos. |
 | [`useInventory`](../../frontend/src/hooks/useInventory.ts) | Consultar inventario y gestionar el formulario, el guardado y la eliminación de servidores. |
 | [`useApprovals`](../../frontend/src/hooks/useApprovals.ts) | Consultar solicitudes, pedir cambios de servicio y enviar decisiones. |

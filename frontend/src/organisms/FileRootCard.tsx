@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Badge, Button, Field, TextArea } from "../atoms";
 import type { FileRootServer } from "../hooks";
+import { useFeedback } from "../providers/FeedbackProvider";
 import { parseFileRootsText } from "../validation";
 
 const osLabel: Record<FileRootServer["os"], string> = {
@@ -16,6 +17,7 @@ export function FileRootCard({ server, saving, onSave, onReset }: {
 }) {
   const [draft, setDraft] = useState(server.usesDefaults ? "" : server.fileRoots.join("\n"));
   const [localError, setLocalError] = useState("");
+  const { confirm } = useFeedback();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,6 +33,13 @@ export function FileRootCard({ server, saving, onSave, onReset }: {
 
   async function reset() {
     if (saving || server.usesDefaults) return;
+    const confirmed = await confirm({
+      title: "¿Restablecer rutas predeterminadas?",
+      description: `Se eliminarán las rutas personalizadas de ${server.name} y se usarán las predeterminadas de ${osLabel[server.os]}.`,
+      confirmLabel: "Restablecer",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setLocalError("");
     await onReset(server);
   }

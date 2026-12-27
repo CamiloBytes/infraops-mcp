@@ -43,7 +43,7 @@ export function CloudPage() {
   });
   const canConfigure = canDiscover && can(user, "cloud:configure");
   return <>
-    <PageHeading eyebrow="Infraestructura cloud" title="AWS y Azure" subtitle="Instancias importadas y operaciones con aprobación."
+    <PageHeading backTo="/" backLabel="Volver al resumen" eyebrow="Infraestructura cloud" title="AWS y Azure" subtitle="Instancias importadas y operaciones con aprobación."
       action={canConfigure ? <Button onClick={connectionForm.show}>Añadir conexión</Button> : undefined} />
     {can(user, "servers:read") && <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">Para registrar una máquina por SSH o WinRM usa Servidores → Añadir servidor.{" "}<Link className="text-brand underline" to="/servidores">Añadir servidor por IP</Link></p>}
     {connectionForm.open && <CloudConnectionForm form={connectionForm.form} saving={connectionForm.saving} error={connectionForm.error}

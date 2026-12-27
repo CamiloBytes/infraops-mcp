@@ -1,9 +1,12 @@
+import { useMemo } from "react";
 import { NavLink, Outlet, useOutletContext } from "react-router-dom";
 import { CertificatesPage } from "../pages/CertificatesPage";
 import { FileRootsPage } from "../pages/FileRootsPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
 import { RolePermissionsPage } from "../pages/RolePermissionsPage";
+import { ApiError } from "../api";
 import { can } from "../permissions";
+import { useFeedback } from "../providers/FeedbackProvider";
 import type { PublicUser } from "@infraops/contracts";
 import type { SessionFeedback } from "../hooks";
 import { usePanelSession } from "./session";
@@ -14,20 +17,23 @@ type SettingsContext = { user: PublicUser; feedback: SessionFeedback };
 function tabClass({ isActive }: { isActive: boolean }) {
   return cx(
     "rounded-lg px-3 py-2 text-[12px] font-semibold transition",
-    isActive ? "bg-brand text-white" : "text-muted hover:bg-brand-soft hover:text-brand",
+    isActive ? "bg-brand text-white shadow-[0_4px_12px_rgba(8,118,108,0.2)]" : "text-muted hover:bg-brand-soft hover:text-brand",
   );
 }
 
 export function SettingsRoute() {
   const session = usePanelSession();
+  const { toast } = useFeedback();
   const user = session.user;
-  const feedback: SessionFeedback = {
-    onExpired: session.expire,
-    showToast: () => undefined,
+  const expire = session.expire;
+  const feedback = useMemo<SessionFeedback>(() => ({
+    onExpired: expire,
+    showToast: (message, error = false) => toast(message, { tone: error ? "error" : "success" }),
     handleError: (error: unknown) => {
-      if (error instanceof Error && error.message === "UNAUTHENTICATED") session.expire();
+      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") expire();
+      else if (error instanceof Error) toast(error.message, { tone: "error" });
     },
-  };
+  }), [expire, toast]);
   const tabs = [
     { to: "/configuracion", label: "Certificados", end: true, allowed: can(user, "settings:manage") },
     { to: "/configuracion/archivos", label: "Carpetas permitidas", end: false, allowed: can(user, "settings:manage") && can(user, "servers:write") },
@@ -36,7 +42,7 @@ export function SettingsRoute() {
   ].filter((tab) => tab.allowed);
   return (
     <div className="space-y-5">
-      <nav aria-label="Secciones de configuración" className="flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2">
+      <nav aria-label="Secciones de configuración" className="flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2 shadow-[0_5px_18px_rgba(17,52,53,0.03)]">
         {tabs.map((tab) => (
           <NavLink key={tab.to} to={tab.to} end={tab.end} className={tabClass}>{tab.label}</NavLink>
         ))}

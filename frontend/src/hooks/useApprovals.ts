@@ -2,11 +2,13 @@ import type { ActionRequest, ActionStatus, FileChangeRequest, ServiceAction } fr
 import { gql } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
+import { useFeedback } from "../providers/FeedbackProvider";
 
 const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } fileChanges { id serverId serverName operation paramsJson requestedBy requestedByName approvedBy status createdAt finishedAt result } }";
 
 export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
+  const { confirm } = useFeedback();
   const [revision, refresh] = useRevision();
   const result = useQuery<{ actions: ActionRequest[]; fileChanges: FileChangeRequest[] }>(query, enabled, revision, onExpired);
 
@@ -21,6 +23,13 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   }
 
   async function decide(id: string, approve: boolean) {
+    const confirmed = await confirm({
+      title: approve ? "¿Aprobar solicitud de servicio?" : "¿Rechazar solicitud de servicio?",
+      description: approve ? "La operación se ejecutará en el servidor seleccionado." : "La solicitud quedará rechazada y no se ejecutará.",
+      confirmLabel: approve ? "Aprobar y ejecutar" : "Rechazar",
+      tone: approve ? "default" : "danger",
+    });
+    if (!confirmed) return;
     const field = approve ? "approveAction" : "rejectAction";
     try {
       const result = await gql<Record<typeof field, { status: ActionStatus }>>(
@@ -35,6 +44,13 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   }
 
   async function decideFileChange(id: string, approve: boolean) {
+    const confirmed = await confirm({
+      title: approve ? "¿Aprobar solicitud de archivos o permisos?" : "¿Rechazar solicitud de archivos o permisos?",
+      description: approve ? "El cambio se ejecutará en el servidor seleccionado." : "La solicitud quedará rechazada y no se ejecutará.",
+      confirmLabel: approve ? "Aprobar y ejecutar" : "Rechazar",
+      tone: approve ? "default" : "danger",
+    });
+    if (!confirmed) return;
     try {
       const result = await gql<{ decideFileChange: { status: ActionStatus } }>(
         "mutation($id: ID!, $approve: Boolean!) { decideFileChange(id: $id, approve: $approve) { id status } }",

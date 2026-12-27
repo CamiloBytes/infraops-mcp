@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { hasPermission, criticalPermissions, roles as roleList, type PublicUser, type Role } from "@infraops/contracts";
 import { request, ApiError } from "../api";
 import { can } from "../permissions";
-import { ButtonLink } from "../atoms";
+import { BackButton, ButtonLink } from "../atoms";
 import { cx } from "../ui";
 import type { SessionFeedback } from "../hooks";
 
@@ -81,6 +81,7 @@ export function RolePermissionsPage({ user, feedback }: { user: PublicUser; feed
 
   return (
     <div className="space-y-6">
+      <BackButton to="/configuracion">Volver a Certificados</BackButton>
       <div className="bg-[#f8faf9] p-4 rounded-xl border border-line">
         <h3 className="text-sm font-semibold text-ink mb-2">Roles y permisos</h3>
         <p className="text-[11px] text-muted mb-4">
@@ -88,7 +89,6 @@ export function RolePermissionsPage({ user, feedback }: { user: PublicUser; feed
           <ButtonLink to="/configuracion/permisos" variant="text" className="mx-1">Permisos por usuario</ButtonLink>.
           Precedencia: excepción de usuario → permiso del rol → permiso por defecto.
         </p>
-        <ButtonLink to="/configuracion" variant="outline">← Volver a Certificados</ButtonLink>
       </div>
 
       {loading && <p role="status" className="text-sm text-muted">Cargando permisos de roles…</p>}

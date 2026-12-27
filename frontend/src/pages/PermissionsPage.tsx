@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { hasPermission, type PublicUser, type Role } from "@infraops/contracts";
 import { request, ApiError } from "../api";
 import { can } from "../permissions";
-import { ButtonLink, Badge } from "../atoms";
+import { BackButton, ButtonLink, Badge } from "../atoms";
 import { cx } from "../ui";
 import type { SessionFeedback } from "../hooks";
 
@@ -99,6 +99,7 @@ export function PermissionsPage({ user, feedback }: { user: PublicUser; feedback
 
   return (
     <div className="space-y-6">
+      <BackButton to="/configuracion">Volver a Certificados</BackButton>
       <div className="bg-[#f8faf9] p-4 rounded-xl border border-line">
         <h3 className="text-sm font-semibold text-ink mb-2">Permisos por usuario</h3>
         <p className="text-[11px] text-muted mb-4">
@@ -106,7 +107,6 @@ export function PermissionsPage({ user, feedback }: { user: PublicUser; feedback
           excepción; si vuelve a coincidir con el permiso del rol, la excepción se elimina. Usa la <strong>×</strong> para restablecer al valor del rol.
         </p>
         <div className="flex flex-wrap gap-2">
-          <ButtonLink to="/configuracion" variant="outline">← Volver a Certificados</ButtonLink>
           <ButtonLink to="/configuracion/roles" variant="outline">Roles y permisos</ButtonLink>
         </div>
       </div>

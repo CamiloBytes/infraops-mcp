@@ -1,5 +1,4 @@
 import { lazy, Suspense } from "react";
-import { Link } from "react-router-dom";
 import type { PublicServer, PublicUser, ServiceAction } from "@infraops/contracts";
 import { useServerDetails } from "../hooks";
 import { PageHeading, RequestError, ServiceRow } from "../molecules";
@@ -19,8 +18,7 @@ export function ServerDetailsPage({ server, user, onExpired, onEdit, onDelete, o
 }) {
   const details = useServerDetails(server, user, onExpired);
   return <>
-    <Link className="mb-5 inline-flex items-center font-semibold text-brand hover:underline" to="..">← Volver al inventario</Link>
-    <PageHeading eyebrow="Inventario" title={server.name} subtitle={`${serverLocationLabels[server.location ?? "on_premise"]} · ${server.host} · ${server.os} · ${server.connector.toUpperCase()}:${server.port}`} />
+    <PageHeading backTo="/servidores" backLabel="Volver al inventario" eyebrow="Inventario" title={server.name} subtitle={`${serverLocationLabels[server.location ?? "on_premise"]} · ${server.host} · ${server.os} · ${server.connector.toUpperCase()}:${server.port}`} />
     {can(user, "servers:read") && can(user, "servers:connect") && <Panel className="flex flex-wrap items-center justify-between gap-4">
       <div><h2 className="mb-1 font-display text-[22px] font-bold tracking-tight text-ink">Conexión al host</h2><p className="m-0 text-[13px] text-muted">Comprueba el acceso configurado antes de solicitar operaciones.</p></div>
       <Button disabled={details.checking} onClick={details.checkConnection}>{details.checking ? "Comprobando conexión…" : "Comprobar conexión"}</Button>

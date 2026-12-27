@@ -1,9 +1,11 @@
 import type { PublicUser } from "@infraops/contracts";
-import { Button, ButtonLink } from "../atoms";
+import { motion } from "motion/react";
+import { BackButton, Button, Skeleton } from "../atoms";
 import { EmptyState } from "../molecules";
 import { FileRootCard } from "../organisms";
 import { can } from "../permissions";
 import { useFileRoots, type SessionFeedback } from "../hooks";
+import { listItemMotion } from "../motion";
 
 export function FileRootsPage({ user, feedback }: { user: PublicUser; feedback: SessionFeedback }) {
   const allowed = can(user, "settings:manage") && can(user, "servers:write");
@@ -22,6 +24,7 @@ export function FileRootsPage({ user, feedback }: { user: PublicUser; feedback: 
 
   return (
     <div className="space-y-6">
+      <BackButton to="/configuracion">Volver a Certificados</BackButton>
       <div className="rounded-xl border border-line bg-[#f8faf9] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -30,11 +33,16 @@ export function FileRootsPage({ user, feedback }: { user: PublicUser; feedback: 
               Define desde qué raíces del servidor pueden operar las herramientas MCP de archivos. Las rutas fuera de esta lista se rechazan; si no indicas ninguna, se aplican las predeterminadas del sistema operativo. Los cambios se guardan sin volver a introducir credenciales.
             </p>
           </div>
-          <ButtonLink to="/configuracion" variant="outline">← Volver a Certificados</ButtonLink>
         </div>
       </div>
 
-      {loading && servers.length === 0 && <p role="status" className="p-2 text-sm text-muted">Cargando raíces permitidas…</p>}
+      {loading && servers.length === 0 && (
+        <div role="status" aria-label="Cargando raíces permitidas" className="space-y-3 rounded-2xl border border-line bg-paper p-5">
+          <Skeleton className="h-5 w-1/4" />
+          <Skeleton className="h-3 w-1/2" />
+          <Skeleton className="h-20 w-full" />
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#fca5a5] bg-[#fff1f1] px-3 py-2 text-[11px] text-[#8f4637]">
@@ -55,14 +63,15 @@ export function FileRootsPage({ user, feedback }: { user: PublicUser; feedback: 
 
       {servers.length > 0 && (
         <div className="grid grid-cols-1 gap-4">
-          {servers.map((server) => (
-            <FileRootCard
-              key={`${server.id}:${server.usesDefaults ? "defaults" : server.fileRoots.join("|")}`}
-              server={server}
-              saving={savingIds.has(server.id)}
-              onSave={saveRoots}
-              onReset={resetRoots}
-            />
+          {servers.map((server, index) => (
+            <motion.div key={`${server.id}:${server.usesDefaults ? "defaults" : server.fileRoots.join("|")}`} {...listItemMotion(index)}>
+              <FileRootCard
+                server={server}
+                saving={savingIds.has(server.id)}
+                onSave={saveRoots}
+                onReset={resetRoots}
+              />
+            </motion.div>
           ))}
         </div>
       )}
