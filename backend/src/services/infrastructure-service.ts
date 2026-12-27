@@ -64,6 +64,23 @@ import {
   type OperationStateValue,
 } from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
+import {
+  auditSearchSchema,
+  diagnosticLogSchema,
+  diagnosticPortSchema,
+  diagnosticProcessSchema,
+  fileChangeSchema,
+  fileDirectorySchema,
+  fileSearchSchema,
+  inventoryLimitSchema,
+  operationRequestSchema,
+  operationWindowInputSchema,
+  packageQuerySchema,
+  pathInputSchema,
+  searchLogsSchema,
+  serviceActionSchema,
+  serviceNameSchema,
+} from "../validation/inputs.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -147,68 +164,6 @@ export interface AuditSearchInput {
   to?: string;
   limit?: number;
 }
-
-const diagnosticPortSchema = z.number().int("El puerto debe ser un número entero entre 1 y 65535").min(1, "El puerto debe ser un número entero entre 1 y 65535").max(65535, "El puerto debe ser un número entero entre 1 y 65535");
-const diagnosticProcessSchema = z.object({
-  limit: z.number().int("El límite de procesos debe ser un entero entre 1 y 100").min(1, "El límite de procesos debe ser un entero entre 1 y 100").max(100, "El límite de procesos debe ser un entero entre 1 y 100").optional(),
-  sortBy: z.enum(["cpu", "memory"], "El criterio de orden de procesos debe ser cpu o memory").optional(),
-  filter: z.string().trim().max(100, "El filtro de procesos no es válido").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El filtro de procesos no es válido").optional(),
-}).strict();
-const logLevelSchema = z.enum(["debug", "info", "warning", "error", "critical"], "El nivel de log no es válido");
-const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/, "La fecha debe estar en formato ISO 8601 con zona horaria").refine((value) => !Number.isNaN(Date.parse(value)), "La fecha no es válida");
-const diagnosticLogSchema = z.object({
-  lines: z.number().int("El número de líneas debe ser un entero entre 1 y 200").min(1, "El número de líneas debe ser un entero entre 1 y 200").max(200, "El número de líneas debe ser un entero entre 1 y 200").optional(),
-  unit: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.@:-]{0,127}$/, "La unidad de servicio no es válida").optional(),
-  path: z.string().min(1, "El archivo de log no es válido").max(256, "El archivo de log no es válido").optional(),
-  logName: z.string().min(1, "El registro de eventos no es válido").max(100, "El registro de eventos no es válido").optional(),
-  level: logLevelSchema.optional(),
-  since: isoDateSchema.optional(),
-}).strict();
-const searchLogsSchema = diagnosticLogSchema.extend({
-  pattern: z.string().min(1, "El patrón de búsqueda es obligatorio").max(100, "El patrón de búsqueda es demasiado largo").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El patrón de búsqueda no es válido"),
-  maxMatches: z.number().int("El número de coincidencias debe estar entre 1 y 100").min(1, "El número de coincidencias debe estar entre 1 y 100").max(100, "El número de coincidencias debe estar entre 1 y 100").optional(),
-});
-
-const pathInputSchema = z.string().min(1, "La ruta es obligatoria").max(4096, "La ruta es demasiado larga");
-const fileDirectorySchema = z.object({
-  path: pathInputSchema,
-  limit: z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional(),
-}).strict();
-const fileSearchSchema = z.object({
-  path: pathInputSchema,
-  pattern: z.string().min(1, "El patrón es obligatorio").max(100, "El patrón es demasiado largo").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El patrón no es válido"),
-  limit: z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional(),
-}).strict();
-const aclEntrySchema = z.object({
-  principal: z.string().regex(/^[A-Za-z0-9 ._\\@-]{1,128}$/, "El principal de la ACL no es válido"),
-  rights: z.enum(["read", "modify", "full"], "Los derechos de la ACL no son válidos"),
-  access: z.enum(["allow", "deny"], "El tipo de acceso de la ACL no es válido"),
-}).strict();
-const fileChangeSchema = z.object({
-  path: pathInputSchema,
-  shareName: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/, "El nombre del recurso compartido no es válido").optional(),
-  owner: z.string().regex(/^[A-Za-z0-9 ._\\@-]{1,128}$/, "El propietario no es válido").optional(),
-  group: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/, "El grupo no es válido").optional(),
-  mode: z.string().regex(/^[0-7]{3,4}$/, "El modo debe ser octal de 3 o 4 dígitos").optional(),
-  principal: z.string().regex(/^[A-Za-z0-9 ._\\@-]{1,128}$/, "El principal no es válido").optional(),
-  access: z.enum(["read", "modify", "full"], "El acceso no es válido").optional(),
-  acl: z.array(aclEntrySchema).max(20, "La lista de ACL es demasiado larga").optional(),
-  recursive: z.boolean().optional(),
-}).strict();
-const inventoryLimitSchema = z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional();
-const packageQuerySchema = z.object({
-  filter: z.string().trim().max(100, "El filtro de paquetes no es válido").refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El filtro de paquetes no es válido").optional(),
-  limit: inventoryLimitSchema,
-}).strict();
-const auditSearchSchema = z.object({
-  eventType: z.string().trim().min(1, "El tipo de evento no es válido").max(120, "El tipo de evento no es válido").regex(/^[A-Za-z0-9._:-]+$/, "El tipo de evento no es válido").optional(),
-  actor: z.string().trim().min(1, "El actor no es válido").max(200, "El actor no es válido").optional(),
-  targetType: z.string().trim().min(1, "El tipo de objetivo no es válido").max(100, "El tipo de objetivo no es válido").optional(),
-  targetId: z.string().trim().min(1, "El identificador de objetivo no es válido").max(200, "El identificador de objetivo no es válido").optional(),
-  from: isoDateSchema.optional(),
-  to: isoDateSchema.optional(),
-  limit: z.number().int("El límite debe estar entre 1 y 200").min(1, "El límite debe estar entre 1 y 200").max(200, "El límite debe estar entre 1 y 200").optional(),
-}).strict();
 
 const DEFAULT_FILE_ROOTS: Record<"linux" | "windows", string[]> = {
   linux: ["/var/www", "/srv", "/opt", "/etc/nginx"],
@@ -1257,15 +1212,15 @@ export class InfrastructureService {
 
   async createOperationWindow(user: User, input: { name: string; kind: string; serverId?: string | null; startsAt: string; endsAt: string }): Promise<OperationWindow> {
     this.require(user, "settings:manage");
-    const name = typeof input.name === "string" ? input.name.trim() : "";
-    if (!name || name.length > 120) throw new ValidationError("El nombre de la ventana es obligatorio y no puede superar 120 caracteres");
-    if (input.kind !== "maintenance" && input.kind !== "freeze") throw new ValidationError("El tipo de ventana no es válido");
-    const startsAt = new Date(input.startsAt);
-    const endsAt = new Date(input.endsAt);
+    const parsedInput = operationWindowInputSchema.safeParse(input);
+    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Datos de la ventana no válidos");
+    const { name, kind, serverId: requestedServerId, startsAt: startsAtRaw, endsAt: endsAtRaw } = parsedInput.data;
+    const startsAt = new Date(startsAtRaw);
+    const endsAt = new Date(endsAtRaw);
     if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) throw new ValidationError("Las fechas de la ventana no son válidas");
     if (endsAt.getTime() <= startsAt.getTime()) throw new ValidationError("La ventana debe terminar después de iniciar");
     if (endsAt.getTime() - startsAt.getTime() > 90 * 24 * 60 * 60 * 1000) throw new ValidationError("La ventana no puede superar 90 días");
-    const serverId = input.serverId ?? null;
+    const serverId = requestedServerId ?? null;
     if (serverId) {
       const server = await this.repository.getServer(serverId);
       if (!server) throw new MissingEntityError("Servidor no encontrado");
@@ -1273,7 +1228,7 @@ export class InfrastructureService {
     }
     const created = await this.repository.createOperationWindow({
       name,
-      kind: input.kind,
+      kind,
       serverId,
       startsAt,
       endsAt,
@@ -1319,23 +1274,19 @@ export class InfrastructureService {
 
   async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
     this.require(user, "actions:request");
-    const definition = getOperationDefinition(input.operationId);
+    const parsedInput = operationRequestSchema.safeParse(input);
+    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Parámetros de operación no válidos");
+    const { operationId, serverId, params: rawParams, justification, ticket, breakGlass: breakGlassInput } = parsedInput.data;
+    const definition = getOperationDefinition(operationId);
     if (!definition) throw new ValidationError("Operación no permitida");
-    const server = await this.authorizedServer(user, input.serverId, "actions:request");
+    const server = await this.authorizedServer(user, serverId, "actions:request");
     if (server.os !== definition.os || server.connector !== definition.connector) {
       throw new ValidationError("La operación no aplica al servidor seleccionado");
     }
-    const parsed = parseControlledOperationParams(definition, input.params ?? {});
+    const parsed = parseControlledOperationParams(definition, rawParams ?? {});
     if (!parsed.success) throw new ValidationError(parsed.message);
     const params = parsed.params;
-    const justification = typeof input.justification === "string" ? input.justification.trim() : "";
-    if (!justification) throw new ValidationError("La justificación es obligatoria");
-    if (justification.length > 500) throw new ValidationError("La justificación no puede superar 500 caracteres");
-    const ticket = typeof input.ticket === "string" ? input.ticket.trim() : "";
-    if (!ticket) throw new ValidationError("El ticket es obligatorio");
-    if (ticket.length > 100) throw new ValidationError("El ticket no puede superar 100 caracteres");
-    if (!/^[A-Za-z0-9_.\/-]+$/.test(ticket)) throw new ValidationError("El ticket contiene caracteres no permitidos");
-    const breakGlass = input.breakGlass === true;
+    const breakGlass = breakGlassInput === true;
     if (breakGlass && user.role !== "root") throw new AccessError("Solo el rol Root puede usar break-glass");
     await this.ensureOperationAllowed(server.id, new Date(), breakGlass);
     const connector = this.operationConnector(server, definition);
@@ -1809,10 +1760,12 @@ export class InfrastructureService {
 
   async requestServiceAction(user: User, serverId: string, serviceName: string, action: ServiceAction, auditEventType = "action.requested") {
     await this.authorizedServer(user, serverId, "actions:request");
-    if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new ValidationError("El nombre del servicio no es válido");
-    if (!["start", "stop", "restart"].includes(action)) throw new ValidationError("La acción no está permitida");
-    const pending = await this.repository.createAction({ serverId, serviceName, action, requestedBy: user });
-    await this.repository.addAudit(user.id, auditEventType, "action", pending.id, { serverId, serviceName, action });
+    const parsedName = serviceNameSchema.safeParse(serviceName);
+    if (!parsedName.success) throw new ValidationError(parsedName.error.issues[0]?.message ?? "El nombre del servicio no es válido");
+    const parsedAction = serviceActionSchema.safeParse(action);
+    if (!parsedAction.success) throw new ValidationError(parsedAction.error.issues[0]?.message ?? "La acción no está permitida");
+    const pending = await this.repository.createAction({ serverId, serviceName: parsedName.data, action: parsedAction.data, requestedBy: user });
+    await this.repository.addAudit(user.id, auditEventType, "action", pending.id, { serverId, serviceName: parsedName.data, action: parsedAction.data });
     return pending;
   }
 

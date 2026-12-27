@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: capabilities expuestas declaradas una sola vez (refactor de arquitectura, candidato 5)
+
+### Objetivo
+
+Definir cada capability MCP una sola vez (nombre, descripción, permiso, validación de entrada, mensaje de error y handler) y compartir los esquemas de entrada entre MCP, REST y el servicio, eliminando la repetición de límites de justificación/ticket, ventanas, diagnóstico, archivos, inventario y auditoría.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- Nuevo contrato: `backend/src/capabilities/contract.ts` (`CapabilityDefinition`, `RegisteredCapability`, `CapabilityContext`, `defineCapability`; `invoke` revalida la entrada y delega en el handler).
+- Registro único de 50 capabilities MCP: `backend/src/capabilities/registry.ts` (name, description, permission, inputSchema, errorMessage, handler) y `backend/src/capabilities/index.ts`.
+- Adaptador MCP: `backend/src/capabilities/mcp-adapter.ts` registra las herramientas en `McpServer`, serializa resultados y sanea errores; `backend/src/controllers/mcp-controller.ts` queda solo con autenticación, transporte y contexto de usuario.
+- Esquemas compartidos: `backend/src/validation/inputs.ts` (operaciones, ventanas, puertos/procesos/logs, archivos/ACL, inventario, auditoría, probe de red, servicio/acción).
+- REST y dominio usan los mismos esquemas: `backend/src/controllers/operations-controller.ts`, `backend/src/controllers/audit-controller.ts` y `backend/src/services/infrastructure-service.ts` (`requestOperation`, `createOperationWindow`, `requestServiceAction`, diagnóstico, archivos, inventario y auditoría).
+- `backend/test/capabilities.test.mjs`: cobertura de las 50 capabilities, permisos válidos, contrato uniforme, validación compartida MCP/REST y ejecución vía `invoke`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 101 pruebas totales, 97 aprobadas, 0 fallidas y 4 omitidas por plataforma.
+- `node --test backend/test/capabilities.test.mjs`: 3 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: lifecycle de operaciones controladas en módulos por operación (refactor de arquitectura, candidato 1)
 
 ### Objetivo

@@ -1,21 +1,8 @@
 import type { Router } from "express";
-import { z } from "zod";
 import type { InfrastructureRepository } from "../interfaces/index.js";
 import type { InfrastructureService } from "../services/index.js";
 import { requireAuthentication, requirePermission, rateLimit } from "../middleware/index.js";
-
-const isoDateSchema = z.string().trim().max(64).refine((value) => !Number.isNaN(Date.parse(value)), "Fecha inválida");
-
-const auditExportQuerySchema = z.object({
-  format: z.enum(["jsonl", "csv"]).default("jsonl"),
-  eventType: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._:-]+$/, "Tipo de evento no válido").optional(),
-  actor: z.string().trim().min(1).max(200).optional(),
-  targetType: z.string().trim().min(1).max(100).optional(),
-  targetId: z.string().trim().min(1).max(200).optional(),
-  from: isoDateSchema.optional(),
-  to: isoDateSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(5000).default(1000),
-});
+import { auditExportQuerySchema } from "../validation/inputs.js";
 
 function csvCell(value: unknown): string {
   const text = value === null || value === undefined ? "" : String(value);
