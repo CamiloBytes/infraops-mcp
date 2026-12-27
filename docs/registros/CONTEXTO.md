@@ -1,5 +1,33 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: motor de operaciones controladas (bloque 2A)
+
+### Objetivo
+
+Iniciar la Fase 2 del plan maestro: fusionar los cambios de `develop`, crear la rama del Subplan 02 e implementar el primer bloque del motor de operaciones controladas con catálogo declarativo, preflight/dry-run, solicitud, aprobación por otra persona, ejecución con verificación y rollback, auditoría y exposición REST/MCP. Se incluyen las primeras operaciones Windows enumeradas: activar/desactivar regla de firewall y activar/desactivar tarea programada.
+
+### Archivos involucrados y rama
+
+- Integración de `origin/develop` en la rama del Subplan 01 y creación de la rama **`feature/subplan-02-operaciones-controladas-windows`** desde el resultado fusionado.
+- `backend/src/operations/catalog.ts` (nuevo): catálogo declarativo (`windows.firewall.rule.set_enabled`, `windows.scheduled_task.set_enabled`) con esquema Zod, riesgo, permiso, aprobación, dry-run y resumen.
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261227010000_operation_requests/migration.sql`: modelo/enum `OperationRequest`/`OperationStatus`.
+- `backend/src/types/domain.ts` e `backend/src/interfaces/infrastructure-repository.ts`: DTO y contrato de persistencia de operaciones.
+- `backend/src/models/prisma-infrastructure-repository.ts`: creación, listado, consulta, decisión atómica y cierre de operaciones.
+- `backend/src/connectors/winrm-connector.ts` e `backend/src/interfaces/server-connector.ts`: modos WinRM estructurados para consultar/cambiar regla de firewall y tarea programada, con validación de nombres/rutas.
+- `backend/src/services/infrastructure-service.ts`: `listOperationCatalog`, `listOperations`, `getOperation`, `requestOperation`, `approveOperation`, `rejectOperation` y ejecución con verificación/rollback.
+- `backend/src/controllers/operations-controller.ts` (nuevo), `backend/src/controllers/index.ts`, `backend/src/app.ts`: REST `/api/operations/catalog`, `/api/operations`, `/api/operations/:id`, `/approve`, `/reject`.
+- `backend/src/controllers/mcp-controller.ts`: herramientas MCP `operations.catalog`, `operations.list`, `operations.request`.
+- `backend/test/operations.test.mjs` (nuevo): catálogo, validación, alcance, auto-aprobación bloqueada, aprobación, ejecución verificada, rechazo, rollback y normalización WinRM.
+- `docs/planes/PLAN_SUB_02_OPERACIONES_CONTROLADAS_WINDOWS.md` y `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`: estado actualizado.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `README.md`, `docs/reglas/REGLAS_DESARROLLO.md` y `docs/registros/CONTEXTO.md`: documentación.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm --filter @infraops/backend build`: correcto (incluye `prisma generate`).
+- `node --test backend/test/operations.test.mjs`: 2 aprobadas, 0 fallidas.
+- La UI del panel para aprobar operaciones controladas queda pendiente para el siguiente bloque; por ahora las aprobaciones se realizan por REST con sesión y `actions:approve`. Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Rama propia para el Subplan 01 y regla de rama por plan
 
 ### Objetivo

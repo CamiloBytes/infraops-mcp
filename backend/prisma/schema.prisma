@@ -66,6 +66,15 @@ enum FileChangeStatus {
   failed
 }
 
+enum OperationStatus {
+  pending
+  approved
+  rejected
+  succeeded
+  failed
+  cancelled
+}
+
 model User {
   id                  String          @id @default(uuid()) @db.Uuid
   provider            AuthProvider
@@ -82,6 +91,8 @@ model User {
   approvedActions     ActionRequest[] @relation("ActionApprover")
   fileChangeRequests  FileChangeRequest[] @relation("FileChangeRequester")
   fileChangeApprovals FileChangeRequest[] @relation("FileChangeApprover")
+  operationRequests   OperationRequest[] @relation("OperationRequester")
+  operationApprovals  OperationRequest[] @relation("OperationApprover")
   apiTokens           ApiToken[]
   auditEvents         AuditEvent[]
   cloudRequests       CloudActionRequest[] @relation("CloudRequester")
@@ -105,6 +116,7 @@ model Server {
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   actionRequests      ActionRequest[]
   fileChangeRequests  FileChangeRequest[]
+  operationRequests   OperationRequest[]
 
   @@map("servers")
 }
@@ -145,6 +157,26 @@ model FileChangeRequest {
 
   @@index([status, createdAt])
   @@map("file_change_requests")
+}
+
+model OperationRequest {
+  id           String          @id @default(uuid()) @db.Uuid
+  operationId  String          @map("operation_id")
+  serverId     String          @map("server_id") @db.Uuid
+  params       Json            @default("{}")
+  plan         Json            @default("{}")
+  requestedBy  String          @map("requested_by") @db.Uuid
+  approvedBy   String?         @map("approved_by") @db.Uuid
+  status       OperationStatus @default(pending)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt   DateTime?       @map("finished_at") @db.Timestamptz(6)
+  result       String?         @db.Text
+  server       Server          @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  requester    User            @relation("OperationRequester", fields: [requestedBy], references: [id])
+  approver     User?           @relation("OperationApprover", fields: [approvedBy], references: [id])
+
+  @@index([status, createdAt])
+  @@map("operation_requests")
 }
 
 model AuditEvent {

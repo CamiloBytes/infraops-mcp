@@ -1,0 +1,70 @@
+import type { Router } from "express";
+import { z } from "zod";
+import type { InfrastructureRepository } from "../interfaces/index.js";
+import type { InfrastructureService } from "../services/index.js";
+import { requireAuthentication, rateLimit } from "../middleware/index.js";
+
+const requestSchema = z.object({
+  operationId: z.string().trim().min(1).max(120),
+  serverId: z.string().uuid("Identificador de servidor no válido"),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+const operationIdSchema = z.string().uuid("Identificador de solicitud no válido");
+
+export function registerOperationsController(router: Router, repository: InfrastructureRepository, infrastructure: InfrastructureService): void {
+  const requireAuth = requireAuthentication(repository);
+
+  router.get("/api/operations/catalog", requireAuth, async (request, response, next) => {
+    try {
+      response.json({ operations: await infrastructure.listOperationCatalog(request.user!) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.get("/api/operations", requireAuth, async (request, response, next) => {
+    try {
+      response.json({ operations: await infrastructure.listOperations(request.user!) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.get("/api/operations/:id", requireAuth, async (request, response, next) => {
+    try {
+      const id = operationIdSchema.parse(request.params.id);
+      response.json({ operation: await infrastructure.getOperation(request.user!, id) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/operations", requireAuth, rateLimit(60, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const input = requestSchema.parse(request.body);
+      const operation = await infrastructure.requestOperation(request.user!, input);
+      response.status(201).json({ operation });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/operations/:id/approve", requireAuth, rateLimit(40, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const id = operationIdSchema.parse(request.params.id);
+      response.json({ operation: await infrastructure.approveOperation(request.user!, id) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/operations/:id/reject", requireAuth, rateLimit(40, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const id = operationIdSchema.parse(request.params.id);
+      response.json({ operation: await infrastructure.rejectOperation(request.user!, id) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+}

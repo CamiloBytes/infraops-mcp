@@ -1,4 +1,4 @@
-import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, ActionStatus, AuditEvent, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 
 export type AuditDetails = Record<string, string | number | boolean | null>;
@@ -72,6 +72,11 @@ export interface InfrastructureRepository {
   addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details?: AuditDetails): Promise<void>;
   listAudit(limit?: number, filter?: AuditFilter): Promise<AuditEntry[]>;
   listAuditForExport?(filter?: AuditFilter, limit?: number): Promise<AuditEntry[]>;
+  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User }): Promise<OperationRequest>;
+  listOperations(filter: ActionFilter): Promise<OperationRequest[]>;
+  getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null>;
+  decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">): Promise<OperationRequest | null>;
+  finishOperation(id: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string): Promise<void>;
   createApiToken(userId: string, tokenHash: string, label: string): Promise<{ id: string; label: string; createdAt: string }>;
   findApiToken(tokenHash: string): Promise<ApiTokenOwner | null>;
   touchApiToken(id: string): Promise<boolean>;

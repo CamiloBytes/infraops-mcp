@@ -363,6 +363,28 @@ export interface ServerInventoryConnector {
   listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]>;
 }
 
+export interface FirewallRuleState {
+  name: string;
+  enabled: boolean;
+  profile: string | null;
+  direction: string | null;
+  action: string | null;
+}
+
+export interface ScheduledTaskState {
+  taskName: string;
+  taskPath: string;
+  state: string;
+  enabled: boolean;
+}
+
+export interface ServerOperationConnector {
+  getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
+  setFirewallRuleEnabled(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
+  getScheduledTaskState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  setScheduledTaskEnabled(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, enabled: boolean): Promise<ScheduledTaskState>;
+}
+
 export interface ServerAdminConnector {
   listFiles(server: ServerRecord, credentials: ServerCredentials): Promise<RemoteFileSummary[]>;
   downloadFile(server: ServerRecord, credentials: ServerCredentials, fileName: string): Promise<Buffer>;

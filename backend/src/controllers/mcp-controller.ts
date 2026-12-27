@@ -433,6 +433,34 @@ export function registerMcpController(
       } catch (error) { return toolError(error, "No se pudo generar el resumen"); }
     });
 
+    server.registerTool("operations.catalog", {
+      description: "Lista el catálogo de operaciones controladas disponibles, su riesgo, si requieren aprobación y si la cuenta puede solicitarlas.",
+      inputSchema: {},
+    }, async () => {
+      try { return textResult(await infrastructure.listOperationCatalog(user)); }
+      catch (error) { return toolError(error, "No se pudo consultar el catálogo de operaciones"); }
+    });
+
+    server.registerTool("operations.list", {
+      description: "Lista las solicitudes de operaciones controladas visibles para tu cuenta.",
+      inputSchema: {},
+    }, async () => {
+      try { return textResult(await infrastructure.listOperations(user)); }
+      catch (error) { return toolError(error, "No se pudieron consultar las operaciones"); }
+    });
+
+    server.registerTool("operations.request", {
+      description: "Solicita una operación controlada del catálogo (por ejemplo activar/desactivar una regla de firewall o tarea programada). Queda pendiente de aprobación por otra persona.",
+      inputSchema: {
+        operationId: z.string().min(1).max(120),
+        serverId: z.string().uuid(),
+        params: z.record(z.string(), z.unknown()),
+      },
+    }, async ({ operationId, serverId, params }) => {
+      try { return textResult(await infrastructure.requestOperation(user, { operationId, serverId, params })); }
+      catch (error) { return toolError(error, "No se pudo solicitar la operación controlada"); }
+    });
+
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

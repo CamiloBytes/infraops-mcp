@@ -41,7 +41,12 @@ Las herramientas que no aparecen en esta tabla (`servers.list`, `services.reques
 | `servers.health` | Consulta hostname, SO, uptime, carga, memoria y disco raíz. | `servers:health` + alcance; `servers.system_info` ofrece más detalle de CPU, kernel y arquitectura con `servers:diagnostics:read`. |
 | `services.list` | Lista servicios del host con estado, descripción, arranque, habilitado y PID cuando está disponible. | `services:read` + alcance. |
 | `services.request_action` | Crea una solicitud pendiente para iniciar, detener o reiniciar un servicio. | `actions:request`; otra persona la aprueba en el panel. |
+| `operations.catalog` | Lista operaciones controladas enumeradas con riesgo, aprobación y disponibilidad para el usuario. | `servers:read`; muestra `allowed` según `actions:request`. |
+| `operations.list` | Lista solicitudes de operaciones controladas visibles para la cuenta. | `servers:read`; alcance y filtro por solicitante salvo `actions:approve`. |
+| `operations.request` | Solicita una operación del catálogo con parámetros validados y plan preflight; queda pendiente. | `actions:request`; servidor Windows/WinRM dentro del alcance. |
 | `actions.list` | Lista las solicitudes de servicio visibles para el usuario. | Sin permiso especial; filtra por alcance y por solicitante salvo `actions:approve`. |
+
+Las operaciones controladas también están disponibles por REST autenticado: `GET /api/operations/catalog`, `GET /api/operations`, `POST /api/operations`, `POST /api/operations/:id/approve` y `POST /api/operations/:id/reject`. Cada operación guarda un plan (`before`/`requested`/resumen), exige aprobación de una persona distinta al solicitante, verifica el estado posterior y revierte el estado anterior si la ejecución/verificación falla; audita `operation.requested`, `operation.approved`, `operation.rejected`, `operation.succeeded` y `operation.failed`.
 
 ### Diagnóstico de solo lectura
 

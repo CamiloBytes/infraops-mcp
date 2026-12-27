@@ -36,6 +36,9 @@ import type {
   ServerDiagnosticsConnector,
   ServerFilesConnector,
   ServerInventoryConnector,
+  ServerOperationConnector,
+  FirewallRuleState,
+  ScheduledTaskState,
   SetPermissionsRequest,
   SharedFolderInfo,
   SystemAccounts,
@@ -81,7 +84,8 @@ export type WinRmMode =
   | "connection" | "health" | "services" | "service-action"
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
-  | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections";
+  | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
+  | "firewallRuleState" | "setFirewallRule" | "scheduledTaskState" | "setScheduledTask";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -577,6 +581,57 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         pid = [int]$_.OwningProcess
       }
     })
+  } elseif ($mode -eq 'firewallRuleState') {
+    $ruleName = [string]$req.ruleName
+    $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($rules.Count -eq 0) { throw 'Regla de firewall no encontrada' }
+    if ($rules.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    $rule = $rules[0]
+    [pscustomobject]@{
+      name = [string]$rule.DisplayName
+      enabled = ([string]$rule.Enabled -eq 'True')
+      profile = [string]$rule.Profile
+      direction = [string]$rule.Direction
+      action = [string]$rule.Action
+    }
+  } elseif ($mode -eq 'setFirewallRule') {
+    $ruleName = [string]$req.ruleName
+    $enabled = [bool]$req.enabled
+    $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($rules.Count -eq 0) { throw 'Regla de firewall no encontrada' }
+    if ($rules.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    Set-NetFirewallRule -InputObject $rules[0] -Enabled $(if ($enabled) { 'True' } else { 'False' }) -ErrorAction Stop
+    $verify = Get-NetFirewallRule -InputObject $rules[0]
+    [pscustomobject]@{ name = [string]$verify.DisplayName; enabled = ([string]$verify.Enabled -eq 'True') }
+  } elseif ($mode -eq 'scheduledTaskState') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
+    if ($tasks.Count -eq 0) { throw 'Tarea programada no encontrada' }
+    if ($tasks.Count -gt 1) { throw 'La tarea programada es ambigua' }
+    $task = $tasks[0]
+    [pscustomobject]@{
+      taskName = [string]$task.TaskName
+      taskPath = [string]$task.TaskPath
+      state = [string]$task.State
+      enabled = ([string]$task.State -ne 'Disabled')
+    }
+  } elseif ($mode -eq 'setScheduledTask') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $enabled = [bool]$req.enabled
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
+    if ($tasks.Count -eq 0) { throw 'Tarea programada no encontrada' }
+    if ($tasks.Count -gt 1) { throw 'La tarea programada es ambigua' }
+    if ($enabled) { Enable-ScheduledTask -InputObject $tasks[0] -ErrorAction Stop | Out-Null }
+    else { Disable-ScheduledTask -InputObject $tasks[0] -ErrorAction Stop | Out-Null }
+    $verify = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{
+      taskName = [string]$verify.TaskName
+      taskPath = [string]$verify.TaskPath
+      state = [string]$verify.State
+      enabled = ([string]$verify.State -ne 'Disabled')
+    }
   }
 }
 if ($null -eq $out) {
@@ -697,7 +752,7 @@ function asObject<T>(value: unknown, fallback: T): T {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
 }
 
-export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector {
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, ServerOperationConnector {
   constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
 
   async checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void> {
@@ -717,6 +772,64 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string> {
     return this.run(server, credentials, "service-action", { serviceName, action }) as Promise<string>;
+  }
+
+  private validateOperationName(value: string, label: string): void {
+    if (!value || value.length > 200 || /[\u0000-\u001f\u007f*?]/.test(value)) throw new Error(`${label} no es válido`);
+  }
+
+  async getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState> {
+    this.validateOperationName(ruleName, "El nombre de la regla de firewall");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "firewallRuleState", { ruleName }), {});
+    return {
+      name: String(result.name ?? ruleName),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+      profile: result.profile === null || result.profile === undefined ? null : String(result.profile),
+      direction: result.direction === null || result.direction === undefined ? null : String(result.direction),
+      action: result.action === null || result.action === undefined ? null : String(result.action),
+    };
+  }
+
+  async setFirewallRuleEnabled(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState> {
+    this.validateOperationName(ruleName, "El nombre de la regla de firewall");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setFirewallRule", { ruleName, enabled }), {});
+    return {
+      name: String(result.name ?? ruleName),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+      profile: null,
+      direction: null,
+      action: null,
+    };
+  }
+
+  private validateTaskPath(taskPath: string): void {
+    if (!taskPath || taskPath.length > 260 || !taskPath.startsWith("\\") || !taskPath.endsWith("\\") || taskPath.includes("..") || /[\u0000-\u001f\u007f*?]/.test(taskPath)) {
+      throw new Error("La ruta de la tarea programada no es válida");
+    }
+  }
+
+  async getScheduledTaskState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "scheduledTaskState", { taskName, taskPath }), {});
+    return {
+      taskName: String(result.taskName ?? taskName),
+      taskPath: String(result.taskPath ?? taskPath),
+      state: String(result.state ?? "Unknown"),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+    };
+  }
+
+  async setScheduledTaskEnabled(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, enabled: boolean): Promise<ScheduledTaskState> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setScheduledTask", { taskName, taskPath, enabled }), {});
+    return {
+      taskName: String(result.taskName ?? taskName),
+      taskPath: String(result.taskPath ?? taskPath),
+      state: String(result.state ?? "Unknown"),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+    };
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {

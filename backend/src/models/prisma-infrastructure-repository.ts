@@ -1,6 +1,6 @@
 import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/prisma/client.js";
 import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, AuditFilter, FileChangeActor, FileChangeFilter, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, OperationRequest, OperationStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
 import { AUDIT_GENESIS_HASH, computeAuditHash } from "../audit-integrity.js";
 import { prisma } from "./prisma.js";
@@ -70,6 +70,26 @@ function mapFileChange(row: Prisma.FileChangeRequestGetPayload<{ include: typeof
     serverName: row.server.name,
     operation: row.operation,
     paramsJson: JSON.stringify(row.params ?? {}),
+    requestedBy: row.requestedBy,
+    requestedByName: row.requester.displayName,
+    approvedBy: row.approvedBy,
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+    result: row.result,
+  };
+}
+
+const operationRelations = { server: { select: { name: true } }, requester: { select: { displayName: true } } } satisfies Prisma.OperationRequestInclude;
+
+function mapOperation(row: Prisma.OperationRequestGetPayload<{ include: typeof operationRelations }>): OperationRequest {
+  return {
+    id: row.id,
+    operationId: row.operationId,
+    serverId: row.serverId,
+    serverName: row.server.name,
+    paramsJson: JSON.stringify(row.params ?? {}),
+    planJson: JSON.stringify(row.plan ?? {}),
     requestedBy: row.requestedBy,
     requestedByName: row.requester.displayName,
     approvedBy: row.approvedBy,
@@ -310,6 +330,66 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
 
   async finishFileChange(id: string, status: Extract<FileChangeStatus, "succeeded" | "failed">, result: string): Promise<void> {
     await prisma.fileChangeRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
+  }
+
+  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User }): Promise<OperationRequest> {
+    const row = await prisma.operationRequest.create({
+      data: {
+        operationId: input.operationId,
+        serverId: input.serverId,
+        params: input.params as Prisma.InputJsonValue,
+        plan: input.plan as Prisma.InputJsonValue,
+        requestedBy: input.requestedBy.id,
+      },
+      include: operationRelations,
+    });
+    return mapOperation(row);
+  }
+
+  async listOperations(filter: ActionFilter): Promise<OperationRequest[]> {
+    const rows = await prisma.operationRequest.findMany({
+      where: {
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
+      include: operationRelations,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return rows.map(mapOperation);
+  }
+
+  async getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null> {
+    const row = await prisma.operationRequest.findFirst({
+      where: {
+        id,
+        ...(filter.requestedBy ? { requestedBy: filter.requestedBy } : {}),
+        ...(filter.allowedServerIds === null ? {} : { serverId: { in: filter.allowedServerIds } }),
+      },
+      include: operationRelations,
+    });
+    return row ? mapOperation(row) : null;
+  }
+
+  async decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">): Promise<OperationRequest | null> {
+    return prisma.$transaction(async (transaction) => {
+      const result = await transaction.operationRequest.updateMany({
+        where: {
+          id,
+          status: "pending",
+          requestedBy: { not: actor.id },
+          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
+        },
+        data: { status: decision, approvedBy: actor.id, ...(decision === "rejected" ? { finishedAt: new Date(), result: "Rechazada" } : {}) },
+      });
+      if (!result.count) return null;
+      const row = await transaction.operationRequest.findUnique({ where: { id }, include: operationRelations });
+      return row ? mapOperation(row) : null;
+    });
+  }
+
+  async finishOperation(id: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string): Promise<void> {
+    await prisma.operationRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }
 
   async addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details: AuditDetails = {}): Promise<void> {

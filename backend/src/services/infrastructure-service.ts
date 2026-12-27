@@ -38,6 +38,7 @@ import {
   type ServerDiagnosticsConnector,
   type ServerFilesConnector,
   type ServerInventoryConnector,
+  type ServerOperationConnector,
   type ServerTerminalConnector,
   type SharedFolderInfo,
   type SystemAccounts,
@@ -46,10 +47,11 @@ import {
   type TimeSyncStatus,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, OperationRequest, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
+import { getOperationDefinition, operationCatalog, type OperationId } from "../operations/catalog.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -1160,6 +1162,252 @@ export class InfrastructureService {
       reason: result.reason,
     });
     return result;
+  }
+
+  async listOperationCatalog(user: User) {
+    this.require(user, "servers:read");
+    return operationCatalog.map((operation) => ({
+      id: operation.id,
+      version: operation.version,
+      title: operation.title,
+      description: operation.description,
+      os: operation.os,
+      connector: operation.connector,
+      permission: operation.permission,
+      risk: operation.risk,
+      requiresApproval: operation.requiresApproval,
+      supportsDryRun: operation.supportsDryRun,
+      allowed: can(user, operation.permission),
+    }));
+  }
+
+  async listOperations(user: User): Promise<OperationRequest[]> {
+    this.require(user, "servers:read");
+    return this.repository.listOperations({
+      allowedServerIds: user.allowedServerIds,
+      ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
+    });
+  }
+
+  async getOperation(user: User, id: string): Promise<OperationRequest> {
+    this.require(user, "servers:read");
+    const operation = await this.repository.getOperation(id, {
+      allowedServerIds: user.allowedServerIds,
+      ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
+    });
+    if (!operation) throw new MissingEntityError("Solicitud de operación no encontrada");
+    return operation;
+  }
+
+  private operationConnector(server: ServerRecord): ServerOperationConnector {
+    if (server.connector !== "winrm" || !this.connectors.winrm) throw new ConnectorError("La operación no está disponible para este servidor");
+    const connector = this.connectors.winrm as unknown as Partial<ServerOperationConnector>;
+    if (
+      typeof connector.getFirewallRuleState !== "function"
+      || typeof connector.setFirewallRuleEnabled !== "function"
+      || typeof connector.getScheduledTaskState !== "function"
+      || typeof connector.setScheduledTaskEnabled !== "function"
+    ) {
+      throw new ConnectorError("El conector no admite operaciones controladas");
+    }
+    return connector as ServerOperationConnector;
+  }
+
+  private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.firewall.rule.set_enabled") {
+      const ruleName = String(params.ruleName);
+      const state = await connector.getFirewallRuleState(server, credentials, ruleName);
+      return { enabled: state.enabled, target: `firewall:${ruleName}` };
+    }
+    if (operationId === "windows.scheduled_task.set_enabled") {
+      const taskName = String(params.taskName);
+      const taskPath = String(params.taskPath);
+      const state = await connector.getScheduledTaskState(server, credentials, taskName, taskPath);
+      return { enabled: state.enabled, target: `scheduled_task:${taskPath}${taskName}` };
+    }
+    throw new ConnectorError("Operación no soportada");
+  }
+
+  private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, enabled: boolean) {
+    if (operationId === "windows.firewall.rule.set_enabled") {
+      await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), enabled);
+      return;
+    }
+    if (operationId === "windows.scheduled_task.set_enabled") {
+      await connector.setScheduledTaskEnabled(server, credentials, String(params.taskName), String(params.taskPath), enabled);
+      return;
+    }
+    throw new ConnectorError("Operación no soportada");
+  }
+
+  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown> }): Promise<OperationRequest> {
+    this.require(user, "actions:request");
+    const definition = getOperationDefinition(input.operationId);
+    if (!definition) throw new ValidationError("Operación no permitida");
+    const server = await this.authorizedServer(user, input.serverId, "actions:request");
+    if (server.os !== definition.os || server.connector !== definition.connector) {
+      throw new ValidationError("La operación no aplica al servidor seleccionado");
+    }
+    const parsed = definition.schema.safeParse(input.params ?? {});
+    if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Parámetros de operación no válidos");
+    const params = parsed.data as Record<string, unknown>;
+    const connector = this.operationConnector(server);
+    const credentials = this.credentials(server.credentialCiphertext);
+    let state: { enabled: boolean; target: string };
+    try {
+      state = await this.readOperationState(connector, server, credentials, definition.id, params);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
+      throw new ConnectorError("No se pudo preparar la operación en el servidor");
+    }
+    const requestedEnabled = Boolean(params.enabled);
+    const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
+    const plan = {
+      operationId: definition.id,
+      version: definition.version,
+      summary,
+      target: state.target,
+      before: state.enabled,
+      requested: requestedEnabled,
+    };
+    const pending = await this.repository.createOperation({
+      operationId: definition.id,
+      serverId: server.id,
+      params,
+      plan,
+      requestedBy: user,
+    });
+    await this.repository.addAudit(user.id, "operation.requested", "operation", pending.id, {
+      operationId: definition.id,
+      serverId: server.id,
+      risk: definition.risk,
+      target: state.target,
+    });
+    return pending;
+  }
+
+  async approveOperation(user: User, id: string): Promise<OperationRequest> {
+    this.require(user, "actions:approve");
+    const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
+    if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
+    if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
+    const decided = await this.repository.decideOperation(id, { id: user.id, allowedServerIds: user.allowedServerIds }, "approved");
+    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
+    await this.repository.addAudit(user.id, "operation.approved", "operation", id, {
+      operationId: decided.operationId,
+      serverId: decided.serverId,
+    });
+    await this.executeApprovedOperation(decided);
+    return await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds }) ?? decided;
+  }
+
+  async rejectOperation(user: User, id: string): Promise<OperationRequest> {
+    this.require(user, "actions:approve");
+    const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
+    if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
+    if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
+    const decided = await this.repository.decideOperation(id, { id: user.id, allowedServerIds: user.allowedServerIds }, "rejected");
+    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
+    await this.repository.addAudit(user.id, "operation.rejected", "operation", id, {
+      operationId: current.operationId,
+      serverId: current.serverId,
+    });
+    return decided;
+  }
+
+  private async executeApprovedOperation(operation: OperationRequest): Promise<void> {
+    const definition = getOperationDefinition(operation.operationId);
+    if (!definition) {
+      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "Operación no soportada" }));
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
+        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
+      });
+      return;
+    }
+    const server = await this.repository.getServer(operation.serverId);
+    if (!server) {
+      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "Servidor no encontrado" }));
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
+        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
+      });
+      return;
+    }
+    let connector: ServerOperationConnector;
+    let credentials: ServerCredentials;
+    try {
+      connector = this.operationConnector(server);
+      credentials = this.credentials(server.credentialCiphertext);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al preparar ejecución de operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
+      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "No se pudo preparar la ejecución" }));
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
+        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
+      });
+      return;
+    }
+    const parsed = definition.schema.safeParse(JSON.parse(operation.paramsJson) as unknown);
+    if (!parsed.success) {
+      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "Parámetros inválidos" }));
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
+        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
+      });
+      return;
+    }
+    const params = parsed.data as Record<string, unknown>;
+    const requestedEnabled = Boolean(params.enabled);
+    let previousEnabled: boolean | undefined;
+    let target = "";
+    let rollback: "not_needed" | "succeeded" | "failed" = "not_needed";
+    try {
+      const before = await this.readOperationState(connector, server, credentials, definition.id, params);
+      previousEnabled = before.enabled;
+      target = before.target;
+      await this.applyOperationState(connector, server, credentials, definition.id, params, requestedEnabled);
+      const after = await this.readOperationState(connector, server, credentials, definition.id, params);
+      target = after.target;
+      if (after.enabled !== requestedEnabled) throw new Error("La verificación posterior no coincide con el estado solicitado");
+      await this.repository.finishOperation(operation.id, "succeeded", JSON.stringify({
+        operationId: definition.id,
+        target,
+        before: previousEnabled,
+        requested: requestedEnabled,
+        enabled: after.enabled,
+        verified: true,
+      }));
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.succeeded", "operation", operation.id, {
+        operationId: definition.id,
+        serverId: operation.serverId,
+        target,
+        verified: true,
+      });
+    } catch (error) {
+      if (previousEnabled !== undefined && previousEnabled !== requestedEnabled) {
+        try {
+          await this.applyOperationState(connector, server, credentials, definition.id, params, previousEnabled);
+          rollback = "succeeded";
+        } catch {
+          rollback = "failed";
+        }
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo al ejecutar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
+      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({
+        operationId: definition.id,
+        target,
+        before: previousEnabled ?? null,
+        requested: requestedEnabled,
+        error: "No se pudo completar la operación",
+        rollback,
+      }));
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
+        operationId: definition.id,
+        serverId: operation.serverId,
+        target: target || null,
+        rollback,
+      });
+    }
   }
 
   async overview(user: User) {

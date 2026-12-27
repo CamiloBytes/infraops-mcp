@@ -13,6 +13,24 @@ export interface ServerCredentials {
   hostFingerprint?: string;
 }
 
+export type OperationStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed" | "cancelled";
+
+export interface OperationRequest {
+  id: string;
+  operationId: string;
+  serverId: string;
+  serverName: string;
+  paramsJson: string;
+  planJson: string;
+  requestedBy: string;
+  requestedByName: string;
+  approvedBy: string | null;
+  status: OperationStatus;
+  createdAt: string;
+  finishedAt: string | null;
+  result: string | null;
+}
+
 export interface ServerRegistrationInput extends Pick<PublicServer, "name" | "host" | "os" | "connector" | "port"> {
   credentials: ServerCredentials;
   tags?: string[];
