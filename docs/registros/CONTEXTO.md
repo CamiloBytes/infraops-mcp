@@ -1,5 +1,20 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: definición de roles solicitantes y aprobadores
+
+### Objetivo
+
+Dejar documentado qué roles pueden enviar solicitudes de operaciones controladas y quiénes las aprueban.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `docs/guias/GUIA_PERMISOS.md`: roles para solicitudes (Operator solicitante habitual, Admin solicitante/aprobador, Root emergencias/break-glass, Reader sin solicitud), separación solicitante/aprobador, tokens MCP y justificación/ticket obligatorios; matriz de permisos y pantallas actualizada para operaciones controladas.
+
+### Resultado y validación
+
+- Definición alineada con los permisos por defecto existentes (`actions:request` para Root/Admin/Operator; `actions:approve` para Root/Admin) y con el bloqueo de autoaprobación. Sin cambios de código ni secretos.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: justificación y ticket obligatorios (ajuste bloque 2F)
 
 ### Objetivo

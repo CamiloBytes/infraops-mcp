@@ -46,8 +46,8 @@ La misma función (`hasPermission` en `contracts/src/index.ts`) alimenta el `can
 | `services:read` | Listar los servicios del servidor (estado, arranque y PID cuando está disponible). | Sí | Sí | Sí | Sí |
 | `users:read` | Abrir **Usuarios y roles** y consultar usuarios. | Sí | Sí | — | — |
 | `users:write` | Cambiar el rol y el alcance de usuarios desde **Usuarios y roles**. | Sí | Sí | — | — |
-| `actions:request` | Solicitar iniciar, detener o reiniciar un servicio. | Sí | Sí | Sí | — |
-| `actions:approve` | Ver todas las solicitudes del alcance y aprobar o rechazar las de otra persona. | Sí | Sí | — | — |
+| `actions:request` | Solicitar cambios de servicio y operaciones controladas del catálogo (servicios, firewall, tareas programadas, grupos locales, `sysctl`, systemd). | Sí | Sí | Sí | — |
+| `actions:approve` | Ver todas las solicitudes del alcance y aprobar o rechazar las de otra persona, incluidas las operaciones controladas. | Sí | Sí | — | — |
 | `audit:read` | Abrir **Auditoría** y consultar eventos. | Sí | Sí | — | — |
 | `cloud:read` | Abrir **AWS y Azure**, ver instancias importadas y solicitudes cloud visibles; herramientas MCP `cloud.instances`, `cloud.refresh` y `cloud.actions`. | Sí | Sí | Sí | Sí |
 | `cloud:discover` | Descubrir instancias y listar conexiones cloud. Requiere alcance general. | Sí | Sí | — | — |
@@ -69,15 +69,17 @@ Notas:
 - Las operaciones de archivos se limitan a las raíces permitidas del servidor (`fileRoots`, configurable por un admin; por defecto `/var/www`, `/srv`, `/opt` y `/etc/nginx` en Linux; `C:\inetpub` y `C:\Shares` en Windows). `servers.read_text` bloquea archivos sensibles como `.env`, llaves privadas y almacenes de credenciales.
 - Las solicitudes de `create_folder`, `create_shared_folder` y `set_permissions` quedan pendientes en **Aprobaciones** y las ejecuta otra persona con el permiso correspondiente; el solicitante no puede aprobar su propia solicitud.
 - La terminal SSH y `servers.run_command` exigen **rol Root o Admin** además del permiso. Dar `servers:terminal` o `servers:exec` a un Operador no habilita esas operaciones.
-- Aprobar una solicitud, de servicio o cloud, exige ser una persona distinta de quien la solicitó, aunque se tenga `actions:approve` o `cloud:approve`.
+- Aprobar una solicitud, de servicio, operación controlada o cloud, exige ser una persona distinta de quien la solicitó, aunque se tenga `actions:approve` o `cloud:approve`.
+- **Roles para solicitar operaciones controladas:** el solicitante habitual es **Operator** (tiene `actions:request` y requiere alcance sobre el servidor); **Admin** también puede solicitar y suele actuar como aprobador de solicitudes de Operator; **Root** puede solicitar solo para emergencias o break-glass, no como operación diaria; **Reader** no puede solicitar ni aprobar. Un **Admin** o **Root** que solicite no puede aprobar su propia solicitud y necesita a otra persona con `actions:approve` y alcance sobre el servidor. Los tokens MCP heredan rol y alcance de su dueño: pueden solicitar si la cuenta tiene `actions:request`, pero la aprobación no se expone por MCP y se realiza desde el panel o REST con `actions:approve`.
+- Toda operación controlada exige **justificación y ticket obligatorios**. Para reinicios y cambios de mayor impacto se recomienda que el aprobador sea **Admin o Root** distinto del solicitante y con alcance explícito sobre el servidor.
 
 ## Permisos por pantalla
 
 | Pantalla o acción | Permiso efectivo necesario |
 | --- | --- |
 | **Resumen** | Ninguno propio; muestra el inventario si hay `servers:read` y las solicitudes visibles. |
-| **Servidores** y detalle | `servers:read`. Alta, edición o eliminación: `servers:write` (el alta exige alcance general). Salud: `servers:health`. Servicios: `services:read`. Comprobar conexión: `servers:connect`. Solicitar cambio: `actions:request`. Terminal: `servers:terminal` y rol Root/Admin. |
-| **Aprobaciones** | Se abre sin permiso propio, pero muestra solo las solicitudes propias y del alcance. Con `actions:approve` ve todas las del alcance y puede decidir las ajenas. La sección cloud requiere `cloud:read`; decidir o conciliar requiere `cloud:approve`. |
+| **Servidores** y detalle | `servers:read`. Alta, edición o eliminación: `servers:write` (el alta exige alcance general). Salud: `servers:health`. Servicios: `services:read`. Comprobar conexión: `servers:connect`. Solicitar cambio u operación controlada: `actions:request`. Terminal: `servers:terminal` y rol Root/Admin. |
+| **Aprobaciones** | Se abre sin permiso propio, pero muestra solo las solicitudes propias y del alcance. Con `actions:approve` ve todas las del alcance y puede decidir las ajenas (servicios, archivos/permisos y operaciones controladas). La sección cloud requiere `cloud:read`; decidir o conciliar requiere `cloud:approve`. |
 | **AWS y Azure** | `cloud:read`. Descubrir e importar: `cloud:discover` y `cloud:import` con alcance general. Añadir conexión: `cloud:configure` y `cloud:discover` con alcance general. Solicitar acción: `cloud:request`. |
 | **Usuarios y roles** | `users:read` para entrar; `users:write` para guardar rol y alcance. Asignar Root, editar políticas de Root y editar el campo JSON de excepciones requiere Root. |
 | **Auditoría** | `audit:read`. |
