@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario IIS ampliado con aplicaciones y directorio de logs (bloque 2AD)
+
+### Objetivo
+
+Ampliar `servers.iis_inventory` con aplicaciones IIS (`Get-WebApplication`) y directorio de logs por sitio, manteniendo la normalización y el límite de elementos.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `IisSiteInfo.logDirectory`, nuevo `IisApplicationInfo` y `IisInventory.applications`.
+- `backend/src/connectors/winrm-connector.ts`: modo `iisInventory` consulta `logFile.directory`, `Get-WebApplication` (máximo 200) y normaliza `siteName`, `path`, `applicationPool`, `physicalPath`, `enabledProtocols`.
+- `backend/src/services/infrastructure-service.ts`: fallback `applications: []` cuando el conector no soporta IIS.
+- `backend/src/capabilities/registry.ts`: descripción de `servers.iis_inventory` actualizada.
+- `backend/test/operations.test.mjs`: normalización de sitios con `logDirectory`, aplicaciones y pools.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 121 pruebas totales, 116 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: exportación estructurada de política de firewall Windows (bloque 2AC)
 
 ### Objetivo

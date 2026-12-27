@@ -16,6 +16,7 @@ import type {
   FirewallRuleSnapshot,
   FirewallRuleUpdateRequest,
   FolderUsage,
+  IisApplicationInfo,
   IisAppPoolInfo,
   IisAppPoolState,
   IisInventory,
@@ -942,13 +943,24 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       $bindings = @($site.Bindings.Collection | Select-Object -First 50 | ForEach-Object {
         [pscustomobject]@{ protocol = [string]$_.protocol; bindingInformation = [string]$_.bindingInformation }
       })
-      [pscustomobject]@{ name = [string]$site.Name; state = ([string]$site.State).ToLower(); physicalPath = [string]$site.PhysicalPath; bindings = $bindings }
+      $logDirectory = $null
+      try { if ($site.logFile.directory) { $logDirectory = [string]$site.logFile.directory } } catch {}
+      [pscustomobject]@{ name = [string]$site.Name; state = ([string]$site.State).ToLower(); physicalPath = [string]$site.PhysicalPath; logDirectory = $logDirectory; bindings = $bindings }
     })
     $pools = @(Get-ChildItem 'IIS:\AppPools' -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
       $poolState = (Get-WebAppPoolState -Name $_.Name -ErrorAction SilentlyContinue).Value
       [pscustomobject]@{ name = [string]$_.Name; state = ([string]$poolState).ToLower(); managedRuntimeVersion = [string]$_.managedRuntimeVersion }
     })
-    [pscustomobject]@{ supported = $true; sites = @($sites); appPools = @($pools) }
+    $applications = @(Get-WebApplication -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object {
+      [pscustomobject]@{
+        siteName = [string]$_.Website
+        path = [string]$_.Path
+        applicationPool = if ($_.applicationPool) { [string]$_.applicationPool } else { $null }
+        physicalPath = if ($_.PhysicalPath) { [string]$_.PhysicalPath } else { $null }
+        enabledProtocols = if ($_.enabledProtocols) { [string]$_.enabledProtocols } else { $null }
+      }
+    })
+    [pscustomobject]@{ supported = $true; sites = @($sites); appPools = @($pools); applications = @($applications) }
   } elseif ($mode -eq 'recycleIisAppPool') {
     Import-Module WebAdministration -ErrorAction Stop
     $appPoolName = [string]$req.appPoolName
@@ -1839,13 +1851,16 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     const raw = asObject<Record<string, unknown>>(await this.run(server, credentials, "iisInventory"), {});
     const sitesRaw = Array.isArray(raw.sites) ? raw.sites : [];
     const poolsRaw = Array.isArray(raw.appPools) ? raw.appPools : [];
+    const applicationsRaw = Array.isArray(raw.applications) ? raw.applications : [];
+    const optionalText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value);
     const sites: IisSiteInfo[] = sitesRaw.slice(0, 100).map((item) => {
       const site = asObject<Record<string, unknown>>(item, {});
       const bindingsRaw = Array.isArray(site.bindings) ? site.bindings : [];
       return {
         name: String(site.name ?? ""),
         state: String(site.state ?? "unknown").toLowerCase(),
-        physicalPath: site.physicalPath === null || site.physicalPath === undefined || site.physicalPath === "" ? null : String(site.physicalPath),
+        physicalPath: optionalText(site.physicalPath),
+        logDirectory: optionalText(site.logDirectory),
         bindings: bindingsRaw.slice(0, 50).map((bindingItem) => {
           const binding = asObject<Record<string, unknown>>(bindingItem, {});
           return { protocol: String(binding.protocol ?? ""), bindingInformation: String(binding.bindingInformation ?? "") };
@@ -1860,7 +1875,17 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
         managedRuntimeVersion: pool.managedRuntimeVersion === null || pool.managedRuntimeVersion === undefined || pool.managedRuntimeVersion === "" ? null : String(pool.managedRuntimeVersion),
       };
     }).filter((pool) => pool.name.length > 0);
-    return { supported: raw.supported !== false, sites, appPools };
+    const applications: IisApplicationInfo[] = applicationsRaw.slice(0, 200).map((item) => {
+      const application = asObject<Record<string, unknown>>(item, {});
+      return {
+        siteName: String(application.siteName ?? ""),
+        path: String(application.path ?? ""),
+        applicationPool: optionalText(application.applicationPool),
+        physicalPath: optionalText(application.physicalPath),
+        enabledProtocols: optionalText(application.enabledProtocols),
+      };
+    }).filter((application) => application.siteName.length > 0 && application.path.length > 0);
+    return { supported: raw.supported !== false, sites, appPools, applications };
   }
 
   async getWindowsFeatures(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory> {

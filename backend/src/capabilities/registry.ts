@@ -387,7 +387,7 @@ export const capabilities: readonly RegisteredCapability[] = [
   }),
   defineCapability({
     name: "servers.iis_inventory",
-    description: "Lista sitios y pools de aplicaciones IIS en Windows con estado, ruta física y bindings. En servidores sin IIS o no Windows devuelve supported=false.",
+    description: "Lista sitios y pools de aplicaciones IIS en Windows con estado, ruta física, directorio de logs, bindings y aplicaciones. En servidores sin IIS o no Windows devuelve supported=false.",
     permission: "servers:inventory:read",
     inputSchema: { serverId: serverIdSchema },
     errorMessage: "No se pudo consultar el inventario IIS",

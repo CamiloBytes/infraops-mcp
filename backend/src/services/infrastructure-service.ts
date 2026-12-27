@@ -927,7 +927,7 @@ export class InfrastructureService {
 
   async iisInventory(user: User, serverId: string): Promise<IisInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.inventory", {}, async (connector, server, credentials) => {
-      if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [] };
+      if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [], applications: [] };
       return connector.getIisInventory(server, credentials);
     });
   }

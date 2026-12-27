@@ -213,7 +213,7 @@ Herramientas disponibles:
 - `servers.windows_volumes`: consulta volúmenes lógicos de Windows con tamaño, espacio libre, porcentaje usado, salud y estado BitLocker cuando está disponible; en otros devuelve `supported=false`.
 - `servers.windows_hotfixes`: consulta hotfixes instalados en Windows con KB, descripción, fecha e instalador (máximo 100, más recientes primero); en otros devuelve `supported=false`.
 - `servers.windows_firewall_policy`: exporta perfiles de Windows Firewall y hasta 500 reglas con dirección, acción, perfil y estado; en otros devuelve `supported=false`.
-- `servers.iis_inventory`: consulta sitios IIS, bindings y pools de aplicaciones con estado (solo Windows con IIS; en otros devuelve `supported=false`).
+- `servers.iis_inventory`: consulta sitios IIS, bindings, aplicaciones, directorio de logs y pools de aplicaciones con estado (solo Windows con IIS; en otros devuelve `supported=false`).
 - `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`: inventario de solo lectura con permiso `servers:inventory:read`.
 - `audit.search`: consulta eventos de auditoría con filtros por tipo, actor, objetivo y fecha (permiso `audit:read`). `infra.overview`: resumen consolidado de servidores, solicitudes y nube según permisos efectivos.
 - `cloud.instances`, `cloud.refresh`, `cloud.request_action` y `cloud.actions`: inventario y solicitudes de AWS/Azure según el alcance del usuario. Las decisiones se toman desde el panel. Consulta [GUIA_NUBE.md](docs/guias/GUIA_NUBE.md).

@@ -1659,7 +1659,7 @@ test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () =
   await assert.rejects(() => connector.recycleIisAppPool(serverRecord, credentials, "DefaultAppPool\\x"), /no es válido/);
 });
 
-test("WinRM: inventario IIS normaliza sitios, bindings y pools", async () => {
+test("WinRM: inventario IIS normaliza sitios, bindings, aplicaciones y pools", async () => {
   const connector = new WinRmConnector(async (_server, _credentials, mode) => {
     if (mode !== "iisInventory") return null;
     return {
@@ -1668,9 +1668,17 @@ test("WinRM: inventario IIS normaliza sitios, bindings y pools", async () => {
         name: "Default Web Site",
         state: "Started",
         physicalPath: "C:\\inetpub\\wwwroot",
+        logDirectory: "C:\\inetpub\\logs\\LogFiles",
         bindings: [{ protocol: "http", bindingInformation: "*:80:" }, { protocol: "https", bindingInformation: "*:443:" }],
       }],
       appPools: [{ name: "DefaultAppPool", state: "Started", managedRuntimeVersion: "v4.0" }],
+      applications: [{
+        siteName: "Default Web Site",
+        path: "/app",
+        applicationPool: "AppPool",
+        physicalPath: "C:\\inetpub\\app",
+        enabledProtocols: "http",
+      }],
     };
   });
   const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
@@ -1681,9 +1689,17 @@ test("WinRM: inventario IIS normaliza sitios, bindings y pools", async () => {
     name: "Default Web Site",
     state: "started",
     physicalPath: "C:\\inetpub\\wwwroot",
+    logDirectory: "C:\\inetpub\\logs\\LogFiles",
     bindings: [{ protocol: "http", bindingInformation: "*:80:" }, { protocol: "https", bindingInformation: "*:443:" }],
   }]);
   assert.deepEqual(inventory.appPools, [{ name: "DefaultAppPool", state: "started", managedRuntimeVersion: "v4.0" }]);
+  assert.deepEqual(inventory.applications, [{
+    siteName: "Default Web Site",
+    path: "/app",
+    applicationPool: "AppPool",
+    physicalPath: "C:\\inetpub\\app",
+    enabledProtocols: "http",
+  }]);
 });
 
 test("WinRM: detalles de Windows normalizan sistema, hardware, BIOS, licencias y discos", async () => {

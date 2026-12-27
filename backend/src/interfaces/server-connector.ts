@@ -393,7 +393,16 @@ export interface IisSiteInfo {
   name: string;
   state: string;
   physicalPath: string | null;
+  logDirectory: string | null;
   bindings: IisSiteBinding[];
+}
+
+export interface IisApplicationInfo {
+  siteName: string;
+  path: string;
+  applicationPool: string | null;
+  physicalPath: string | null;
+  enabledProtocols: string | null;
 }
 
 export interface IisAppPoolInfo {
@@ -406,6 +415,7 @@ export interface IisInventory {
   supported: boolean;
   sites: IisSiteInfo[];
   appPools: IisAppPoolInfo[];
+  applications: IisApplicationInfo[];
 }
 
 export interface WindowsOsDetails {

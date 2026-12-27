@@ -129,7 +129,7 @@ Los eventos encadenados incluyen `chainIndex`, `previousHash` y `hash` SHA-256; 
 | `servers.windows_volumes` | Volúmenes lógicos de Windows con tamaño, espacio libre, uso, salud y estado BitLocker. | `servers:inventory:read`; `supported=false` en servidores no Windows. |
 | `servers.windows_hotfixes` | Hotfixes instalados en Windows con KB, descripción, fecha e instalador (máximo 100, más recientes primero). | `servers:inventory:read`; `supported=false` en servidores no Windows. |
 | `servers.windows_firewall_policy` | Perfiles de Windows Firewall (acciones por defecto y logging) y hasta 500 reglas con estado/dirección/acción/perfil. | `servers:inventory:read`; `truncated=true` si hay más de 500 reglas; `supported=false` en no Windows. |
-| `servers.iis_inventory` | Sitios IIS con ruta física y bindings, y pools de aplicaciones con estado. | `servers:inventory:read`; `supported=false` si el servidor no tiene IIS/Windows. |
+| `servers.iis_inventory` | Sitios IIS con ruta física, bindings y directorio de logs, aplicaciones y pools de aplicaciones. | `servers:inventory:read`; `supported=false` si el servidor no tiene IIS/Windows. |
 | `servers.list_scheduled_tasks` | Tareas programadas (cron y systemd timers en Linux; Task Scheduler en Windows). | `servers:inventory:read`; `limit` máximo 200. |
 | `servers.reboot_required` | Indica si el servidor requiere reinicio y los motivos detectados. | `servers:inventory:read`. |
 | `servers.time_sync` | Estado de sincronización horaria (NTP) y zona horaria. | `servers:inventory:read`. |
