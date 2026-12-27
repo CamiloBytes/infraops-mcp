@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: dominio firewall completo (perfiles de firewall, perfiles de red y categoría) (bloque 2AG)
+
+### Objetivo
+
+Completar el dominio de firewall/perfiles de red en un bloque de 5 tareas: inventario de perfiles de red, habilitar/deshabilitar perfiles de firewall, acciones por defecto, logging de firewall y cambio de categoría de un perfil de red.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/interfaces/index.ts`: tipos `WindowsFirewallProfileName`, `WindowsFirewallProfileState`, `WindowsNetworkProfileInfo`, `WindowsNetworkProfilesInventory`, `WindowsNetworkProfileState`; métodos de perfil de firewall y perfil de red en `WindowsFirewallConnector` y `getWindowsNetworkProfiles` en `ServerInventoryConnector`.
+- `backend/src/connectors/winrm-connector.ts`: modos `windowsFirewallProfiles`, `windowsFirewallProfileState`, `setWindowsFirewallProfileEnabled`, `setWindowsFirewallProfileDefaults`, `setWindowsFirewallProfileLogging`, `windowsNetworkProfiles`, `windowsNetworkProfileState`, `setWindowsNetworkProfileCategory`; helpers `Get-WindowsFirewallProfile`/`ConvertTo-WindowsFirewallProfileState`/`ConvertTo-WindowsNetworkProfileState` y normalización/validación de nombres, acciones, tamaño de log (1-32767 KB) e índice de interfaz (1-9999).
+- `backend/src/operations/windows/firewall.ts`: 4 nuevas operaciones (`windows.firewall.profile.set_enabled`, `windows.firewall.profile.set_defaults`, `windows.firewall.profile.set_logging`, `windows.network_profile.set_category`) con snapshot, rollback, guardas (último perfil habilitado, no abrir tráfico entrante por defecto, no cambiar perfiles de dominio/desconocidos) y riesgo/attempts coherentes.
+- `backend/src/services/infrastructure-service.ts` y `backend/src/capabilities/registry.ts`: método `windowsNetworkProfiles` vía `ConnectorInvocation.invoke` preset `inventory`; tool `servers.windows_network_profiles` con permiso `servers:inventory:read`.
+- `backend/test/operations.test.mjs`, `backend/test/capabilities.test.mjs` y `backend/test/windows-inventory.test.mjs`: ejecución y rollback de las 4 operaciones, normalización WinRM, inventario/auditoría de perfiles de red, registro de la tool y catálogo actualizado a 29 operaciones.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 122 pruebas totales, 117 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: sesiones locales activas de Windows (bloque 2AF)
 
 ### Objetivo

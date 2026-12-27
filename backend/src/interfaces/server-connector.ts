@@ -535,6 +535,42 @@ export interface WindowsFirewallPolicy {
   truncated: boolean;
 }
 
+export type WindowsFirewallProfileName = "domain" | "private" | "public";
+
+export interface WindowsFirewallProfileState {
+  profile: WindowsFirewallProfileName;
+  enabled: boolean;
+  defaultInboundAction: "allow" | "block";
+  defaultOutboundAction: "allow" | "block";
+  logBlocked: boolean;
+  logAllowed: boolean;
+  logFileName: string | null;
+  logMaxSizeKilobytes: number | null;
+}
+
+export type WindowsNetworkProfileCategory = "domain" | "private" | "public" | "unknown";
+
+export interface WindowsNetworkProfileInfo {
+  interfaceIndex: number;
+  name: string;
+  interfaceAlias: string;
+  networkCategory: WindowsNetworkProfileCategory;
+  ipv4Connectivity: string | null;
+  ipv6Connectivity: string | null;
+}
+
+export interface WindowsNetworkProfilesInventory {
+  supported: boolean;
+  profiles: WindowsNetworkProfileInfo[];
+}
+
+export interface WindowsNetworkProfileState {
+  interfaceIndex: number;
+  name: string;
+  interfaceAlias: string;
+  networkCategory: WindowsNetworkProfileCategory;
+}
+
 export interface WindowsShadowCopyInfo {
   id: string;
   volume: string | null;
@@ -588,6 +624,7 @@ export interface ServerInventoryConnector {
   getWindowsFirewallPolicy?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy>;
   getWindowsVssInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory>;
   getWindowsSessions?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory>;
+  getWindowsNetworkProfiles?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -739,6 +776,23 @@ export interface WindowsFirewallConnector {
   restoreFirewallRule(server: ServerRecord, credentials: ServerCredentials, snapshot: FirewallRuleSnapshot): Promise<FirewallRuleState>;
   getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
   setFirewallRuleEnabled(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
+  listWindowsFirewallProfiles(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallProfileState[]>;
+  getWindowsFirewallProfileState(server: ServerRecord, credentials: ServerCredentials, profile: WindowsFirewallProfileName): Promise<WindowsFirewallProfileState>;
+  setWindowsFirewallProfileEnabled(server: ServerRecord, credentials: ServerCredentials, profile: WindowsFirewallProfileName, enabled: boolean): Promise<WindowsFirewallProfileState>;
+  setWindowsFirewallProfileDefaults(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    profile: WindowsFirewallProfileName,
+    defaults: { defaultInboundAction: "allow" | "block"; defaultOutboundAction: "allow" | "block" },
+  ): Promise<WindowsFirewallProfileState>;
+  setWindowsFirewallProfileLogging(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    profile: WindowsFirewallProfileName,
+    logging: { logBlocked: boolean; logAllowed: boolean; logMaxSizeKilobytes: number },
+  ): Promise<WindowsFirewallProfileState>;
+  getWindowsNetworkProfileState(server: ServerRecord, credentials: ServerCredentials, interfaceIndex: number): Promise<WindowsNetworkProfileState>;
+  setWindowsNetworkProfileCategory(server: ServerRecord, credentials: ServerCredentials, interfaceIndex: number, category: "private" | "public"): Promise<WindowsNetworkProfileState>;
 }
 
 export interface WindowsScheduledTaskConnector {

@@ -450,6 +450,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsSessions(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_network_profiles",
+    description: "Lista los perfiles de conexión de red de Windows (nombre, alias e índice de interfaz, categoría de red Private/Public/Domain y conectividad IPv4/IPv6); máximo 50. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar los perfiles de red de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsNetworkProfiles(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",

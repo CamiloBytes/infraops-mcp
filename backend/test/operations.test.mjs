@@ -205,6 +205,13 @@ function makeConnector() {
   let powerAction = null;
   let powerScheduledAt = null;
   let failNextPowerSchedule = false;
+  let failNextFirewallProfileSet = false;
+  let networkProfileCategory = "public";
+  const firewallProfiles = new Map([
+    ["domain", { profile: "domain", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: true, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
+    ["private", { profile: "private", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: false, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
+    ["public", { profile: "public", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: false, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
+  ]);
   const registryValues = new Map([["limit_blank_password_use", 1]]);
   let failNextRegistrySet = false;
   return {
@@ -214,6 +221,8 @@ function makeConnector() {
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
+    failNextFirewallProfileSet(value) { failNextFirewallProfileSet = value; },
+    setNetworkProfileCategory(value) { networkProfileCategory = value; },
     failNextRegistrySet(value) { failNextRegistrySet = value; },
     resetPowerSchedule() { powerAction = null; powerScheduledAt = null; },
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -378,6 +387,48 @@ function makeConnector() {
       }
       firewallEnabled = enabled;
       return { name: ruleName, enabled, profile: null, direction: null, action: null };
+    },
+    async listWindowsFirewallProfiles() {
+      calls.push(["listWindowsFirewallProfiles"]);
+      return [...firewallProfiles.values()].map((profile) => structuredClone(profile));
+    },
+    async getWindowsFirewallProfileState(_server, _credentials, profile) {
+      calls.push(["getWindowsFirewallProfileState", profile]);
+      return structuredClone(firewallProfiles.get(profile));
+    },
+    async setWindowsFirewallProfileEnabled(_server, _credentials, profile, enabled) {
+      calls.push(["setWindowsFirewallProfileEnabled", profile, enabled]);
+      if (failNextFirewallProfileSet) {
+        failNextFirewallProfileSet = false;
+        throw new Error("fallo de perfil de firewall de prueba");
+      }
+      const item = firewallProfiles.get(profile);
+      item.enabled = enabled;
+      return structuredClone(item);
+    },
+    async setWindowsFirewallProfileDefaults(_server, _credentials, profile, defaults) {
+      calls.push(["setWindowsFirewallProfileDefaults", profile, defaults.defaultInboundAction, defaults.defaultOutboundAction]);
+      const item = firewallProfiles.get(profile);
+      item.defaultInboundAction = defaults.defaultInboundAction;
+      item.defaultOutboundAction = defaults.defaultOutboundAction;
+      return structuredClone(item);
+    },
+    async setWindowsFirewallProfileLogging(_server, _credentials, profile, logging) {
+      calls.push(["setWindowsFirewallProfileLogging", profile, logging.logBlocked, logging.logAllowed, logging.logMaxSizeKilobytes]);
+      const item = firewallProfiles.get(profile);
+      item.logBlocked = logging.logBlocked;
+      item.logAllowed = logging.logAllowed;
+      item.logMaxSizeKilobytes = logging.logMaxSizeKilobytes;
+      return structuredClone(item);
+    },
+    async getWindowsNetworkProfileState(_server, _credentials, interfaceIndex) {
+      calls.push(["getWindowsNetworkProfileState", interfaceIndex]);
+      return { interfaceIndex, name: "Ethernet", interfaceAlias: "Ethernet0", networkCategory: networkProfileCategory };
+    },
+    async setWindowsNetworkProfileCategory(_server, _credentials, interfaceIndex, category) {
+      calls.push(["setWindowsNetworkProfileCategory", interfaceIndex, category]);
+      networkProfileCategory = category;
+      return { interfaceIndex, name: "Ethernet", interfaceAlias: "Ethernet0", networkCategory: networkProfileCategory };
     },
     async getScheduledTaskState(_server, _credentials, taskName, taskPath) {
       calls.push(["getScheduledTaskState", taskName, taskPath]);
@@ -582,7 +633,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 25);
+    assert.equal(catalog.json.operations.length, 29);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1417,6 +1468,129 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(connector.calls.at(-1)[2], true);
     assert.equal(connector.calls.at(-1)[3], 1);
 
+    const drainOperations = async () => {
+      while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    };
+
+    const invalidFirewallProfile = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_enabled", serverId: windowsServer.id, params: { profile: "all", enabled: false } },
+    });
+    assert.equal(invalidFirewallProfile.status, 400);
+
+    const invalidFirewallInbound = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_defaults", serverId: windowsServer.id, params: { profile: "private", defaultInboundAction: "allow" } },
+    });
+    assert.equal(invalidFirewallInbound.status, 400);
+    assert.match(invalidFirewallInbound.json.error, /tráfico entrante/);
+
+    const invalidFirewallLogging = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_logging", serverId: windowsServer.id, params: { profile: "public", logMaxSizeKilobytes: 40000 } },
+    });
+    assert.equal(invalidFirewallLogging.status, 400);
+
+    await connector.setWindowsFirewallProfileEnabled(windowsServer, {}, "domain", false);
+    await connector.setWindowsFirewallProfileEnabled(windowsServer, {}, "private", false);
+    const lastFirewallProfile = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_enabled", serverId: windowsServer.id, params: { profile: "public", enabled: false } },
+    });
+    assert.equal(lastFirewallProfile.status, 400);
+    assert.match(lastFirewallProfile.json.error, /último perfil/);
+    await connector.setWindowsFirewallProfileEnabled(windowsServer, {}, "domain", true);
+    await connector.setWindowsFirewallProfileEnabled(windowsServer, {}, "private", true);
+
+    const firewallProfileDisable = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_enabled", serverId: windowsServer.id, params: { profile: "public", enabled: false } },
+    });
+    assert.equal(firewallProfileDisable.status, 201);
+    assert.equal(JSON.parse(firewallProfileDisable.json.operation.planJson).before, true);
+    assert.equal(JSON.parse(firewallProfileDisable.json.operation.planJson).requested, false);
+    await app.locals.infrastructure.approveOperation(admin2, firewallProfileDisable.json.operation.id);
+    await drainOperations();
+    const firewallProfileDisabled = await app.locals.infrastructure.getOperation(admin2, firewallProfileDisable.json.operation.id);
+    assert.equal(firewallProfileDisabled.status, "succeeded");
+    assert.equal(JSON.parse(firewallProfileDisabled.result).observed, false);
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsFirewallProfileEnabled" && call[1] === "public" && call[2] === false));
+
+    connector.failNextFirewallProfileSet(true);
+    const firewallProfileRollback = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_enabled", serverId: windowsServer.id, params: { profile: "public", enabled: true } },
+    });
+    assert.equal(firewallProfileRollback.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, firewallProfileRollback.json.operation.id);
+    await drainOperations();
+    const firewallProfileRolledBack = await app.locals.infrastructure.getOperation(admin2, firewallProfileRollback.json.operation.id);
+    assert.equal(firewallProfileRolledBack.status, "failed");
+    assert.equal(JSON.parse(firewallProfileRolledBack.result).rollback, "succeeded");
+    assert.equal(connector.calls.at(-1)[0], "setWindowsFirewallProfileEnabled");
+    assert.equal(connector.calls.at(-1)[1], "public");
+    assert.equal(connector.calls.at(-1)[2], false);
+
+    const firewallDefaults = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_defaults", serverId: windowsServer.id, params: { profile: "private", defaultOutboundAction: "block" } },
+    });
+    assert.equal(firewallDefaults.status, 201);
+    assert.equal(JSON.parse(firewallDefaults.json.operation.planJson).before, "block|allow");
+    assert.equal(JSON.parse(firewallDefaults.json.operation.planJson).requested, "block|block");
+    await app.locals.infrastructure.approveOperation(admin2, firewallDefaults.json.operation.id);
+    await drainOperations();
+    const firewallDefaultsApproved = await app.locals.infrastructure.getOperation(admin2, firewallDefaults.json.operation.id);
+    assert.equal(firewallDefaultsApproved.status, "succeeded");
+    assert.equal(JSON.parse(firewallDefaultsApproved.result).observed, "block|block");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsFirewallProfileDefaults" && call[1] === "private" && call[2] === "block" && call[3] === "block"));
+
+    const firewallLogging = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.profile.set_logging", serverId: windowsServer.id, params: { profile: "domain", logBlocked: true, logMaxSizeKilobytes: 8192 } },
+    });
+    assert.equal(firewallLogging.status, 201);
+    assert.equal(JSON.parse(firewallLogging.json.operation.planJson).before, "true|false|4096");
+    assert.equal(JSON.parse(firewallLogging.json.operation.planJson).requested, "true|false|8192");
+    await app.locals.infrastructure.approveOperation(admin2, firewallLogging.json.operation.id);
+    await drainOperations();
+    const firewallLoggingApproved = await app.locals.infrastructure.getOperation(admin2, firewallLogging.json.operation.id);
+    assert.equal(firewallLoggingApproved.status, "succeeded");
+    assert.equal(JSON.parse(firewallLoggingApproved.result).observed, "true|false|8192");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsFirewallProfileLogging" && call[1] === "domain" && call[2] === true && call[3] === false && call[4] === 8192));
+
+    const invalidNetworkIndex = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.network_profile.set_category", serverId: windowsServer.id, params: { interfaceIndex: 0, category: "private" } },
+    });
+    assert.equal(invalidNetworkIndex.status, 400);
+    const invalidNetworkCategory = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.network_profile.set_category", serverId: windowsServer.id, params: { interfaceIndex: 1, category: "domain" } },
+    });
+    assert.equal(invalidNetworkCategory.status, 400);
+    connector.setNetworkProfileCategory("domain");
+    const domainNetworkProfile = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.network_profile.set_category", serverId: windowsServer.id, params: { interfaceIndex: 1, category: "private" } },
+    });
+    assert.equal(domainNetworkProfile.status, 400);
+    assert.match(domainNetworkProfile.json.error, /dominio/);
+    connector.setNetworkProfileCategory("public");
+    const networkProfileChange = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.network_profile.set_category", serverId: windowsServer.id, params: { interfaceIndex: 1, category: "private" } },
+    });
+    assert.equal(networkProfileChange.status, 201);
+    assert.equal(JSON.parse(networkProfileChange.json.operation.planJson).before, "public");
+    assert.equal(JSON.parse(networkProfileChange.json.operation.planJson).requested, "private");
+    await app.locals.infrastructure.approveOperation(admin2, networkProfileChange.json.operation.id);
+    await drainOperations();
+    const networkProfileApproved = await app.locals.infrastructure.getOperation(admin2, networkProfileChange.json.operation.id);
+    assert.equal(networkProfileApproved.status, "succeeded", networkProfileApproved.result ?? "");
+    assert.equal(JSON.parse(networkProfileApproved.result).observed, "private");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsNetworkProfileCategory" && call[1] === 1 && call[2] === "private"));
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -1700,6 +1874,73 @@ test("WinRM: inventario IIS normaliza sitios, bindings, aplicaciones y pools", a
     physicalPath: "C:\\inetpub\\app",
     enabledProtocols: "http",
   }]);
+});
+
+test("WinRM: perfiles de firewall y perfiles de red normalizan estado y validan entradas", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsFirewallProfiles") {
+      return {
+        supported: true,
+        profiles: [
+          { profile: "domain", enabled: true, defaultInboundAction: "Block", defaultOutboundAction: "Allow", logBlocked: true, logAllowed: false, logFileName: "C:\\log\\pfirewall.log", logMaxSizeKilobytes: 4096 },
+          { profile: "private", enabled: false, defaultInboundAction: "block", defaultOutboundAction: "block", logBlocked: false, logAllowed: true, logFileName: null, logMaxSizeKilobytes: 1024 },
+        ],
+      };
+    }
+    if (mode === "windowsFirewallProfileState" || mode === "setWindowsFirewallProfileEnabled" || mode === "setWindowsFirewallProfileDefaults" || mode === "setWindowsFirewallProfileLogging") {
+      return {
+        profile: extra.profile,
+        enabled: mode === "setWindowsFirewallProfileEnabled" ? extra.enabled : true,
+        defaultInboundAction: extra.defaultInboundAction ?? "block",
+        defaultOutboundAction: extra.defaultOutboundAction ?? "allow",
+        logBlocked: extra.logBlocked ?? true,
+        logAllowed: extra.logAllowed ?? false,
+        logFileName: "C:\\log\\pfirewall.log",
+        logMaxSizeKilobytes: extra.logMaxSizeKilobytes ?? 4096,
+      };
+    }
+    if (mode === "windowsNetworkProfiles") {
+      return {
+        supported: true,
+        profiles: [{ interfaceIndex: 1, name: "Ethernet", interfaceAlias: "Ethernet0", networkCategory: "DomainAuthenticated", ipv4Connectivity: "Internet", ipv6Connectivity: "NoTraffic" }],
+      };
+    }
+    if (mode === "windowsNetworkProfileState" || mode === "setWindowsNetworkProfileCategory") {
+      return {
+        interfaceIndex: extra.interfaceIndex,
+        name: "Ethernet",
+        interfaceAlias: "Ethernet0",
+        networkCategory: mode === "setWindowsNetworkProfileCategory" ? (extra.category === "private" ? "Private" : "Public") : "Public",
+      };
+    }
+    throw new Error(`modo no esperado: ${mode}`);
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const profiles = await connector.listWindowsFirewallProfiles(serverRecord, credentials);
+  assert.deepEqual(profiles.map((profile) => [profile.profile, profile.enabled, profile.defaultInboundAction, profile.defaultOutboundAction]), [["domain", true, "block", "allow"], ["private", false, "block", "block"]]);
+  const profileState = await connector.getWindowsFirewallProfileState(serverRecord, credentials, "domain");
+  assert.equal(profileState.logMaxSizeKilobytes, 4096);
+  const disabled = await connector.setWindowsFirewallProfileEnabled(serverRecord, credentials, "public", false);
+  assert.equal(disabled.enabled, false);
+  const defaults = await connector.setWindowsFirewallProfileDefaults(serverRecord, credentials, "private", { defaultInboundAction: "block", defaultOutboundAction: "block" });
+  assert.equal(defaults.defaultOutboundAction, "block");
+  const logging = await connector.setWindowsFirewallProfileLogging(serverRecord, credentials, "domain", { logBlocked: true, logAllowed: false, logMaxSizeKilobytes: 8192 });
+  assert.equal(logging.logMaxSizeKilobytes, 8192);
+
+  const network = await connector.getWindowsNetworkProfiles(serverRecord, credentials);
+  assert.deepEqual(network.profiles, [{ interfaceIndex: 1, name: "Ethernet", interfaceAlias: "Ethernet0", networkCategory: "domain", ipv4Connectivity: "Internet", ipv6Connectivity: "NoTraffic" }]);
+  const category = await connector.setWindowsNetworkProfileCategory(serverRecord, credentials, 1, "private");
+  assert.equal(category.networkCategory, "private");
+
+  await assert.rejects(() => connector.getWindowsFirewallProfileState(serverRecord, credentials, "all"), /perfil de firewall no es válido/);
+  await assert.rejects(() => connector.setWindowsFirewallProfileLogging(serverRecord, credentials, "public", { logBlocked: true, logAllowed: false, logMaxSizeKilobytes: 40000 }), /32767/);
+  await assert.rejects(() => connector.getWindowsNetworkProfileState(serverRecord, credentials, 0), /índice de interfaz/);
+  await assert.rejects(() => connector.setWindowsNetworkProfileCategory(serverRecord, credentials, 1, "domain"), /categoría/);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsFirewallProfiles", "windowsFirewallProfileState", "setWindowsFirewallProfileEnabled", "setWindowsFirewallProfileDefaults", "setWindowsFirewallProfileLogging", "windowsNetworkProfiles", "setWindowsNetworkProfileCategory"]);
 });
 
 test("WinRM: detalles de Windows normalizan sistema, hardware, BIOS, licencias y discos", async () => {

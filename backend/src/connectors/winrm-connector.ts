@@ -59,11 +59,17 @@ import type {
   WindowsFeaturesInventory,
   WindowsFirewallConnector,
   WindowsFirewallPolicy,
+  WindowsFirewallProfileName,
+  WindowsFirewallProfileState,
   WindowsHardwareDetails,
   WindowsHotfixesInventory,
   WindowsIdentityConnector,
   WindowsIisConnector,
   WindowsLicenseInfo,
+  WindowsNetworkProfileCategory,
+  WindowsNetworkProfileInfo,
+  WindowsNetworkProfileState,
+  WindowsNetworkProfilesInventory,
   WindowsOsDetails,
   WindowsPhysicalDiskInfo,
   WindowsPowerAction,
@@ -145,6 +151,8 @@ export type WinRmMode =
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
   | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy" | "windowsVss" | "windowsSessions"
+  | "windowsFirewallProfiles" | "windowsFirewallProfileState" | "setWindowsFirewallProfileEnabled" | "setWindowsFirewallProfileDefaults" | "setWindowsFirewallProfileLogging"
+  | "windowsNetworkProfiles" | "windowsNetworkProfileState" | "setWindowsNetworkProfileCategory"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -202,6 +210,50 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
   function Format-DateTimeIso($value) {
     if ($null -eq $value) { return $null }
     try { return ([datetime]$value).ToUniversalTime().ToString('o') } catch { return [string]$value }
+  }
+
+  function Get-WindowsFirewallProfile($profile) {
+    $name = switch ([string]$profile) {
+      'domain' { 'Domain' }
+      'private' { 'Private' }
+      'public' { 'Public' }
+      default { throw 'Perfil de firewall no válido' }
+    }
+    $item = @(Get-NetFirewallProfile -Name $name -ErrorAction Stop) | Select-Object -First 1
+    if ($null -eq $item) { throw 'Perfil de firewall no encontrado' }
+    return $item
+  }
+
+  function ConvertTo-WindowsFirewallProfileState($profile, $item) {
+    [pscustomobject]@{
+      profile = [string]$profile
+      enabled = [bool]$item.Enabled
+      defaultInboundAction = ([string]$item.DefaultInboundAction).ToLower()
+      defaultOutboundAction = ([string]$item.DefaultOutboundAction).ToLower()
+      logBlocked = [bool]$item.LogBlocked
+      logAllowed = [bool]$item.LogAllowed
+      logFileName = if ($item.LogFileName) { [string]$item.LogFileName } else { $null }
+      logMaxSizeKilobytes = if ($null -ne $item.LogMaxSizeKilobytes) { [int]$item.LogMaxSizeKilobytes } else { $null }
+    }
+  }
+
+  function ConvertTo-WindowsNetworkProfileState($profile) {
+    $raw = ''
+    try { $raw = [string]$profile.NetworkCategory } catch { $raw = '' }
+    $category = switch ($raw) {
+      'DomainAuthenticated' { 'domain' }
+      'Private' { 'private' }
+      'Public' { 'public' }
+      default { 'unknown' }
+    }
+    [pscustomobject]@{
+      interfaceIndex = [int]$profile.InterfaceIndex
+      name = [string]$profile.Name
+      interfaceAlias = [string]$profile.InterfaceAlias
+      networkCategory = $category
+      ipv4Connectivity = if ($profile.IPv4Connectivity) { [string]$profile.IPv4Connectivity } else { $null }
+      ipv6Connectivity = if ($profile.IPv6Connectivity) { [string]$profile.IPv6Connectivity } else { $null }
+    }
   }
 
   function Get-AllowedRegistrySetting($setting) {
@@ -1183,6 +1235,67 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       }
     })
     [pscustomobject]@{ supported = $true; profiles = @($profiles); rules = @($rules); truncated = $truncated }
+  } elseif ($mode -eq 'windowsFirewallProfiles') {
+    $profiles = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
+      $profileKey = switch ([string]$_.Name) {
+        'Domain' { 'domain' }
+        'Private' { 'private' }
+        'Public' { 'public' }
+        default { ([string]$_.Name).ToLower() }
+      }
+      ConvertTo-WindowsFirewallProfileState $profileKey $_
+    })
+    [pscustomobject]@{ supported = $true; profiles = @($profiles) }
+  } elseif ($mode -eq 'windowsFirewallProfileState') {
+    $profile = [string]$req.profile
+    ConvertTo-WindowsFirewallProfileState $profile (Get-WindowsFirewallProfile $profile)
+  } elseif ($mode -eq 'setWindowsFirewallProfileEnabled') {
+    $profile = [string]$req.profile
+    $enabled = [bool]$req.enabled
+    $item = Get-WindowsFirewallProfile $profile
+    Set-NetFirewallProfile -Name $item.Name -Enabled $(if ($enabled) { 'True' } else { 'False' }) -ErrorAction Stop
+    ConvertTo-WindowsFirewallProfileState $profile (Get-WindowsFirewallProfile $profile)
+  } elseif ($mode -eq 'setWindowsFirewallProfileDefaults') {
+    $profile = [string]$req.profile
+    $inbound = [string]$req.defaultInboundAction
+    $outbound = [string]$req.defaultOutboundAction
+    if (@('allow', 'block') -notcontains $inbound) { throw 'Acción entrante de firewall no válida' }
+    if (@('allow', 'block') -notcontains $outbound) { throw 'Acción saliente de firewall no válida' }
+    $item = Get-WindowsFirewallProfile $profile
+    Set-NetFirewallProfile -Name $item.Name -DefaultInboundAction $(if ($inbound -eq 'allow') { 'Allow' } else { 'Block' }) -DefaultOutboundAction $(if ($outbound -eq 'allow') { 'Allow' } else { 'Block' }) -ErrorAction Stop
+    ConvertTo-WindowsFirewallProfileState $profile (Get-WindowsFirewallProfile $profile)
+  } elseif ($mode -eq 'setWindowsFirewallProfileLogging') {
+    $profile = [string]$req.profile
+    $logBlocked = [bool]$req.logBlocked
+    $logAllowed = [bool]$req.logAllowed
+    $maxKb = [int]$req.logMaxSizeKilobytes
+    if ($maxKb -lt 1 -or $maxKb -gt 32767) { throw 'Tamaño de log de firewall no válido' }
+    $item = Get-WindowsFirewallProfile $profile
+    Set-NetFirewallProfile -Name $item.Name -LogBlocked $(if ($logBlocked) { 'True' } else { 'False' }) -LogAllowed $(if ($logAllowed) { 'True' } else { 'False' }) -LogMaxSizeKilobytes $maxKb -ErrorAction Stop
+    ConvertTo-WindowsFirewallProfileState $profile (Get-WindowsFirewallProfile $profile)
+  } elseif ($mode -eq 'windowsNetworkProfiles') {
+    $profiles = @(Get-NetConnectionProfile -ErrorAction Stop | Sort-Object InterfaceIndex | Select-Object -First 50 | ForEach-Object {
+      ConvertTo-WindowsNetworkProfileState $_
+    })
+    [pscustomobject]@{ supported = $true; profiles = @($profiles) }
+  } elseif ($mode -eq 'windowsNetworkProfileState') {
+    $interfaceIndex = [int]$req.interfaceIndex
+    $profile = Get-NetConnectionProfile -InterfaceIndex $interfaceIndex -ErrorAction Stop | Select-Object -First 1
+    if ($null -eq $profile) { throw 'Perfil de red no encontrado' }
+    $state = ConvertTo-WindowsNetworkProfileState $profile
+    [pscustomobject]@{ interfaceIndex = $state.interfaceIndex; name = $state.name; interfaceAlias = $state.interfaceAlias; networkCategory = $state.networkCategory }
+  } elseif ($mode -eq 'setWindowsNetworkProfileCategory') {
+    $interfaceIndex = [int]$req.interfaceIndex
+    $category = [string]$req.category
+    if (@('private', 'public') -notcontains $category) { throw 'Categoría de red no válida' }
+    $profile = Get-NetConnectionProfile -InterfaceIndex $interfaceIndex -ErrorAction Stop | Select-Object -First 1
+    if ($null -eq $profile) { throw 'Perfil de red no encontrado' }
+    $target = if ($category -eq 'private') { 'Private' } else { 'Public' }
+    Set-NetConnectionProfile -InterfaceIndex $interfaceIndex -NetworkCategory $target -ErrorAction Stop
+    $verify = Get-NetConnectionProfile -InterfaceIndex $interfaceIndex -ErrorAction Stop | Select-Object -First 1
+    if ($null -eq $verify) { throw 'No se pudo verificar el perfil de red' }
+    $state = ConvertTo-WindowsNetworkProfileState $verify
+    [pscustomobject]@{ interfaceIndex = $state.interfaceIndex; name = $state.name; interfaceAlias = $state.interfaceAlias; networkCategory = $state.networkCategory }
   } elseif ($mode -eq 'windowsVss') {
     $vssAvailable = $true
     $shadowCopies = @()
@@ -2061,6 +2174,151 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       rules,
       truncated: result.truncated === true || String(result.truncated).toLowerCase() === "true",
     };
+  }
+
+  private validateFirewallProfile(profile: string): asserts profile is WindowsFirewallProfileName {
+    if (profile !== "domain" && profile !== "private" && profile !== "public") throw new Error("El perfil de firewall no es válido");
+  }
+
+  private normalizeFirewallProfileState(profile: WindowsFirewallProfileName, result: Record<string, unknown>): WindowsFirewallProfileState {
+    const action = (value: unknown, fallback: "allow" | "block"): "allow" | "block" => {
+      const text = String(value ?? "").toLowerCase();
+      return text === "allow" || text === "block" ? text : fallback;
+    };
+    const readBool = (value: unknown): boolean => value === true || String(value).toLowerCase() === "true";
+    const maxKb = Number(result.logMaxSizeKilobytes);
+    return {
+      profile,
+      enabled: readBool(result.enabled),
+      defaultInboundAction: action(result.defaultInboundAction, "block"),
+      defaultOutboundAction: action(result.defaultOutboundAction, "allow"),
+      logBlocked: readBool(result.logBlocked),
+      logAllowed: readBool(result.logAllowed),
+      logFileName: result.logFileName === null || result.logFileName === undefined || result.logFileName === ""
+        ? null
+        : String(result.logFileName).slice(0, 300),
+      logMaxSizeKilobytes: Number.isFinite(maxKb) && maxKb >= 0 ? Math.round(maxKb) : null,
+    };
+  }
+
+  async listWindowsFirewallProfiles(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallProfileState[]> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsFirewallProfiles"), {});
+    const profiles: WindowsFirewallProfileState[] = [];
+    for (const item of (Array.isArray(result.profiles) ? result.profiles : []).slice(0, 10)) {
+      const entry = asObject<Record<string, unknown>>(item, {});
+      const name = String(entry.profile ?? entry.name ?? "").toLowerCase();
+      if (name !== "domain" && name !== "private" && name !== "public") continue;
+      profiles.push(this.normalizeFirewallProfileState(name, entry));
+    }
+    return profiles;
+  }
+
+  async getWindowsFirewallProfileState(server: ServerRecord, credentials: ServerCredentials, profile: WindowsFirewallProfileName): Promise<WindowsFirewallProfileState> {
+    this.validateFirewallProfile(profile);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsFirewallProfileState", { profile }), {});
+    return this.normalizeFirewallProfileState(profile, result);
+  }
+
+  async setWindowsFirewallProfileEnabled(server: ServerRecord, credentials: ServerCredentials, profile: WindowsFirewallProfileName, enabled: boolean): Promise<WindowsFirewallProfileState> {
+    this.validateFirewallProfile(profile);
+    if (typeof enabled !== "boolean") throw new Error("El estado del perfil de firewall no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsFirewallProfileEnabled", { profile, enabled }), {});
+    return this.normalizeFirewallProfileState(profile, result);
+  }
+
+  async setWindowsFirewallProfileDefaults(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    profile: WindowsFirewallProfileName,
+    defaults: { defaultInboundAction: "allow" | "block"; defaultOutboundAction: "allow" | "block" },
+  ): Promise<WindowsFirewallProfileState> {
+    this.validateFirewallProfile(profile);
+    if (defaults.defaultInboundAction !== "allow" && defaults.defaultInboundAction !== "block") throw new Error("La acción entrante del perfil de firewall no es válida");
+    if (defaults.defaultOutboundAction !== "allow" && defaults.defaultOutboundAction !== "block") throw new Error("La acción saliente del perfil de firewall no es válida");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsFirewallProfileDefaults", {
+      profile,
+      defaultInboundAction: defaults.defaultInboundAction,
+      defaultOutboundAction: defaults.defaultOutboundAction,
+    }), {});
+    return this.normalizeFirewallProfileState(profile, result);
+  }
+
+  async setWindowsFirewallProfileLogging(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    profile: WindowsFirewallProfileName,
+    logging: { logBlocked: boolean; logAllowed: boolean; logMaxSizeKilobytes: number },
+  ): Promise<WindowsFirewallProfileState> {
+    this.validateFirewallProfile(profile);
+    if (typeof logging.logBlocked !== "boolean" || typeof logging.logAllowed !== "boolean") throw new Error("La configuración de logging del perfil de firewall no es válida");
+    if (!Number.isInteger(logging.logMaxSizeKilobytes) || logging.logMaxSizeKilobytes < 1 || logging.logMaxSizeKilobytes > 32767) {
+      throw new Error("El tamaño del log de firewall debe estar entre 1 y 32767 KB");
+    }
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsFirewallProfileLogging", {
+      profile,
+      logBlocked: logging.logBlocked,
+      logAllowed: logging.logAllowed,
+      logMaxSizeKilobytes: logging.logMaxSizeKilobytes,
+    }), {});
+    return this.normalizeFirewallProfileState(profile, result);
+  }
+
+  private validateNetworkInterfaceIndex(interfaceIndex: number): void {
+    if (!Number.isInteger(interfaceIndex) || interfaceIndex < 1 || interfaceIndex > 9999) {
+      throw new Error("El índice de interfaz de red no es válido");
+    }
+  }
+
+  private normalizeNetworkProfileCategory(value: unknown): WindowsNetworkProfileCategory {
+    const text = String(value ?? "").toLowerCase();
+    if (text === "domain" || text === "domainauthenticated") return "domain";
+    if (text === "private") return "private";
+    if (text === "public") return "public";
+    return "unknown";
+  }
+
+  private normalizeNetworkProfileState(result: Record<string, unknown>, interfaceIndex: number): WindowsNetworkProfileState {
+    const index = Number(result.interfaceIndex);
+    return {
+      interfaceIndex: Number.isInteger(index) && index > 0 ? index : interfaceIndex,
+      name: String(result.name ?? "").slice(0, 200),
+      interfaceAlias: String(result.interfaceAlias ?? "").slice(0, 200),
+      networkCategory: this.normalizeNetworkProfileCategory(result.networkCategory),
+    };
+  }
+
+  async getWindowsNetworkProfiles(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsNetworkProfiles"), {});
+    const profiles: WindowsNetworkProfileInfo[] = (Array.isArray(result.profiles) ? result.profiles : []).slice(0, 50).map((item) => {
+      const entry = asObject<Record<string, unknown>>(item, {});
+      const state = this.normalizeNetworkProfileState(entry, 0);
+      const toText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, 64);
+      return {
+        interfaceIndex: state.interfaceIndex,
+        name: state.name,
+        interfaceAlias: state.interfaceAlias,
+        networkCategory: state.networkCategory,
+        ipv4Connectivity: toText(entry.ipv4Connectivity),
+        ipv6Connectivity: toText(entry.ipv6Connectivity),
+      };
+    }).filter((profile) => profile.interfaceIndex > 0 && profile.name.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      profiles,
+    };
+  }
+
+  async getWindowsNetworkProfileState(server: ServerRecord, credentials: ServerCredentials, interfaceIndex: number): Promise<WindowsNetworkProfileState> {
+    this.validateNetworkInterfaceIndex(interfaceIndex);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsNetworkProfileState", { interfaceIndex }), {});
+    return this.normalizeNetworkProfileState(result, interfaceIndex);
+  }
+
+  async setWindowsNetworkProfileCategory(server: ServerRecord, credentials: ServerCredentials, interfaceIndex: number, category: "private" | "public"): Promise<WindowsNetworkProfileState> {
+    this.validateNetworkInterfaceIndex(interfaceIndex);
+    if (category !== "private" && category !== "public") throw new Error("La categoría del perfil de red no es válida");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsNetworkProfileCategory", { interfaceIndex, category }), {});
+    return this.normalizeNetworkProfileState(result, interfaceIndex);
   }
 
   async getWindowsVssInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory> {

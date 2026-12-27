@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FirewallRuleSnapshot } from "../../interfaces/server-connector.js";
+import type { FirewallRuleSnapshot, WindowsFirewallProfileName } from "../../interfaces/server-connector.js";
 import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
@@ -38,6 +38,31 @@ const firewallRuleCreateSchema = z.object({
     }
   }
 });
+
+const windowsFirewallProfileSchema = z.enum(["domain", "private", "public"], { message: "El perfil debe ser domain, private o public." });
+const firewallProfileEnabledSchema = z.object({
+  profile: windowsFirewallProfileSchema,
+  enabled: z.boolean(),
+}).strict();
+const firewallProfileDefaultsSchema = z.object({
+  profile: windowsFirewallProfileSchema,
+  defaultInboundAction: z.enum(["allow", "block"], { message: "La acción entrante debe ser allow o block." }).optional(),
+  defaultOutboundAction: z.enum(["allow", "block"], { message: "La acción saliente debe ser allow o block." }).optional(),
+}).strict().refine((value) => value.defaultInboundAction !== undefined || value.defaultOutboundAction !== undefined, {
+  message: "Indica al menos una acción por defecto a modificar (defaultInboundAction o defaultOutboundAction).",
+});
+const firewallProfileLoggingSchema = z.object({
+  profile: windowsFirewallProfileSchema,
+  logBlocked: z.boolean().optional(),
+  logAllowed: z.boolean().optional(),
+  logMaxSizeKilobytes: z.number().int("El tamaño del log debe ser un entero.").min(1, "El tamaño del log debe estar entre 1 y 32767 KB.").max(32767, "El tamaño del log debe estar entre 1 y 32767 KB.").optional(),
+}).strict().refine((value) => value.logBlocked !== undefined || value.logAllowed !== undefined || value.logMaxSizeKilobytes !== undefined, {
+  message: "Indica al menos una opción de logging a modificar.",
+});
+const networkProfileCategorySchema = z.object({
+  interfaceIndex: z.number().int("El índice de interfaz debe ser un entero.").min(1, "El índice de interfaz debe estar entre 1 y 9999.").max(9999, "El índice de interfaz debe estar entre 1 y 9999."),
+  category: z.enum(["private", "public"], { message: "La categoría debe ser private o public." }),
+}).strict();
 
 function criticalFirewallPorts(serverPort: number): number[] {
   return [...new Set([serverPort, 3389, 5985, 5986])];
@@ -279,6 +304,172 @@ export const windowsFirewallOperations = [
         ...(params.localPort !== undefined ? { localPort: String(params.localPort) } : {}),
         profile: String(params.profile) as "any" | "domain" | "private" | "public",
       });
+    },
+  }),
+  defineOperation({
+    id: "windows.firewall.profile.set_enabled",
+    version: 1,
+    title: "Habilitar o deshabilitar perfil de firewall",
+    description: "Cambia el estado habilitado (Enabled) de un perfil de Windows Firewall (Domain/Private/Public) con verificación y rollback. Bloquea deshabilitar el último perfil habilitado. Requiere aprobación de otra persona.",
+    os: "windows",
+    connector: "winrm",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: firewallProfileEnabledSchema,
+    summarize: (params: { profile: string; enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} perfil de firewall "${params.profile}"`,
+    connectorCapability: "windows.firewall",
+    async readState({ connector, server, credentials, params }) {
+      const profile = String(params.profile) as WindowsFirewallProfileName;
+      const profiles = await connector.listWindowsFirewallProfiles(server, credentials);
+      const current = profiles.find((item) => item.profile === profile);
+      if (!current) throw new Error(`No se encontró el perfil de firewall "${profile}"`);
+      const otherEnabledCount = profiles.filter((item) => item.profile !== profile && item.enabled).length;
+      return { value: current.enabled, target: `firewall_profile:${profile}`, snapshot: { profile: current, otherEnabledCount } };
+    },
+    requestedValue: (params) => Boolean(params.enabled),
+    validateState(state, { params }) {
+      if (params.enabled === false) {
+        const snapshot = state.snapshot as { otherEnabledCount?: number } | undefined;
+        if ((snapshot?.otherEnabledCount ?? 0) === 0) {
+          failPrecondition("No se puede deshabilitar el último perfil de firewall habilitado");
+        }
+      }
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      await connector.setWindowsFirewallProfileEnabled(server, credentials, String(params.profile) as WindowsFirewallProfileName, value === true);
+    },
+  }),
+  defineOperation({
+    id: "windows.firewall.profile.set_defaults",
+    version: 1,
+    title: "Modificar acciones por defecto de perfil de firewall",
+    description: "Cambia las acciones por defecto de entrada/salida (DefaultInboundAction/DefaultOutboundAction) de un perfil de Windows Firewall con snapshot y rollback. No permite abrir todo el tráfico entrante por defecto. Requiere aprobación de otra persona.",
+    os: "windows",
+    connector: "winrm",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: firewallProfileDefaultsSchema,
+    summarize: (params: { profile: string; defaultInboundAction?: string; defaultOutboundAction?: string }) => `Modificar acciones por defecto del perfil "${params.profile}"${params.defaultInboundAction ? ` entrada=${params.defaultInboundAction}` : ""}${params.defaultOutboundAction ? ` salida=${params.defaultOutboundAction}` : ""}`,
+    connectorCapability: "windows.firewall",
+    async readState({ connector, server, credentials, params }) {
+      const profile = String(params.profile) as WindowsFirewallProfileName;
+      const state = await connector.getWindowsFirewallProfileState(server, credentials, profile);
+      return { value: `${state.defaultInboundAction}|${state.defaultOutboundAction}`, target: `firewall_profile:${profile}`, snapshot: state };
+    },
+    requestedValue(params, currentValue) {
+      const [currentInbound, currentOutbound] = String(currentValue ?? "block|allow").split("|");
+      const inbound = params.defaultInboundAction !== undefined ? String(params.defaultInboundAction) : currentInbound;
+      const outbound = params.defaultOutboundAction !== undefined ? String(params.defaultOutboundAction) : currentOutbound;
+      return `${inbound}|${outbound}`;
+    },
+    validateState(_state, { params }) {
+      if (params.defaultInboundAction === "allow") {
+        failPrecondition("No se permite abrir por defecto todo el tráfico entrante; crea reglas específicas");
+      }
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      const [inbound, outbound] = String(value).split("|");
+      if ((inbound !== "allow" && inbound !== "block") || (outbound !== "allow" && outbound !== "block")) {
+        throw new Error("Las acciones por defecto del perfil de firewall no son válidas");
+      }
+      await connector.setWindowsFirewallProfileDefaults(server, credentials, String(params.profile) as WindowsFirewallProfileName, {
+        defaultInboundAction: inbound,
+        defaultOutboundAction: outbound,
+      });
+    },
+  }),
+  defineOperation({
+    id: "windows.firewall.profile.set_logging",
+    version: 1,
+    title: "Configurar logging de perfil de firewall",
+    description: "Configura el registro de bloqueos/permitidos y tamaño máximo del log de un perfil de Windows Firewall con snapshot y rollback. Requiere aprobación de otra persona.",
+    os: "windows",
+    connector: "winrm",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 2,
+    supportsRollback: true,
+    schema: firewallProfileLoggingSchema,
+    summarize: (params: { profile: string; logBlocked?: boolean; logAllowed?: boolean; logMaxSizeKilobytes?: number }) => `Configurar logging del perfil de firewall "${params.profile}"${params.logBlocked !== undefined ? ` logBlocked=${String(params.logBlocked)}` : ""}${params.logAllowed !== undefined ? ` logAllowed=${String(params.logAllowed)}` : ""}${params.logMaxSizeKilobytes !== undefined ? ` tamaño=${params.logMaxSizeKilobytes}KB` : ""}`,
+    connectorCapability: "windows.firewall",
+    async readState({ connector, server, credentials, params }) {
+      const profile = String(params.profile) as WindowsFirewallProfileName;
+      const state = await connector.getWindowsFirewallProfileState(server, credentials, profile);
+      return {
+        value: `${state.logBlocked}|${state.logAllowed}|${state.logMaxSizeKilobytes ?? 4096}`,
+        target: `firewall_profile:${profile}`,
+        snapshot: state,
+      };
+    },
+    requestedValue(params, currentValue) {
+      const [currentBlocked, currentAllowed, currentMax] = String(currentValue ?? "true|false|4096").split("|");
+      const blocked = params.logBlocked !== undefined ? String(Boolean(params.logBlocked)) : currentBlocked;
+      const allowed = params.logAllowed !== undefined ? String(Boolean(params.logAllowed)) : currentAllowed;
+      const maxKb = params.logMaxSizeKilobytes !== undefined
+        ? String(params.logMaxSizeKilobytes)
+        : (currentMax && currentMax !== "null" ? currentMax : "4096");
+      return `${blocked}|${allowed}|${maxKb}`;
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      const [blocked, allowed, maxKb] = String(value).split("|");
+      const maxSize = Number(maxKb);
+      if ((blocked !== "true" && blocked !== "false") || (allowed !== "true" && allowed !== "false") || !Number.isInteger(maxSize) || maxSize < 1 || maxSize > 32767) {
+        throw new Error("La configuración de logging del perfil de firewall no es válida");
+      }
+      await connector.setWindowsFirewallProfileLogging(server, credentials, String(params.profile) as WindowsFirewallProfileName, {
+        logBlocked: blocked === "true",
+        logAllowed: allowed === "true",
+        logMaxSizeKilobytes: maxSize,
+      });
+    },
+  }),
+  defineOperation({
+    id: "windows.network_profile.set_category",
+    version: 1,
+    title: "Cambiar categoría de perfil de red",
+    description: "Cambia la categoría (Private/Public) del perfil de conexión de red de una interfaz, con snapshot y rollback. No permite modificar perfiles de dominio. Requiere aprobación de otra persona.",
+    os: "windows",
+    connector: "winrm",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: networkProfileCategorySchema,
+    summarize: (params: { interfaceIndex: number; category: string }) => `Cambiar interfaz ${params.interfaceIndex} a categoría de red "${params.category}"`,
+    connectorCapability: "windows.firewall",
+    async readState({ connector, server, credentials, params }) {
+      const interfaceIndex = Number(params.interfaceIndex);
+      const state = await connector.getWindowsNetworkProfileState(server, credentials, interfaceIndex);
+      return { value: state.networkCategory, target: `network_profile:${interfaceIndex}`, snapshot: state };
+    },
+    requestedValue: (params) => String(params.category),
+    validateState(state) {
+      if (state.value === "domain") failPrecondition("No se puede cambiar la categoría de un perfil de red de dominio");
+      if (state.value === "unknown") failPrecondition("No se pudo determinar la categoría actual del perfil de red");
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      if (value !== "private" && value !== "public") throw new Error("La categoría del perfil de red no es válida");
+      await connector.setWindowsNetworkProfileCategory(server, credentials, Number(params.interfaceIndex), value);
     },
   }),
 ];

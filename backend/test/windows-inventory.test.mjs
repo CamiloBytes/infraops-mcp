@@ -112,6 +112,19 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         }],
       };
     }
+    if (mode === "windowsNetworkProfiles") {
+      return {
+        supported: true,
+        profiles: [{
+          interfaceIndex: 1,
+          name: "Ethernet",
+          interfaceAlias: "Ethernet0",
+          networkCategory: "domain",
+          ipv4Connectivity: "Internet",
+          ipv6Connectivity: "NoTraffic",
+        }],
+      };
+    }
     if (mode === "windowsSessions") {
       return {
         supported: true,
@@ -214,7 +227,19 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
       startTime: "2026-12-27T08:30:00.000Z",
     }],
   });
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions"]);
+  const networkProfiles = await service.windowsNetworkProfiles(admin, windows.id);
+  assert.deepEqual(networkProfiles, {
+    supported: true,
+    profiles: [{
+      interfaceIndex: 1,
+      name: "Ethernet",
+      interfaceAlias: "Ethernet0",
+      networkCategory: "domain",
+      ipv4Connectivity: "Internet",
+      ipv6Connectivity: "NoTraffic",
+    }],
+  });
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -235,6 +260,9 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const sessionsAudit = audits.find((event) => event.details.operation === "windows.sessions");
   assert.equal(sessionsAudit.eventType, "server.inventory.operation");
   assert.equal(sessionsAudit.details.connector, "winrm");
+  const networkProfilesAudit = audits.find((event) => event.details.operation === "windows.network_profiles");
+  assert.equal(networkProfilesAudit.eventType, "server.inventory.operation");
+  assert.equal(networkProfilesAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
@@ -242,10 +270,12 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   assert.deepEqual(await service.windowsFirewallPolicy(admin, linux.id), { supported: false, profiles: [], rules: [], truncated: false });
   assert.deepEqual(await service.windowsVss(admin, linux.id), { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] });
   assert.deepEqual(await service.windowsSessions(admin, linux.id), { supported: false, sessions: [] });
+  assert.deepEqual(await service.windowsNetworkProfiles(admin, linux.id), { supported: false, profiles: [] });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.firewall_policy" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.vss" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.sessions" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.network_profiles" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });

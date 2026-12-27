@@ -19,7 +19,7 @@ const expectedNames = [
   "servers.list_shares", "servers.create_folder", "servers.create_shared_folder", "servers.set_permissions",
   "servers.list_certificates", "servers.list_packages", "servers.pending_updates",
   "servers.list_firewall_rules", "servers.list_scheduled_tasks", "servers.iis_inventory",
-  "servers.windows_details", "servers.windows_features", "servers.windows_volumes", "servers.windows_hotfixes", "servers.windows_firewall_policy", "servers.windows_vss", "servers.windows_sessions", "servers.reboot_required", "servers.time_sync", "servers.list_connections",
+  "servers.windows_details", "servers.windows_features", "servers.windows_volumes", "servers.windows_hotfixes", "servers.windows_firewall_policy", "servers.windows_vss", "servers.windows_sessions", "servers.windows_network_profiles", "servers.reboot_required", "servers.time_sync", "servers.list_connections",
   "audit.search", "infra.overview",
   "operations.catalog", "operations.list", "operations.request", "operations.cancel", "operations.retry",
 ];
