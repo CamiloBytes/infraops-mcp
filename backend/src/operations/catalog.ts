@@ -1,6 +1,16 @@
 import { z } from "zod";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
+const protectedWindowsServices = new Set([
+  "lsass", "csrss", "smss", "wininit", "winlogon", "services", "dcomlaunch", "rpcss", "samss", "lsm", "winmgmt", "eventlog", "schedule", "system",
+]);
+export function isProtectedWindowsService(name: string): boolean {
+  return protectedWindowsServices.has(name.trim().toLowerCase());
+}
+const windowsServiceNameSchema = z.string().trim().min(1, "Indica el nombre del servicio de Windows.").max(200)
+  .regex(/^[A-Za-z0-9_.@$() -]+$/, "El nombre del servicio contiene caracteres no permitidos.")
+  .refine(noWildcards, "El nombre del servicio no puede contener comodines ni caracteres de control.")
+  .refine((value) => !isProtectedWindowsService(value), "No se puede operar sobre un servicio crítico del sistema.");
 
 const firewallRuleSchema = z.object({
   ruleName: z.string().trim().min(1, "Indica el nombre de la regla de firewall.").max(200).refine(noWildcards, "El nombre de la regla no puede contener comodines ni caracteres de control."),
@@ -11,6 +21,16 @@ const scheduledTaskSchema = z.object({
   taskName: z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200).refine(noWildcards, "El nombre de la tarea no puede contener comodines ni caracteres de control."),
   taskPath: z.string().trim().min(1).max(260).refine((value) => value.startsWith("\\") && value.endsWith("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f*?]/.test(value), "La ruta de la tarea debe ser absoluta y terminar en \\."),
   enabled: z.boolean(),
+}).strict();
+
+const windowsServiceControlSchema = z.object({
+  serviceName: windowsServiceNameSchema,
+  action: z.enum(["start", "stop", "restart"], { message: "La acción debe ser start, stop o restart." }),
+}).strict();
+
+const windowsServiceStartModeSchema = z.object({
+  serviceName: windowsServiceNameSchema,
+  startupType: z.enum(["automatic", "manual", "disabled"], { message: "El tipo de inicio debe ser automatic, manual o disabled." }),
 }).strict();
 
 const sysctlAllowlist = {
@@ -56,6 +76,7 @@ export const operationCatalog = [
     risk: "change_reversible" as const,
     requiresApproval: true,
     supportsDryRun: true,
+    timeoutMs: 30_000,
     schema: firewallRuleSchema,
     summarize: (params: { ruleName: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} regla de firewall "${params.ruleName}"`,
   },
@@ -71,8 +92,41 @@ export const operationCatalog = [
     risk: "change_reversible" as const,
     requiresApproval: true,
     supportsDryRun: true,
+    timeoutMs: 30_000,
     schema: scheduledTaskSchema,
     summarize: (params: { taskName: string; taskPath: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} tarea "${params.taskPath}${params.taskName}"`,
+  },
+  {
+    id: "windows.service.control",
+    version: 1,
+    title: "Iniciar, detener o reiniciar servicio de Windows",
+    description: "Ejecuta Start-Service/Stop-Service/Restart-Service sobre un servicio existente, verifica el estado posterior y revierte si falla. Bloquea servicios críticos del sistema. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 45_000,
+    schema: windowsServiceControlSchema,
+    summarize: (params: { serviceName: string; action: string }) => `Ejecutar ${params.action} sobre servicio "${params.serviceName}"`,
+  },
+  {
+    id: "windows.service.set_start_mode",
+    version: 1,
+    title: "Cambiar modo de inicio de servicio de Windows",
+    description: "Cambia el tipo de inicio de un servicio existente (automático, manual o deshabilitado) mediante Set-Service, con verificación y rollback. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    schema: windowsServiceStartModeSchema,
+    summarize: (params: { serviceName: string; startupType: string }) => `Cambiar inicio de servicio "${params.serviceName}" a ${params.startupType}`,
   },
   {
     id: "linux.sysctl.set",
@@ -86,6 +140,7 @@ export const operationCatalog = [
     risk: "change_reversible" as const,
     requiresApproval: true,
     supportsDryRun: true,
+    timeoutMs: 30_000,
     schema: sysctlSchema,
     summarize: (params: { key: string; value: string }) => `Cambiar ${params.key} a ${params.value}`,
   },
@@ -101,6 +156,7 @@ export const operationCatalog = [
     risk: "change_reversible" as const,
     requiresApproval: true,
     supportsDryRun: true,
+    timeoutMs: 30_000,
     schema: systemdUnitSchema,
     summarize: (params: { unitName: string; enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} unidad ${params.unitName}`,
   },
@@ -116,6 +172,7 @@ export const operationCatalog = [
     risk: "change_reversible" as const,
     requiresApproval: true,
     supportsDryRun: true,
+    timeoutMs: 45_000,
     schema: systemdActiveSchema,
     summarize: (params: { unitName: string; action: string }) => `Ejecutar systemctl ${params.action} sobre ${params.unitName}`,
   },

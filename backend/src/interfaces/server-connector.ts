@@ -397,7 +397,19 @@ export interface SystemdUnitActiveState {
   active: boolean;
 }
 
+export interface WindowsServiceState {
+  serviceName: string;
+  status: string;
+  startMode: string;
+}
+
+export type WindowsServiceAction = "start" | "stop" | "restart";
+export type WindowsServiceStartupType = "automatic" | "manual" | "disabled";
+
 export interface ServerOperationConnector {
+  getWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string): Promise<WindowsServiceState>;
+  setWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: WindowsServiceAction): Promise<WindowsServiceState>;
+  setWindowsServiceStartupType?(server: ServerRecord, credentials: ServerCredentials, serviceName: string, startupType: WindowsServiceStartupType): Promise<WindowsServiceState>;
   getFirewallRuleState?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
   setFirewallRuleEnabled?(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
   getScheduledTaskState?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;

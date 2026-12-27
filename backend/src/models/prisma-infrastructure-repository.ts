@@ -373,13 +373,22 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
 
   async decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">): Promise<OperationRequest | null> {
     return prisma.$transaction(async (transaction) => {
+      const target = await transaction.operationRequest.findUnique({
+        where: { id },
+        select: { serverId: true, status: true, requestedBy: true },
+      });
+      if (!target || target.status !== "pending" || target.requestedBy === actor.id) return null;
+      if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(target.serverId)) return null;
+      if (decision === "approved") {
+        await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`operation:${target.serverId}`}))`;
+        const active = await transaction.operationRequest.findFirst({
+          where: { serverId: target.serverId, status: "approved" },
+          select: { id: true },
+        });
+        if (active) return null;
+      }
       const result = await transaction.operationRequest.updateMany({
-        where: {
-          id,
-          status: "pending",
-          requestedBy: { not: actor.id },
-          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
-        },
+        where: { id, status: "pending", requestedBy: { not: actor.id } },
         data: { status: decision, approvedBy: actor.id, ...(decision === "rejected" ? { finishedAt: new Date(), result: "Rechazada" } : {}) },
       });
       if (!result.count) return null;

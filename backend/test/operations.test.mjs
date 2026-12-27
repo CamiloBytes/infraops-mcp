@@ -54,6 +54,7 @@ const linuxServer = {
 const servers = [windowsServer, linuxServer];
 const audits = [];
 const operations = new Map();
+let conflictNextApproval = false;
 
 function publicServer(server) {
   const { credentialCiphertext: _ciphertext, ...record } = server;
@@ -113,6 +114,7 @@ const repository = {
     const operation = operations.get(id);
     if (!operation || operation.status !== "pending" || operation.requestedBy === actor.id) return null;
     if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
+    if (conflictNextApproval && decision === "approved") return null;
     operation.status = decision;
     operation.approvedBy = actor.id;
     if (decision === "rejected") {
@@ -135,19 +137,43 @@ function makeConnector() {
   let failNextFirewallSet = false;
   let failNextSystemdSet = false;
   let failNextSystemdActiveSet = false;
+  let failNextServiceControl = false;
   let firewallEnabled = true;
   let sysctlValue = "60";
   let systemdState = "enabled";
   let systemdActive = true;
+  let windowsServiceStatus = "running";
+  let windowsServiceStartMode = "automatic";
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
     failNextSystemdSet(value) { failNextSystemdSet = value; },
     failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
+    failNextServiceControl(value) { failNextServiceControl = value; },
+    conflictNextApproval(value) { conflictNextApproval = value; },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
     async changeService() { return "ok"; },
+    async getWindowsServiceState(_server, _credentials, serviceName) {
+      calls.push(["getWindowsServiceState", serviceName]);
+      return { serviceName, status: windowsServiceStatus, startMode: windowsServiceStartMode };
+    },
+    async setWindowsServiceState(_server, _credentials, serviceName, action) {
+      calls.push(["setWindowsServiceState", serviceName, action]);
+      if (failNextServiceControl) {
+        failNextServiceControl = false;
+        throw new Error("fallo de servicio de prueba");
+      }
+      if (action === "stop") windowsServiceStatus = "stopped";
+      if (action === "start" || action === "restart") windowsServiceStatus = "running";
+      return { serviceName, status: windowsServiceStatus, startMode: windowsServiceStartMode };
+    },
+    async setWindowsServiceStartupType(_server, _credentials, serviceName, startupType) {
+      calls.push(["setWindowsServiceStartupType", serviceName, startupType]);
+      windowsServiceStartMode = startupType;
+      return { serviceName, status: windowsServiceStatus, startMode: windowsServiceStartMode };
+    },
     async getFirewallRuleState(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleState", ruleName]);
       return { name: ruleName, enabled: firewallEnabled, profile: "Any", direction: "Inbound", action: "Allow" };
@@ -244,8 +270,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 5);
-    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true));
+    assert.equal(catalog.json.operations.length, 7);
+    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.os === "windows"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.set_start_mode" && entry.connector === "winrm"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sysctl.set" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_enabled" && entry.connector === "ssh"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
@@ -333,6 +361,75 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedPayload.requested, true);
     assert.equal(connector.calls.filter((call) => call[0] === "setFirewallRuleEnabled" && call[2] === false).length, 2);
     assert.ok(audits.some((event) => event.eventType === "operation.failed"));
+
+    const protectedService = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.control", serverId: windowsServer.id, params: { serviceName: "lsass", action: "stop" } },
+    });
+    assert.equal(protectedService.status, 400);
+    const wildcardService = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler*", startupType: "manual" } },
+    });
+    assert.equal(wildcardService.status, 400);
+    const invalidServiceAction = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.control", serverId: windowsServer.id, params: { serviceName: "Spooler", action: "disable" } },
+    });
+    assert.equal(invalidServiceAction.status, 400);
+
+    const serviceStop = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.control", serverId: windowsServer.id, params: { serviceName: "Spooler", action: "stop" } },
+    });
+    assert.equal(serviceStop.status, 201);
+    assert.equal(JSON.parse(serviceStop.json.operation.planJson).before, "running");
+    assert.equal(JSON.parse(serviceStop.json.operation.planJson).requested, "stopped");
+    const serviceStopped = await request(`/api/operations/${serviceStop.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(serviceStopped.status, 200);
+    assert.equal(serviceStopped.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(serviceStopped.json.operation.result).observed, "stopped");
+
+    const serviceStartMode = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" } },
+    });
+    const startModeChanged = await request(`/api/operations/${serviceStartMode.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(startModeChanged.status, 200);
+    assert.equal(startModeChanged.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(startModeChanged.json.operation.result).observed, "manual");
+
+    const serviceRestart = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.control", serverId: windowsServer.id, params: { serviceName: "Spooler", action: "start" } },
+    });
+    const serviceStarted = await request(`/api/operations/${serviceRestart.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(serviceStarted.status, 200);
+    assert.equal(JSON.parse(serviceStarted.json.operation.result).observed, "running");
+
+    const failingService = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.control", serverId: windowsServer.id, params: { serviceName: "Spooler", action: "restart" } },
+    });
+    connector.failNextServiceControl(true);
+    const failedService = await request(`/api/operations/${failingService.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(failedService.status, 200);
+    assert.equal(failedService.json.operation.status, "failed");
+    assert.equal(JSON.parse(failedService.json.operation.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsServiceState" && call[1] === "Spooler" && call[2] === "start"));
+
+    const concurrentRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "automatic" } },
+    });
+    connector.conflictNextApproval(true);
+    const conflict = await request(`/api/operations/${concurrentRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(conflict.status, 400);
+    assert.match(conflict.json.error, /operación en ejecución/);
+    connector.conflictNextApproval(false);
+    const resolved = await request(`/api/operations/${concurrentRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(resolved.status, 200);
+    assert.equal(resolved.json.operation.status, "succeeded");
 
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -459,6 +556,30 @@ test("WinRM: operaciones de firewall y tarea programada normalizan respuestas y 
   assert.deepEqual(modes.map((entry) => entry.mode), ["firewallRuleState", "setFirewallRule", "scheduledTaskState", "setScheduledTask"]);
   await assert.rejects(() => connector.getFirewallRuleState(serverRecord, credentials, "Regla*"), /no es válido/);
   await assert.rejects(() => connector.getScheduledTaskState(serverRecord, credentials, "Tarea", "no-absoluta"), /no es válida/);
+});
+
+test("WinRM: operaciones de servicio normalizan estado y bloquean servicios críticos", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsServiceState") return { serviceName: "Spooler", status: "Running", startMode: "Auto" };
+    if (mode === "setWindowsServiceControl") return { serviceName: "Spooler", status: extra.action === "stop" ? "Stopped" : "Running", startMode: "Auto" };
+    if (mode === "setWindowsServiceStartupType") return { serviceName: "Spooler", status: "Running", startMode: "Manual" };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const initial = await connector.getWindowsServiceState(serverRecord, credentials, "Spooler");
+  assert.deepEqual(initial, { serviceName: "Spooler", status: "running", startMode: "automatic" });
+  const stopped = await connector.setWindowsServiceState(serverRecord, credentials, "Spooler", "stop");
+  assert.equal(stopped.status, "stopped");
+  const manual = await connector.setWindowsServiceStartupType(serverRecord, credentials, "Spooler", "manual");
+  assert.equal(manual.startMode, "manual");
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsServiceState", "setWindowsServiceControl", "setWindowsServiceStartupType"]);
+  await assert.rejects(() => connector.getWindowsServiceState(serverRecord, credentials, "lsass"), /no es válido/);
+  await assert.rejects(() => connector.setWindowsServiceState(serverRecord, credentials, "Spooler*", "stop"), /no es válido/);
+  await assert.rejects(() => connector.setWindowsServiceStartupType(serverRecord, credentials, "Spooler", "invalid"), /no es válido/);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

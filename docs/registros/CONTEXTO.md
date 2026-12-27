@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: servicios Windows, timeout y concurrencia (bloque 2C)
+
+### Objetivo
+
+Ampliar la cobertura Windows del motor de operaciones con control de servicios y modo de inicio, y endurecer la ejecución con timeout duro por operación y bloqueo de operaciones concurrentes por servidor.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operaciones `windows.service.control` y `windows.service.set_start_mode`, validación estricta del nombre, denylist de servicios críticos (exportada como `isProtectedWindowsService`) y `timeoutMs` en todas las operaciones.
+- `backend/src/interfaces/server-connector.ts`: tipos `WindowsServiceState`, `WindowsServiceAction`, `WindowsServiceStartupType` y métodos opcionales `getWindowsServiceState`, `setWindowsServiceState`, `setWindowsServiceStartupType`.
+- `backend/src/connectors/winrm-connector.ts`: modos WinRM `windowsServiceState`, `setWindowsServiceControl`, `setWindowsServiceStartupType`, normalización de estado/modo e invalidación de servicios críticos.
+- `backend/src/config.ts`: `operationTimeoutMs` configurable con `OPERATION_TIMEOUT_MS`.
+- `backend/src/services/infrastructure-service.ts`: preflight/ejecución/verificación/rollback de servicios Windows, timeout duro con `withTimeout` en preflight, ejecución, verificación y rollback, y mensaje de conflicto si el servidor ya tiene una operación activa.
+- `backend/src/models/prisma-infrastructure-repository.ts` y `backend/prisma/migrations/20261227020000_operation_concurrency/migration.sql`: advisory lock por servidor en la aprobación e índice único parcial para una sola operación `approved` por servidor.
+- `backend/test/operations.test.mjs` y `backend/test/operations-timeout.test.mjs`: cobertura de servicios Windows, protegidos, conflicto de concurrencia, timeout y rollback.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto (incluye `prisma generate`).
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs`: 5 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: aprobación de operaciones en panel y GraphQL (bloque 2B)
 
 ### Objetivo

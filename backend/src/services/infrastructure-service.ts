@@ -59,6 +59,17 @@ export class ValidationError extends Error {}
 export class MissingEntityError extends Error {}
 export class ConnectorError extends Error {}
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => { if (timer) clearTimeout(timer); resolve(value); },
+      (error) => { if (timer) clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
 const MAX_FILE_BYTES = 1024 * 1024;
 const allowedReadFileName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -1177,6 +1188,7 @@ export class InfrastructureService {
       risk: operation.risk,
       requiresApproval: operation.requiresApproval,
       supportsDryRun: operation.supportsDryRun,
+      timeoutMs: operation.timeoutMs,
       allowed: can(user, operation.permission),
     }));
   }
@@ -1203,7 +1215,12 @@ export class InfrastructureService {
     if (!this.connectors[server.connector]) throw new ConnectorError("La operación no está disponible para este servidor");
     const connector = this.connectors[server.connector] as unknown as Partial<ServerOperationConnector>;
     let supported = false;
-    if (operationId === "windows.firewall.rule.set_enabled") {
+    if (operationId.startsWith("windows.service.")) {
+      supported = typeof connector.getWindowsServiceState === "function"
+        && (operationId === "windows.service.control"
+          ? typeof connector.setWindowsServiceState === "function"
+          : typeof connector.setWindowsServiceStartupType === "function");
+    } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
       supported = typeof connector.getScheduledTaskState === "function" && typeof connector.setScheduledTaskEnabled === "function";
@@ -1221,10 +1238,30 @@ export class InfrastructureService {
   private operationRequestedValue(operationId: OperationId, params: Record<string, unknown>): string | boolean {
     if (operationId === "linux.sysctl.set") return String(params.value);
     if (operationId === "linux.systemd.unit.set_active") return String(params.action) !== "stop";
+    if (operationId === "windows.service.control") return String(params.action) === "stop" ? "stopped" : "running";
+    if (operationId === "windows.service.set_start_mode") return String(params.startupType);
     return Boolean(params.enabled);
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.service.control" || operationId === "windows.service.set_start_mode") {
+      const serviceName = String(params.serviceName);
+      if (typeof connector.getWindowsServiceState !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
+      const state = await connector.getWindowsServiceState(server, credentials, serviceName);
+      if (operationId === "windows.service.control") {
+        if (!["running", "stopped"].includes(state.status)) {
+          throw new Error(`El servicio ${serviceName} está en estado ${state.status} y no se puede operar de forma reversible`);
+        }
+        if (params.action === "restart" && state.status !== "running") {
+          throw new Error(`No se puede reiniciar el servicio ${serviceName} porque no está en ejecución`);
+        }
+        return { value: state.status as string | boolean, target: `service:${serviceName}` };
+      }
+      if (!["automatic", "manual", "disabled"].includes(state.startMode)) {
+        throw new Error(`El servicio ${serviceName} tiene un modo de inicio no reversible`);
+      }
+      return { value: state.startMode as string | boolean, target: `service:${serviceName}` };
+    }
     if (operationId === "windows.firewall.rule.set_enabled") {
       const ruleName = String(params.ruleName);
       if (typeof connector.getFirewallRuleState !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
@@ -1269,6 +1306,20 @@ export class InfrastructureService {
   }
 
   private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
+    if (operationId === "windows.service.control") {
+      if (typeof connector.setWindowsServiceState !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
+      const action = revert ? (value === "running" ? "start" : "stop") : String(params.action);
+      if (action !== "start" && action !== "stop" && action !== "restart") throw new ConnectorError("Acción de servicio no válida");
+      await connector.setWindowsServiceState(server, credentials, String(params.serviceName), action);
+      return;
+    }
+    if (operationId === "windows.service.set_start_mode") {
+      if (typeof connector.setWindowsServiceStartupType !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
+      const startupType = String(value);
+      if (startupType !== "automatic" && startupType !== "manual" && startupType !== "disabled") throw new ConnectorError("Tipo de inicio del servicio no válido");
+      await connector.setWindowsServiceStartupType(server, credentials, String(params.serviceName), startupType);
+      return;
+    }
     if (operationId === "windows.firewall.rule.set_enabled") {
       if (typeof connector.setFirewallRuleEnabled !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
       await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), value === true);
@@ -1312,9 +1363,14 @@ export class InfrastructureService {
     const params = parsed.data as Record<string, unknown>;
     const connector = this.operationConnector(server, definition.id);
     const credentials = this.credentials(server.credentialCiphertext);
+    const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
     let state: { value: string | boolean; target: string };
     try {
-      state = await this.readOperationState(connector, server, credentials, definition.id, params);
+      state = await withTimeout(
+        this.readOperationState(connector, server, credentials, definition.id, params),
+        timeoutMs,
+        "Tiempo de preparación de la operación agotado",
+      );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
@@ -1352,7 +1408,11 @@ export class InfrastructureService {
     if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
     const decided = await this.repository.decideOperation(id, { id: user.id, allowedServerIds: user.allowedServerIds }, "approved");
-    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
+    if (!decided) {
+      const latest = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
+      if (latest && latest.status === "pending") throw new ValidationError("El servidor ya tiene una operación en ejecución; espera a que termine.");
+      throw new MissingEntityError("La solicitud ya fue revisada");
+    }
     await this.repository.addAudit(user.id, "operation.approved", "operation", id, {
       operationId: decided.operationId,
       serverId: decided.serverId,
@@ -1416,15 +1476,28 @@ export class InfrastructureService {
     }
     const params = parsed.data as Record<string, unknown>;
     const requestedValue = this.operationRequestedValue(definition.id, params);
+    const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
     let previousValue: string | boolean | undefined;
     let target = "";
     let rollback: "not_needed" | "succeeded" | "failed" = "not_needed";
     try {
-      const before = await this.readOperationState(connector, server, credentials, definition.id, params);
+      const before = await withTimeout(
+        this.readOperationState(connector, server, credentials, definition.id, params),
+        timeoutMs,
+        "Tiempo de lectura del estado inicial agotado",
+      );
       previousValue = before.value;
       target = before.target;
-      await this.applyOperationState(connector, server, credentials, definition.id, params, requestedValue);
-      const after = await this.readOperationState(connector, server, credentials, definition.id, params);
+      await withTimeout(
+        this.applyOperationState(connector, server, credentials, definition.id, params, requestedValue),
+        timeoutMs,
+        "Tiempo de ejecución de la operación agotado",
+      );
+      const after = await withTimeout(
+        this.readOperationState(connector, server, credentials, definition.id, params),
+        timeoutMs,
+        "Tiempo de verificación de la operación agotado",
+      );
       target = after.target;
       if (after.value !== requestedValue) throw new Error("La verificación posterior no coincide con el estado solicitado");
       const result = {
@@ -1446,7 +1519,11 @@ export class InfrastructureService {
     } catch (error) {
       if (previousValue !== undefined) {
         try {
-          await this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true);
+          await withTimeout(
+            this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true),
+            timeoutMs,
+            "Tiempo de rollback de la operación agotado",
+          );
           rollback = "succeeded";
         } catch {
           rollback = "failed";

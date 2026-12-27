@@ -34,6 +34,7 @@ export const config = {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
   powershellBin: process.env.POWERSHELL_BIN?.trim() || (process.platform === "win32" ? "powershell.exe" : "pwsh"),
+  operationTimeoutMs: Math.max(1, Number(process.env.OPERATION_TIMEOUT_MS ?? 30_000) || 30_000),
   tlsCertFile: process.env.TLS_CERT_FILE?.trim() || runtimeConfig.tls.certFile || "",
   tlsKeyFile: process.env.TLS_KEY_FILE?.trim() || runtimeConfig.tls.keyFile || "",
 };

@@ -44,8 +44,12 @@ import type {
   SystemAccounts,
   SystemInfo,
   TimeSyncStatus,
+  WindowsServiceAction,
+  WindowsServiceStartupType,
+  WindowsServiceState,
 } from "../interfaces/server-connector.js";
 import { config } from "../config.js";
+import { isProtectedWindowsService } from "../operations/catalog.js";
 import {
   applyProcessQuery,
   normalizeDiskUsage,
@@ -85,7 +89,8 @@ export type WinRmMode =
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
-  | "firewallRuleState" | "setFirewallRule" | "scheduledTaskState" | "setScheduledTask";
+  | "firewallRuleState" | "setFirewallRule" | "scheduledTaskState" | "setScheduledTask"
+  | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -581,6 +586,31 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         pid = [int]$_.OwningProcess
       }
     })
+  } elseif ($mode -eq 'windowsServiceState') {
+    $serviceName = [string]$req.serviceName
+    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction Stop | Select-Object -First 1
+    if ($null -eq $service) { throw 'Servicio de Windows no encontrado' }
+    [pscustomobject]@{ serviceName = [string]$service.Name; status = [string]$service.State; startMode = [string]$service.StartMode }
+  } elseif ($mode -eq 'setWindowsServiceControl') {
+    $serviceName = [string]$req.serviceName
+    $action = [string]$req.action
+    $service = Get-Service -Name $serviceName -ErrorAction Stop
+    if ($action -eq 'start') { Start-Service -InputObject $service }
+    elseif ($action -eq 'stop') { Stop-Service -InputObject $service -Force }
+    elseif ($action -eq 'restart') { Restart-Service -InputObject $service -Force }
+    else { throw 'Acci��n de servicio no vǭlida' }
+    $verify = Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{ serviceName = [string]$verify.Name; status = [string]$verify.State; startMode = [string]$verify.StartMode }
+  } elseif ($mode -eq 'setWindowsServiceStartupType') {
+    $serviceName = [string]$req.serviceName
+    $startupType = [string]$req.startupType
+    if ($startupType -eq 'automatic') { $resolved = 'Automatic' }
+    elseif ($startupType -eq 'manual') { $resolved = 'Manual' }
+    elseif ($startupType -eq 'disabled') { $resolved = 'Disabled' }
+    else { throw 'Tipo de inicio no vǭlido' }
+    Set-Service -Name $serviceName -StartupType $resolved -ErrorAction Stop
+    $verify = Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{ serviceName = [string]$verify.Name; status = [string]$verify.State; startMode = [string]$verify.StartMode }
   } elseif ($mode -eq 'firewallRuleState') {
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
@@ -776,6 +806,39 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   private validateOperationName(value: string, label: string): void {
     if (!value || value.length > 200 || /[\u0000-\u001f\u007f*?]/.test(value)) throw new Error(`${label} no es válido`);
+  }
+
+  private validateWindowsServiceName(serviceName: string): void {
+    if (!/^[A-Za-z0-9_.@$() -]{1,200}$/.test(serviceName) || isProtectedWindowsService(serviceName)) {
+      throw new Error("El nombre del servicio de Windows no es válido");
+    }
+  }
+
+  private normalizeWindowsServiceState(result: Record<string, unknown>, serviceName: string): WindowsServiceState {
+    const status = String(result.status ?? "unknown").toLowerCase();
+    const rawMode = String(result.startMode ?? "unknown").toLowerCase();
+    const startMode = rawMode === "auto" ? "automatic" : rawMode;
+    return { serviceName: String(result.serviceName ?? serviceName), status, startMode };
+  }
+
+  async getWindowsServiceState(server: ServerRecord, credentials: ServerCredentials, serviceName: string): Promise<WindowsServiceState> {
+    this.validateWindowsServiceName(serviceName);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsServiceState", { serviceName }), {});
+    return this.normalizeWindowsServiceState(result, serviceName);
+  }
+
+  async setWindowsServiceState(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: WindowsServiceAction): Promise<WindowsServiceState> {
+    this.validateWindowsServiceName(serviceName);
+    if (!["start", "stop", "restart"].includes(action)) throw new Error("La acción del servicio no es válida");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsServiceControl", { serviceName, action }), {});
+    return this.normalizeWindowsServiceState(result, serviceName);
+  }
+
+  async setWindowsServiceStartupType(server: ServerRecord, credentials: ServerCredentials, serviceName: string, startupType: WindowsServiceStartupType): Promise<WindowsServiceState> {
+    this.validateWindowsServiceName(serviceName);
+    if (!["automatic", "manual", "disabled"].includes(startupType)) throw new Error("El tipo de inicio del servicio no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsServiceStartupType", { serviceName, startupType }), {});
+    return this.normalizeWindowsServiceState(result, serviceName);
   }
 
   async getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState> {
