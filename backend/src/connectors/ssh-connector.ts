@@ -21,6 +21,7 @@ import type {
   LogTailQuery,
   NetworkConnectionInfo,
   NetworkInfo,
+  NetworkProbeResult,
   PackageInfo,
   PackageUpdate,
   PortProcessInfo,
@@ -53,6 +54,7 @@ import type {
   TerminalHandle,
   TimeSyncStatus,
 } from "../interfaces/server-connector.js";
+import { validateNetworkProbe } from "../network-probe.js";
 import {
   applyProcessQuery,
   normalizeLogQuery,
@@ -604,6 +606,32 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
     return runSsh(server, credentials, diagnosticCommands.networkInfo).then(parseNetworkInfo);
+  }
+
+  async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult> {
+    const query = validateNetworkProbe(request);
+    if (query.mode === "ping") {
+      const raw = await this.execute(server, credentials, `ping -c 3 -W 2 ${shellQuote(query.target)} >/dev/null 2>&1; echo $?`);
+      const success = raw.trim() === "0";
+      return { mode: "ping", target: query.target, port: null, success, addresses: [], summary: success ? "Responde a ping" : "Sin respuesta a ping" };
+    }
+    if (query.mode === "dns") {
+      const raw = await this.execute(server, credentials, `getent ahosts ${shellQuote(query.target)} 2>/dev/null | awk '{print $1}' | sort -u | head -n 20`);
+      const addresses = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 20);
+      const success = addresses.length > 0;
+      return { mode: "dns", target: query.target, port: null, success, addresses, summary: success ? "Resolución DNS correcta" : "Sin registros DNS" };
+    }
+    const port = query.port as number;
+    const raw = await this.execute(server, credentials, `timeout 3 bash -c ${shellQuote(`exec 3<>/dev/tcp/${query.target}/${port}`)} >/dev/null 2>&1; echo $?`);
+    const success = raw.trim() === "0";
+    return {
+      mode: "tcp",
+      target: query.target,
+      port,
+      success,
+      addresses: [],
+      summary: success ? `Puerto ${port} accesible` : `Puerto ${port} no accesible`,
+    };
   }
 
   listDirectory(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { limit: number }): Promise<RemoteDirectoryListing> {

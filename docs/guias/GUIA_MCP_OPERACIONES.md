@@ -19,7 +19,7 @@ Los tokens no otorgan permisos propios: para autorizar una operación se necesit
 | `servers:connect` | Comprobación de conexión desde el panel (GraphQL `checkServerConnection`); no es una herramienta MCP propia. |
 | `servers:health` | `servers.health`. |
 | `servers:write` / `servers:exec` | `servers.write_file`, `servers.deploy` / `servers.run_command` (además Root/Admin para `run_command`). |
-| `servers:diagnostics:read` | `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users` y `servers.network_info`. |
+| `servers:diagnostics:read` | `servers.system_info`, `servers.listening_ports`, `servers.find_port`, `servers.list_processes`, `servers.disk_usage`, `servers.tail_log`, `servers.search_logs`, `servers.log_sources`, `servers.list_system_users`, `servers.network_info` y `servers.network_probe`. |
 | `servers:files:read` | `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con `path`. |
 | `servers:files:write` | `servers.create_folder` (solicitud + aprobación). |
 | `servers:shares:manage` | `servers.create_shared_folder` y `servers.set_permissions` (solicitud + aprobación). |
@@ -82,6 +82,7 @@ Las ventanas de mantenimiento y congelamiento viven en `operation_windows`; se c
 | `servers.log_sources` | Lista archivos de log permitidos y servicios systemd activos (Linux) o registros de eventos disponibles (Windows). | `servers:diagnostics:read`. |
 | `servers.list_system_users` | Usuarios y grupos del sistema operativo, no cuentas de InfraOps. | `servers:diagnostics:read`; máximo 200. |
 | `servers.network_info` | Interfaces, rutas y servidores DNS. | `servers:diagnostics:read`. |
+| `servers.network_probe` | Ping acotado (3 intentos), resolución DNS o conexión TCP a un puerto concreto desde el servidor. | `servers:diagnostics:read`; destino IP/hostname validado, puerto 1-65535 solo en TCP, sin escaneo masivo. |
 
 Las consultas de diagnóstico tienen tiempo máximo (15 s en SSH y 25 s en WinRM) y salida acotada (64 KiB en SSH y 256 KiB en WinRM). Las operaciones quedan auditadas como `server.diagnostic.operation`, `server.diagnostic.denied` o `server.diagnostic.failed` sin guardar la salida ni credenciales.
 

@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: diagnóstico de red acotado (bloque 2N)
+
+### Objetivo
+
+Agregar diagnóstico de red controlado desde el servidor (ping, DNS y comprobación TCP puntual) sin shell libre ni escaneo masivo, reutilizando permisos de diagnóstico y auditoría existentes.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/network-probe.ts` (nuevo): validación de modo (`ping`/`dns`/`tcp`), destino IP/hostname sin opciones/metacaracteres y puerto TCP 1-65535.
+- `backend/src/interfaces/server-connector.ts`: `NetworkProbeResult` y método `networkProbe`.
+- `backend/src/connectors/ssh-connector.ts`: ping con `ping -c 3 -W 2`, DNS con `getent ahosts` y TCP con `/dev/tcp` bajo `timeout 3`, usando `shellQuote`.
+- `backend/src/connectors/winrm-connector.ts`: modo `networkProbe` con `System.Net.NetworkInformation.Ping`, `System.Net.Dns` y `TcpClient.ConnectAsync` con espera de 3 s.
+- `backend/src/services/infrastructure-service.ts`: `networkProbe` con `servers:diagnostics:read`, alcance y auditoría `server.diagnostic.operation`.
+- `backend/src/controllers/mcp-controller.ts`: herramienta `servers.network_probe`.
+- `backend/test/network-probe.test.mjs` (nuevo): validación, SSH/WinRM normalizados y servicio con permisos/auditoría.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/network-probe.test.mjs`: 3 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: salvaguarda de puertos críticos en operaciones de firewall
 
 ### Objetivo

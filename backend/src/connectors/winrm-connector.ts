@@ -27,6 +27,7 @@ import type {
   LogTailQuery,
   NetworkConnectionInfo,
   NetworkInfo,
+  NetworkProbeResult,
   PackageInfo,
   PackageUpdate,
   PortProcessInfo,
@@ -56,6 +57,7 @@ import type {
   WindowsServiceStartupType,
   WindowsServiceState,
 } from "../interfaces/server-connector.js";
+import { validateNetworkProbe } from "../network-probe.js";
 import { config } from "../config.js";
 import { isProtectedWindowsLocalUser, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
 import {
@@ -94,7 +96,7 @@ import {
 
 export type WinRmMode =
   | "connection" | "health" | "services" | "service-action"
-  | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network"
+  | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network" | "networkProbe"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
@@ -338,6 +340,30 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         }
       })
     }
+  } elseif ($mode -eq 'networkProbe') {
+    $probeMode = [string]$req.mode
+    $target = [string]$req.target
+    if ($probeMode -eq 'ping') {
+      $ok = $false
+      $ping = New-Object System.Net.NetworkInformation.Ping
+      for ($i = 0; $i -lt 3 -and -not $ok; $i++) {
+        try { if ($ping.Send($target, 2000).Status -eq 'Success') { $ok = $true } } catch {}
+      }
+      [pscustomobject]@{ mode = 'ping'; target = $target; success = [bool]$ok; addresses = @(); summary = $(if ($ok) { 'Responde a ping' } else { 'Sin respuesta a ping' }) }
+    } elseif ($probeMode -eq 'dns') {
+      try { $addresses = @([System.Net.Dns]::GetHostAddresses($target) | ForEach-Object { $_.IPAddressToString } | Select-Object -Unique) } catch { $addresses = @() }
+      $ok = $addresses.Count -gt 0
+      [pscustomobject]@{ mode = 'dns'; target = $target; success = [bool]$ok; addresses = @($addresses); summary = $(if ($ok) { 'Resolución DNS correcta' } else { 'Sin registros DNS' }) }
+    } elseif ($probeMode -eq 'tcp') {
+      $port = [int]$req.port
+      $ok = $false
+      $client = New-Object System.Net.Sockets.TcpClient
+      try {
+        $task = $client.ConnectAsync($target, $port)
+        if ($task.Wait(3000) -and $client.Connected) { $ok = $true }
+      } catch {} finally { $client.Close() }
+      [pscustomobject]@{ mode = 'tcp'; target = $target; success = [bool]$ok; addresses = @(); summary = $(if ($ok) { "Puerto $port accesible" } else { "Puerto $port no accesible" }) }
+    } else { throw 'Modo de diagnóstico de red no válido' }
   } elseif ($mode -eq 'network') {
     [pscustomobject]@{
       interfaces = @(Get-NetIPAddress -ErrorAction SilentlyContinue | Sort-Object InterfaceIndex, IPAddress | Select-Object -First 200 | ForEach-Object {
@@ -1326,6 +1352,24 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
     return normalizeNetworkInfo(await this.run(server, credentials, "network"));
+  }
+
+  async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult> {
+    const query = validateNetworkProbe(request);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "networkProbe", {
+      mode: query.mode,
+      target: query.target,
+      ...(query.port !== null ? { port: query.port } : {}),
+    }), {});
+    const addresses = Array.isArray(result.addresses) ? result.addresses.map(String).slice(0, 20) : [];
+    return {
+      mode: query.mode,
+      target: query.target,
+      port: query.port,
+      success: result.success === true || String(result.success).toLowerCase() === "true",
+      addresses,
+      summary: String(result.summary ?? (result.success ? "Comprobación correcta" : "Comprobación sin respuesta")).slice(0, 200),
+    };
   }
 
   async listDirectory(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest & { limit: number }): Promise<RemoteDirectoryListing> {

@@ -327,7 +327,17 @@ export interface ServerConnector {
   changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string>;
 }
 
+export interface NetworkProbeResult {
+  mode: "ping" | "dns" | "tcp";
+  target: string;
+  port: number | null;
+  success: boolean;
+  addresses: string[];
+  summary: string;
+}
+
 export interface ServerDiagnosticsConnector {
+  networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult>;
   systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo>;
   listeningPorts(server: ServerRecord, credentials: ServerCredentials): Promise<ListeningPort[]>;
   processByPort(server: ServerRecord, credentials: ServerCredentials, port: number): Promise<PortProcessInfo | null>;

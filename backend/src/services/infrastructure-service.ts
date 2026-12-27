@@ -24,6 +24,7 @@ import {
   type LogTailQuery,
   type NetworkConnectionInfo,
   type NetworkInfo,
+  type NetworkProbeResult,
   type PackageInfo,
   type PackageUpdate,
   type PortProcessInfo,
@@ -53,6 +54,7 @@ import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
 import { getOperationDefinition, operationCatalog, operationSupportsRollback, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
+import { validateNetworkProbe } from "../network-probe.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -1994,6 +1996,26 @@ export class InfrastructureService {
 
   async networkInfo(user: User, serverId: string): Promise<NetworkInfo> {
     return this.runDiagnosticOperation(user, serverId, "network.info", {}, (connector, server, credentials) => connector.networkInfo(server, credentials));
+  }
+
+  async networkProbe(user: User, serverId: string, input: { mode: string; target: string; port?: number }): Promise<NetworkProbeResult> {
+    let query: ReturnType<typeof validateNetworkProbe>;
+    try {
+      query = validateNetworkProbe(input);
+    } catch (error) {
+      throw new ValidationError(error instanceof Error ? error.message : "Parámetros de diagnóstico de red no válidos");
+    }
+    return this.runDiagnosticOperation(
+      user,
+      serverId,
+      `network.probe.${query.mode}`,
+      { mode: query.mode, target: query.target, port: query.port },
+      (connector, server, credentials) => connector.networkProbe(server, credentials, {
+        mode: query.mode,
+        target: query.target,
+        ...(query.port !== null ? { port: query.port } : {}),
+      }),
+    );
   }
 
   async listServerFiles(user: User, serverId: string, correlationId?: string): Promise<RemoteFileSummary[]> {

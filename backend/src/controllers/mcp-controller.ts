@@ -246,6 +246,19 @@ export function registerMcpController(
       catch (error) { return toolError(error, "No se pudo consultar la información de red"); }
     });
 
+    server.registerTool("servers.network_probe", {
+      description: "Prueba conectividad acotada desde el servidor: ping (3 intentos), resolución DNS o conexión TCP a un puerto concreto. Solo acepta IP o hostname validados, sin escaneo masivo.",
+      inputSchema: {
+        serverId: z.string().uuid(),
+        mode: z.enum(["ping", "dns", "tcp"]),
+        target: z.string().trim().min(1).max(253),
+        port: z.number().int().min(1).max(65535).optional(),
+      },
+    }, async ({ serverId, mode, target, port }) => {
+      try { return textResult(await infrastructure.networkProbe(user, serverId, { mode, target, port })); }
+      catch (error) { return toolError(error, "No se pudo completar el diagnóstico de red"); }
+    });
+
     server.registerTool("servers.list_directory", {
       description: "Lista archivos y carpetas de una ruta dentro de las raíces permitidas del servidor (máximo 200 entradas, 100 por defecto).",
       inputSchema: { serverId: z.string().uuid(), path: z.string().min(1).max(4096), limit: z.number().int().min(1).max(200).optional() },
