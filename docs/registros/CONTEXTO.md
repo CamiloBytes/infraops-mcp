@@ -1,5 +1,42 @@
 # Contexto del proyecto
 
+## Acuerdos de arquitectura — 2026-12-27 — Soluciones de la skill `improve-codebase-architecture` y guía de reutilización
+
+### Objetivo
+
+Dejar asentado qué problemas resolvió la revisión de arquitectura (`improve-codebase-architecture` + `codebase-design`) y qué module debe reutilizarse en cada momento para que las próximas operaciones, capabilities, cambios de cola o pantallas no reintroduzcan duplicación.
+
+### Qué solucionamos con la skill (candidatos 1–6 + fixes)
+
+1. **Candidato 1 — lifecycle de operación en module profundo**: cada operación controlled vive en `backend/src/operations/windows/*.ts` o `linux.ts` y declara metadata + schema + `connectorCapability` + `readState` + `requestedValue` + `validateState` + `apply` + `supportsRollback`/`resultExtras` mediante `defineOperation<Id, Capability>` (`controlled-operation.ts`). `catalog.ts` solo agrega y expone; `InfrastructureService` orquesta genéricamente preflight, aprobación, cola, ejecución, verificación y rollback sin ramas `if (operationId === ...)`.
+2. **Candidato 2 — capabilities declaradas de conectores**: se eliminó `ServerOperationConnector` y el sondeo de métodos. Cada conector declara `capabilities: readonly ConnectorCapability[]`; los contratos por dominio viven en `ConnectorCapabilityMap` y se validan con `connectorSupports(connector, capability)`. `SshConnector` atraviesa su ejecutor inyectado `this.execute` en todas las operaciones de comando (diagnóstico, archivos, inventario, salud, administración) para pruebas sin sockets; `WinRmConnector` conserva su único `PowerShellRunner`.
+3. **Candidato 3 — invocación autorizada unificada**: `backend/src/services/connector-invocation.ts` (`ConnectorInvocation.invoke`, `resolve`, `authorizeServer` + presets `diagnostic`/`files`/`inventory`/`admin` y políticas `adminInvocationPolicy`/`filesInvocationPolicy`) concentra permiso, alcance, capability declarada, descifrado de credenciales, auditoría `server.<scope>.operation|denied|failed`, logging saneado y mapeo a `ConnectorError`. Se eliminaron los cuatro runners duplicados de `InfrastructureService`.
+4. **Candidato 4 — invariantes de cola y lease en module propio**: `backend/src/operations/queue.ts` (`OperationQueue`) es dueño de FIFO, bloqueo por servidor, un solo `running` por servidor, ownership del worker, heartbeat, recuperación de leases vencidos, backoff exponencial, agotamiento de intentos, transiciones y auditoría de cola. La persistencia solo implementa `OperationQueueStorage`/`OperationQueueTransaction` (`transaction`, `claimTransaction`, `findClaimCandidates`, `tryLockServer`, `hasRunningOperation`, `updateOperation`, `findStaleRunning`).
+5. **Candidato 5 — capabilities declaradas una sola vez**: `backend/src/capabilities/registry.ts` define las 50 herramientas MCP con `defineCapability` (name, description, permission, inputSchema, errorMessage, handler); `mcp-adapter.ts` registra herramientas y `mcp-controller.ts` solo autentica/transporta. `backend/src/validation/inputs.ts` centraliza esquemas Zod compartidos por MCP, REST y `InfrastructureService`; GraphQL mantiene tipos explícitos pero delega la validación en los servicios.
+6. **Candidato 6 + fixes de frontend**: `frontend/src/operations.ts` centraliza `interpretOperation` (plan/resumen/resultado/rollback), `operationActions`, `operationFormFields`/`initialOperationValues`/`buildOperationParams` (arrays y números) y `runConfirmedMutation` (confirmar→mutar→avisar→refrescar). `frontend/src/hooks/usePanelResource.ts` unifica carga REST con `AbortController`, error y `UNAUTHORIZED`/expiración. `DashboardPages`, `OperationsHistoryPage`, `OperationWindowsPage`, `useApprovals` y `ServerOperations` consumen el module.
+7. **Fixes funcionales acumulados**: el formulario dinámico soporta `array` (lista de KB de `windows.update.install`) y `number|integer` (`delaySeconds` de `windows.power.control`); la operación `windows.power.control` programa reinicio/apagado con tarea reservada `\InfraOps\PowerAction`, verifica la tarea y la cancela en rollback; las operaciones públicas de tareas programadas rechazan esa tarea reservada.
+
+### Qué reutilizar, cuándo y en qué momento
+
+| Momento / necesidad | Reutilizar | Regla / no hacer |
+| --- | --- | --- |
+| Vas a **agregar una operación controlada** nueva | `defineOperation<Id, Capability>` en `backend/src/operations/windows/*.ts` o `linux.ts`; exportarla y agregarla en `catalog.ts`; declarar `connectorCapability` | No agregar ramas por `operationId` en `InfrastructureService`; no duplicar preflight/apply/rollback en el servicio; el formulario del panel se genera desde `paramsSchema` |
+| Necesitas una **capability nueva de conector** (SO/dominio) | Agregar el id a `connectorCapabilityIds`, la interfaz y entrada en `ConnectorCapabilityMap` (`interfaces/server-connector.ts`), implementar en el conector y declarar en `capabilities` | No volver a crear interfaces de métodos opcionales ni sondeos `typeof connector.metodo === "function"`; en SSH usar `this.execute` |
+| Vas a **llamar un conector desde el servicio** con auth/auditoría (diagnóstico, archivos, inventario, admin, terminal) | `ConnectorInvocation.invoke(...)` con el preset/policy correspondiente; `resolve(...)` para flujos con auditoría propia (cambio de archivos, terminal); `authorizeServer(...)` para permiso+alcance | No crear nuevos `runAdminOperation`/`runDiagnosticOperation`/etc. ni duplicar `decryptSecret`/auditoría/errores |
+| Vas a **tocar cola, worker, reintentos, lease o recuperación** | `OperationQueue` (`backend/src/operations/queue.ts`) y las primitivas de `OperationQueueStorage`; pruebas con `backend/test/helpers/operation-queue-storage.mjs`; contrato PostgreSQL opcional con `TEST_DATABASE_URL` | No poner transiciones, textos de error, backoff ni recuperación en `PrismaInfrastructureRepository`, servicio o fakes de test; no duplicar la máquina de estados |
+| Vas a **exponer una tool MCP/capability o validar entrada** | `defineCapability` en `backend/src/capabilities/registry.ts`; esquemas compartidos en `backend/src/validation/inputs.ts` (usados también por REST y servicio) | No registrar `server.registerTool` directo en `mcp-controller` ni repetir límites/regex en controladores o servicio; GraphQL solo declara tipos y delega validación |
+| Vas a **cambiar el panel de operaciones, aprobaciones, trabajos o ventanas** | `frontend/src/operations.ts` (`interpretOperation`, `operationActions`, `operationFormFields`, `buildOperationParams`, `runConfirmedMutation`) y `usePanelResource` para GET REST | No duplicar `parsePlan`, títulos/result/rollback, `confirm→mutate→toast→refresh`, `AbortController`/sesión expirada; arrays y números ya se renderizan desde `paramsSchema` |
+| Vas a **escribir pruebas** de estos flujos | Pruebas puras del module (`operations-lifecycle.test.mjs`, `operations-queue-module.test.mjs`, `capabilities.test.mjs`, `connector-capabilities.test.mjs`, `frontend/test/operations.test.mjs`) y storage fake; runner inyectado en WinRM/SSH | No replicar reglas de negocio en mocks ni abrir sockets salvo pruebas explícitas de protocolo; el contrato PostgreSQL es opt-in |
+| **Terminas un cambio** de ruta/componente/hook, module o capability | Actualizar `docs/reglas/REGLAS_DESARROLLO.md` (tabla de reutilización y reglas afectadas), `docs/registros/CONTEXTO.md` (objetivo, archivos, validación) y planes locales; ejecutar build/lint/test | No registrar secretos, tokens, contraseñas ni material de llaves; validar con `pnpm build`, `pnpm lint`, `$env:OPENSSL_BIN="C:\Program Files\Git\usr\bin\openssl.exe"; pnpm test` |
+
+### Validación de referencia
+
+- `pnpm build` ✅
+- `pnpm lint` ✅
+- `pnpm test` ✅ — 119 pruebas: 114 aprobadas, 0 fallidas, 5 omitidas (4 por plataforma + 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Contrato PostgreSQL real ejecutado con `TEST_DATABASE_URL=postgresql://infraops@localhost:5432/infraops`: aprobado.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: reinicio/apagado controlado programado (bloque 2Y)
 
 ### Objetivo
