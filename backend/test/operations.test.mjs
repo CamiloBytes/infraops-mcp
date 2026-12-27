@@ -202,12 +202,17 @@ function makeConnector() {
   let iisAppPoolState = "started";
   let scheduledTaskEnabled = true;
   let windowsProcess = { pid: 4321, name: "notepad.exe", exists: true };
+  let powerAction = null;
+  let powerScheduledAt = null;
+  let failNextPowerSchedule = false;
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "linux.sysctl", "linux.systemd",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "linux.sysctl", "linux.systemd",
     ],
     calls,
+    failNextPowerSchedule(value) { failNextPowerSchedule = value; },
+    resetPowerSchedule() { powerAction = null; powerScheduledAt = null; },
     failNextFirewallSet(value) { failNextFirewallSet = value; },
     failNextSystemdSet(value) { failNextSystemdSet = value; },
     failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
@@ -435,6 +440,26 @@ function makeConnector() {
       }
       return { installed: kbArticleIds, rebootRequired: true };
     },
+    async getScheduledPowerAction() {
+      calls.push(["getScheduledPowerAction"]);
+      return { scheduled: powerAction !== null, action: powerAction, scheduledAt: powerScheduledAt };
+    },
+    async schedulePowerAction(_server, _credentials, input) {
+      calls.push(["schedulePowerAction", input.action, input.delaySeconds]);
+      if (failNextPowerSchedule) {
+        failNextPowerSchedule = false;
+        throw new Error("fallo al programar acción de energía");
+      }
+      powerAction = input.action;
+      powerScheduledAt = "2026-12-27T01:00:00.000Z";
+      return { scheduled: true, action: powerAction, scheduledAt: powerScheduledAt };
+    },
+    async cancelScheduledPowerAction() {
+      calls.push(["cancelScheduledPowerAction"]);
+      powerAction = null;
+      powerScheduledAt = null;
+      return { scheduled: false, action: null, scheduledAt: null };
+    },
     async getWindowsProcessState(_server, _credentials, pid) {
       calls.push(["getWindowsProcessState", pid]);
       if (!windowsProcess || windowsProcess.pid !== pid || !windowsProcess.exists) return { pid, name: null, exists: false };
@@ -539,7 +564,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 23);
+    assert.equal(catalog.json.operations.length, 24);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -550,6 +575,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.update" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.delete" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.update.install" && entry.supportsRollback === false && entry.maxAttempts === 1 && entry.timeoutMs === 900_000));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.power.control" && entry.risk === "change_critical" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -1274,6 +1300,66 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(recycledPool.json.operation.status, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "recycleIisAppPool" && call[1] === "DefaultAppPool"));
 
+    const invalidPowerDelay = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.power.control", serverId: windowsServer.id, params: { action: "restart", delaySeconds: 5 } },
+    });
+    assert.equal(invalidPowerDelay.status, 400);
+    connector.failNextPowerSchedule(true);
+    const failedPower = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.power.control", serverId: windowsServer.id, params: { action: "restart", delaySeconds: 30 } },
+    });
+    assert.equal(failedPower.status, 201);
+    const failedPowerApproved = await request(`/api/operations/${failedPower.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(failedPowerApproved.status, 200);
+    assert.equal(failedPowerApproved.json.operation.status, "failed");
+    assert.equal(JSON.parse(failedPowerApproved.json.operation.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "cancelScheduledPowerAction"));
+    const powerRestartRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.power.control", serverId: windowsServer.id, params: { action: "restart" } },
+    });
+    assert.equal(powerRestartRequest.status, 201);
+    const powerRestartPlan = JSON.parse(powerRestartRequest.json.operation.planJson);
+    assert.equal(powerRestartPlan.before, "idle");
+    assert.equal(powerRestartPlan.requested, "restart");
+    const powerRestartApproved = await request(`/api/operations/${powerRestartRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(powerRestartApproved.status, 200);
+    assert.equal(powerRestartApproved.json.operation.status, "succeeded");
+    const powerRestartResult = JSON.parse(powerRestartApproved.json.operation.result);
+    assert.equal(powerRestartResult.observed, "restart");
+    assert.equal(powerRestartResult.scheduledAt, "2026-12-27T01:00:00.000Z");
+    assert.ok(connector.calls.some((call) => call[0] === "schedulePowerAction" && call[1] === "restart" && call[2] === 60));
+    const powerConflict = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.power.control", serverId: windowsServer.id, params: { action: "shutdown" } },
+    });
+    assert.equal(powerConflict.status, 400);
+    assert.match(powerConflict.json.error, /Ya existe una acción de energía programada/);
+    connector.resetPowerSchedule();
+    const shutdownPower = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.power.control", serverId: windowsServer.id, params: { action: "shutdown", delaySeconds: 120 } },
+    });
+    assert.equal(shutdownPower.status, 201);
+    const shutdownApproved = await request(`/api/operations/${shutdownPower.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(shutdownApproved.status, 200);
+    assert.equal(shutdownApproved.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(shutdownApproved.json.operation.result).observed, "shutdown");
+    assert.ok(connector.calls.some((call) => call[0] === "schedulePowerAction" && call[1] === "shutdown" && call[2] === 120));
+    connector.resetPowerSchedule();
+    const reservedPowerTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: {
+        operationId: "windows.scheduled_task.create",
+        serverId: windowsServer.id,
+        params: { taskName: "PowerAction", taskPath: "\\InfraOps\\", program: "C:\\Windows\\System32\\notepad.exe", triggerType: "startup" },
+      },
+    });
+    assert.equal(reservedPowerTask.status, 400);
+    assert.match(reservedPowerTask.json.error, /reservada para operaciones de energía/);
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -1702,6 +1788,49 @@ test("WinRM: crear, actualizar, restaurar y eliminar tareas programadas valida d
   await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, triggerType: "daily", startTime: null }, false), /hora diaria/);
   await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, program: "notepad.exe" }, false), /no es válido/);
   assert.ok(modes.some((entry) => entry.mode === "registerScheduledTask" && entry.extra.force === false));
+});
+
+test("WinRM: acción de energía programada valida entradas y normaliza estado", async () => {
+  const modes = [];
+  let scheduled = null;
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "scheduledPowerAction") {
+      return scheduled ?? { scheduled: false, action: null, scheduledAt: null };
+    }
+    if (mode === "schedulePowerAction") {
+      if (extra.action === "shutdown") return { scheduled: true, action: "restart", scheduledAt: "2026-12-27T01:00:00.000Z" };
+      scheduled = { scheduled: true, action: extra.action, scheduledAt: "2026-12-27T01:00:00.000Z" };
+      return scheduled;
+    }
+    if (mode === "cancelScheduledPowerAction") {
+      scheduled = null;
+      return { scheduled: false, action: null, scheduledAt: null };
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  assert.deepEqual(await connector.getScheduledPowerAction(serverRecord, credentials), { scheduled: false, action: null, scheduledAt: null });
+  assert.deepEqual(await connector.schedulePowerAction(serverRecord, credentials, { action: "restart", delaySeconds: 60 }), {
+    scheduled: true, action: "restart", scheduledAt: "2026-12-27T01:00:00.000Z",
+  });
+  assert.deepEqual(await connector.getScheduledPowerAction(serverRecord, credentials), {
+    scheduled: true, action: "restart", scheduledAt: "2026-12-27T01:00:00.000Z",
+  });
+  await assert.rejects(
+    () => connector.schedulePowerAction(serverRecord, credentials, { action: "shutdown", delaySeconds: 60 }),
+    /no confirmó la programación/,
+  );
+  await assert.rejects(() => connector.schedulePowerAction(serverRecord, credentials, { action: "restart", delaySeconds: 5 }), /entre 30 y 3600/);
+  await assert.rejects(
+    () => connector.schedulePowerAction(serverRecord, credentials, { action: "restart", delaySeconds: 99999 }),
+    /entre 30 y 3600/,
+  );
+  assert.deepEqual(await connector.cancelScheduledPowerAction(serverRecord, credentials), { scheduled: false, action: null, scheduledAt: null });
+  assert.deepEqual(modes.map((entry) => entry.mode), [
+    "scheduledPowerAction", "schedulePowerAction", "scheduledPowerAction", "schedulePowerAction", "cancelScheduledPowerAction",
+  ]);
 });
 
 test("WinRM: estado e instalación de actualizaciones Windows valida KB y normaliza resultados", async () => {

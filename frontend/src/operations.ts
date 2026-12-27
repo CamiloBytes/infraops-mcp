@@ -18,6 +18,7 @@ const fieldLabels: Record<string, string> = {
   value: "Valor",
   unitName: "Unidad systemd",
   kbArticleIds: "Actualizaciones KB",
+  delaySeconds: "Aviso (segundos)",
 };
 
 const optionLabels: Record<string, string> = {
@@ -148,7 +149,7 @@ export function operationActions(
   };
 }
 
-export type OperationFormFieldKind = "select" | "boolean" | "list" | "text";
+export type OperationFormFieldKind = "select" | "boolean" | "list" | "number" | "text";
 
 export interface OperationFormField {
   name: string;
@@ -164,6 +165,7 @@ function fieldKind(property: OperationParamsProperty): OperationFormFieldKind {
   if (property.enum?.length) return "select";
   if (property.type === "boolean") return "boolean";
   if (property.type === "array") return "list";
+  if (property.type === "number" || property.type === "integer") return "number";
   return "text";
 }
 
@@ -183,9 +185,16 @@ export function operationFormFields(operation: OperationCatalogEntry): Operation
           placeholder: isKbList ? "KB5031234, KB5035678" : "Valores separados por coma o salto de línea",
           hint: isKbList ? "Escribe uno o varios KB separados por coma o salto de línea." : "Separa los valores con coma o salto de línea.",
         }
-        : kind === "text" && property.pattern
-          ? { placeholder: "Valor validado" }
-          : {}),
+        : kind === "number"
+          ? {
+            placeholder: property.default !== undefined ? String(property.default) : undefined,
+            ...(property.minimum !== undefined || property.maximum !== undefined
+              ? { hint: `Valor entero entre ${property.minimum ?? "…"} y ${property.maximum ?? "…"}.` }
+              : {}),
+          }
+          : kind === "text" && property.pattern
+            ? { placeholder: "Valor validado" }
+            : {}),
     };
   });
 }
@@ -196,6 +205,7 @@ export function initialOperationValues(operation: OperationCatalogEntry | undefi
   for (const field of operationFormFields(operation)) {
     if (field.kind === "select") values[field.name] = field.property.enum?.[0] ?? "";
     else if (field.kind === "boolean") values[field.name] = "true";
+    else if (field.kind === "number" && field.property.default !== undefined) values[field.name] = String(field.property.default);
     else values[field.name] = "";
   }
   return values;
@@ -239,6 +249,25 @@ export function buildOperationParams(
         return { ok: false, message: `No puedes indicar más de ${maxItems} valores para ${field.label}.` };
       }
       params[field.name] = items;
+      continue;
+    }
+    if (field.kind === "number") {
+      const text = raw.trim();
+      if (text === "") {
+        if (field.required) return { ok: false, message: `Indica un valor numérico para ${field.label}.` };
+        continue;
+      }
+      const numeric = Number(text);
+      if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+        return { ok: false, message: `Indica un número entero para ${field.label}.` };
+      }
+      if (field.property.minimum !== undefined && numeric < field.property.minimum) {
+        return { ok: false, message: `${field.label} debe ser al menos ${field.property.minimum}.` };
+      }
+      if (field.property.maximum !== undefined && numeric > field.property.maximum) {
+        return { ok: false, message: `${field.label} no puede superar ${field.property.maximum}.` };
+      }
+      params[field.name] = numeric;
       continue;
     }
     const value = raw.trim();

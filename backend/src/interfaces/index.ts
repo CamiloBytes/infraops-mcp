@@ -56,6 +56,7 @@ export type {
   RemotePathRequest,
   RemoteTextFile,
   ScheduledTaskInfo,
+  ScheduledWindowsPowerState,
   ServerAdminConnector,
   ServerConnector,
   ServerDiagnosticsConnector,
@@ -70,6 +71,8 @@ export type {
   SystemUser,
   TerminalHandle,
   TimeSyncStatus,
+  WindowsPowerAction,
+  WindowsPowerConnector,
 } from "./server-connector.js";
 
 export type {

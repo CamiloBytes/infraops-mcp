@@ -36,6 +36,7 @@ test("conectores: declaran capabilities explícitas y cubren todas las operacion
   assert.ok(winrm.capabilities.includes("windows.identity"));
   assert.ok(winrm.capabilities.includes("windows.process"));
   assert.ok(winrm.capabilities.includes("windows.update"));
+  assert.ok(winrm.capabilities.includes("windows.power"));
   assert.ok(winrm.capabilities.includes("diagnostics"));
   assert.ok(winrm.capabilities.includes("files"));
   assert.ok(winrm.capabilities.includes("inventory"));

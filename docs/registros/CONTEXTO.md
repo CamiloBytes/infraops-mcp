@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: reinicio/apagado controlado programado (bloque 2Y)
+
+### Objetivo
+
+Agregar la operación crítica `windows.power.control` para programar reinicio o apagado de Windows con aviso configurable, preflight de acción existente, verificación de la tarea programada y rollback por cancelación; además soportar campos numéricos en el formulario dinámico del panel.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: capability `windows.power`, tipos `WindowsPowerAction`/`ScheduledWindowsPowerState` y contrato `WindowsPowerConnector` (`getScheduledPowerAction`, `schedulePowerAction`, `cancelScheduledPowerAction`).
+- `backend/src/connectors/winrm-connector.ts`: modos `scheduledPowerAction`/`schedulePowerAction`/`cancelScheduledPowerAction` con Task Scheduler sobre la tarea reservada `\InfraOps\PowerAction` ejecutando `shutdown.exe /r|/s /t 0 /f /d p:4:1` como SYSTEM; valida acción y aviso 30–3600 s; protección de la ruta reservada `\InfraOps\`.
+- `backend/src/operations/windows/power.ts` y `backend/src/operations/catalog.ts`: operación `windows.power.control` (`change_critical`, `maxAttempts: 1`, `supportsRollback: true`, timeout 30 s), preflight exige sin acción programada, verifica acción programada y `scheduledAt` en resultado; rollback cancela la tarea.
+- `backend/src/operations/windows/reserved-tasks.ts` y `backend/src/operations/windows/scheduled-tasks.ts`: bloqueo de la tarea reservada `\InfraOps\PowerAction` en las operaciones públicas de tareas programadas.
+- `frontend/src/operations.ts`, `contracts/src/index.ts` y `frontend/src/organisms/ServerOperations.tsx`: soporte de campos `type: number|integer` con `minimum`, `maximum`, `default`, validación entera y render numérico.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/connector-capabilities.test.mjs` y `frontend/test/operations.test.mjs`: catálogo con 24 operaciones, programación/cancelación/rollback, conflicto de tarea existente, tarea reservada, normalización WinRM y campos numéricos.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 119 pruebas totales, 114 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: presentación de operaciones en frontend y soporte de listas en formulario dinámico (candidato 6 + fix)
 
 ### Objetivo

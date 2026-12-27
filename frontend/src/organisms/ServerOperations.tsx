@@ -26,6 +26,10 @@ function inputFor(
     return <TextArea required={field.required} value={value} placeholder={field.placeholder}
       onChange={(event) => onChange(event.target.value)} />;
   }
+  if (field.kind === "number") {
+    return <Input required={field.required} type="number" step={1} min={field.property.minimum} max={field.property.maximum}
+      value={value} placeholder={field.placeholder} onChange={(event) => onChange(event.target.value)} />;
+  }
   return <Input required={field.required} value={value} maxLength={field.property.maxLength} placeholder={field.placeholder}
     onChange={(event) => onChange(event.target.value)} />;
 }

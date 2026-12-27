@@ -48,6 +48,7 @@ import type {
   ScheduledTaskDefinition,
   ScheduledTaskInfo,
   ScheduledTaskSnapshot,
+  ScheduledWindowsPowerState,
   ServerConnector,
   ServerDiagnosticsConnector,
   ServerFilesConnector,
@@ -65,6 +66,8 @@ import type {
   WindowsLicenseInfo,
   WindowsOsDetails,
   WindowsPhysicalDiskInfo,
+  WindowsPowerAction,
+  WindowsPowerConnector,
   WindowsProcessState,
   WindowsUpdateInstallResult,
   WindowsUpdateStatus,
@@ -83,6 +86,7 @@ import type {
 import { validateNetworkProbe } from "../network-probe.js";
 import { config } from "../config.js";
 import { isProtectedWindowsLocalUser, isProtectedWindowsProcess, isProtectedWindowsProgram, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
+import { isReservedWindowsTask } from "../operations/windows/reserved-tasks.js";
 import {
   applyProcessQuery,
   normalizeDiskUsage,
@@ -127,6 +131,7 @@ export type WinRmMode =
   | "scheduledTaskSnapshot" | "registerScheduledTask" | "unregisterScheduledTask" | "restoreScheduledTask"
   | "windowsProcessState" | "terminateWindowsProcess"
   | "windowsUpdateStatus" | "installWindowsUpdates"
+  | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -974,6 +979,37 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $installResult = $installer.Install()
     if ($installResult.ResultCode -notin @(2, 3)) { throw ('La instalación de actualizaciones falló con código ' + $installResult.ResultCode) }
     [pscustomobject]@{ installed = @($found | Select-Object -Unique); rebootRequired = [bool]$installResult.RebootRequired }
+  } elseif ($mode -eq 'scheduledPowerAction' -or $mode -eq 'schedulePowerAction' -or $mode -eq 'cancelScheduledPowerAction') {
+    $taskPath = '\InfraOps\'
+    $taskName = 'PowerAction'
+    if ($mode -eq 'schedulePowerAction') {
+      $action = [string]$req.action
+      if ($action -ne 'restart' -and $action -ne 'shutdown') { throw 'La acción de energía no es válida' }
+      $delay = [int]$req.delaySeconds
+      if ($delay -lt 30 -or $delay -gt 3600) { throw 'El aviso de energía debe estar entre 30 y 3600 segundos' }
+      $shutdownFlag = if ($action -eq 'restart') { '/r' } else { '/s' }
+      $message = if ($action -eq 'restart') { 'InfraOps reinicio programado' } else { 'InfraOps apagado programado' }
+      $quote = [char]34
+      $argument = "$shutdownFlag /t 0 /f /d p:4:1 /c $quote$message$quote"
+      $taskAction = New-ScheduledTaskAction -Execute 'shutdown.exe' -Argument $argument
+      $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds($delay)
+      $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Action $taskAction -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    } elseif ($mode -eq 'cancelScheduledPowerAction') {
+      Unregister-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+    }
+    $task = Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($null -eq $task) {
+      [pscustomobject]@{ scheduled = $false; action = $null; scheduledAt = $null }
+    } else {
+      $arguments = [string]$task.Actions[0].Arguments
+      $scheduledAction = if ($arguments -match '(?i)(^|\s)/r(\s|$)') { 'restart' } elseif ($arguments -match '(?i)(^|\s)/s(\s|$)') { 'shutdown' } else { $null }
+      $info = Get-ScheduledTaskInfo -TaskPath $taskPath -TaskName $taskName
+      $scheduledAt = $null
+      try { if ($info.NextRunTime) { $scheduledAt = ([datetime]$info.NextRunTime).ToUniversalTime().ToString('o') } } catch {}
+      [pscustomobject]@{ scheduled = $true; action = $scheduledAction; scheduledAt = $scheduledAt }
+    }
   } elseif ($mode -eq 'windowsProcessState') {
     $pidValue = [int]$req.pid
     $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1227,8 +1263,8 @@ function asObject<T>(value: unknown, fallback: T): T {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
 }
 
-export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update"];
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power"];
 
   constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
 
@@ -1324,6 +1360,56 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       installed: Array.isArray(result.installed) ? result.installed.map(String).slice(0, 10) : [],
       rebootRequired: result.rebootRequired === true || String(result.rebootRequired).toLowerCase() === "true",
     };
+  }
+
+  private normalizeScheduledPowerState(result: Record<string, unknown>): ScheduledWindowsPowerState {
+    const scheduled = result.scheduled === true || String(result.scheduled).toLowerCase() === "true";
+    const rawAction = String(result.action ?? "");
+    const action = rawAction === "restart" || rawAction === "shutdown" ? rawAction : null;
+    const scheduledAt = result.scheduledAt === null || result.scheduledAt === undefined || result.scheduledAt === ""
+      ? null
+      : String(result.scheduledAt);
+    return { scheduled, action: scheduled ? action : null, scheduledAt: scheduled ? scheduledAt : null };
+  }
+
+  private validatePowerAction(action: string): asserts action is WindowsPowerAction {
+    if (action !== "restart" && action !== "shutdown") throw new Error("La acción de energía no es válida");
+  }
+
+  private validatePowerDelay(delaySeconds: number): void {
+    if (!Number.isInteger(delaySeconds) || delaySeconds < 30 || delaySeconds > 3600) {
+      throw new Error("El aviso de energía debe estar entre 30 y 3600 segundos");
+    }
+  }
+
+  async getScheduledPowerAction(server: ServerRecord, credentials: ServerCredentials): Promise<ScheduledWindowsPowerState> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "scheduledPowerAction"), {});
+    return this.normalizeScheduledPowerState(result);
+  }
+
+  async schedulePowerAction(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { action: WindowsPowerAction; delaySeconds: number },
+  ): Promise<ScheduledWindowsPowerState> {
+    this.validatePowerAction(input.action);
+    this.validatePowerDelay(input.delaySeconds);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "schedulePowerAction", {
+      action: input.action,
+      delaySeconds: input.delaySeconds,
+    }), {});
+    const state = this.normalizeScheduledPowerState(result);
+    if (!state.scheduled || state.action !== input.action) {
+      throw new Error("Windows no confirmó la programación de la acción de energía");
+    }
+    return state;
+  }
+
+  async cancelScheduledPowerAction(server: ServerRecord, credentials: ServerCredentials): Promise<ScheduledWindowsPowerState> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "cancelScheduledPowerAction"), {});
+    const state = this.normalizeScheduledPowerState(result);
+    if (state.scheduled) throw new Error("Windows no confirmó la cancelación de la acción de energía");
+    return state;
   }
 
   private validateWindowsServiceName(serviceName: string): void {
@@ -1658,6 +1744,9 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     if (!taskPath || taskPath.length > 260 || !taskPath.startsWith("\\") || !taskPath.endsWith("\\") || taskPath.includes("..") || /[\u0000-\u001f\u007f*?]/.test(taskPath)) {
       throw new Error("La ruta de la tarea programada no es válida");
     }
+    if (taskPath.trim().toLowerCase() === "\\infraops\\") {
+      throw new Error("La ruta de la tarea programada está reservada para operaciones internas");
+    }
   }
 
   async getScheduledTaskState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState> {
@@ -1710,6 +1799,9 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
   private validateScheduledTaskDefinition(definition: ScheduledTaskDefinition): void {
     this.validateOperationName(definition.taskName, "El nombre de la tarea programada");
     this.validateTaskPath(definition.taskPath);
+    if (isReservedWindowsTask(definition.taskPath, definition.taskName)) {
+      throw new Error("La tarea programada está reservada para operaciones de energía");
+    }
     if (!/^[A-Za-z]:\\(?:[A-Za-z0-9_.@#$&+()\- ]+\\)*[A-Za-z0-9_.@#$&+()\- ]+\.exe$/.test(definition.program) || definition.program.split("\\").some((part) => part === "." || part === ".." || part.trim() !== part) || isProtectedWindowsProgram(definition.program)) {
       throw new Error("El ejecutable de la tarea programada no es válido");
     }

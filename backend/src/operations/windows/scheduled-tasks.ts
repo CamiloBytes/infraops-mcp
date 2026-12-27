@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ScheduledTaskDefinition, ScheduledTaskSnapshot } from "../../interfaces/server-connector.js";
-import { defineOperation, failPrecondition, type OperationContext } from "../controlled-operation.js";
+import { failPrecondition, defineOperation, type OperationContext } from "../controlled-operation.js";
+import { isReservedWindowsTask } from "./reserved-tasks.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
 const taskNameSchema = z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200)
@@ -8,15 +9,21 @@ const taskNameSchema = z.string().trim().min(1, "Indica el nombre de la tarea pr
 const taskPathSchema = z.string().trim().min(1).max(260)
   .refine((value) => value.startsWith("\\") && value.endsWith("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f*?]/.test(value), "La ruta de la tarea debe ser absoluta y terminar en \\.");
 
+const reservedTaskRefinement = (input: { taskPath: string; taskName: string }, context: { addIssue: (issue: { code: "custom"; path: string[]; message: string }) => void }) => {
+  if (isReservedWindowsTask(input.taskPath, input.taskName)) {
+    context.addIssue({ code: "custom", path: ["taskName"], message: "La tarea programada está reservada para operaciones de energía" });
+  }
+};
+
 const scheduledTaskSchema = z.object({
   taskName: taskNameSchema,
   taskPath: taskPathSchema,
   enabled: z.boolean(),
-}).strict();
+}).strict().superRefine(reservedTaskRefinement);
 const scheduledTaskRunSchema = z.object({
   taskName: taskNameSchema,
   taskPath: taskPathSchema,
-}).strict();
+}).strict().superRefine(reservedTaskRefinement);
 const scheduledTaskRefSchema = scheduledTaskRunSchema;
 
 const protectedWindowsPrograms = new Set([
@@ -45,7 +52,7 @@ const scheduledTaskDefinitionSchema = z.object({
   if (input.triggerType === "startup" && input.startTime) {
     context.addIssue({ code: "custom", path: ["startTime"], message: "La hora solo aplica al trigger daily." });
   }
-});
+}).superRefine(reservedTaskRefinement);
 
 function taskTarget(params: Record<string, unknown>): string {
   return `scheduled_task:${String(params.taskPath)}${String(params.taskName)}`;

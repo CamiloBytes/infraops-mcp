@@ -335,6 +335,7 @@ export const connectorCapabilityIds = [
   "windows.identity",
   "windows.process",
   "windows.update",
+  "windows.power",
 ] as const;
 
 export type ConnectorCapability = (typeof connectorCapabilityIds)[number];
@@ -653,6 +654,24 @@ export interface WindowsUpdateConnector {
   installWindowsUpdates(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateInstallResult>;
 }
 
+export type WindowsPowerAction = "restart" | "shutdown";
+
+export interface ScheduledWindowsPowerState {
+  scheduled: boolean;
+  action: WindowsPowerAction | null;
+  scheduledAt: string | null;
+}
+
+export interface WindowsPowerConnector {
+  getScheduledPowerAction(server: ServerRecord, credentials: ServerCredentials): Promise<ScheduledWindowsPowerState>;
+  schedulePowerAction(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { action: WindowsPowerAction; delaySeconds: number },
+  ): Promise<ScheduledWindowsPowerState>;
+  cancelScheduledPowerAction(server: ServerRecord, credentials: ServerCredentials): Promise<ScheduledWindowsPowerState>;
+}
+
 export interface LinuxSysctlConnector {
   getSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string): Promise<SysctlValueState>;
   setSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState>;
@@ -702,6 +721,7 @@ export interface ConnectorCapabilityMap {
   "windows.identity": WindowsIdentityConnector;
   "windows.process": WindowsProcessConnector;
   "windows.update": WindowsUpdateConnector;
+  "windows.power": WindowsPowerConnector;
 }
 
 export type CapabilityConnector<C extends ConnectorCapability> = ConnectorCapabilityMap[C];

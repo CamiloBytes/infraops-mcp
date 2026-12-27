@@ -11,7 +11,7 @@ const {
 const { connectorCapabilityIds } = await import("../dist/interfaces/server-connector.js");
 
 test("catálogo controlado: cada operación expone un lifecycle uniforme y completo", () => {
-  assert.equal(operationCatalog.length, 23);
+  assert.equal(operationCatalog.length, 24);
   const ids = operationCatalog.map((operation) => operation.id);
   assert.equal(new Set(ids).size, ids.length);
 
@@ -61,6 +61,17 @@ test("lifecycle: parseo normaliza KB a mayúsculas y rechaza entradas inválidas
 
 test("lifecycle: valores solicitados compuestos y precondiciones quedan en la operación", () => {
   const firewallUpdate = getOperationDefinition("windows.firewall.rule.update");
+  const power = getOperationDefinition("windows.power.control");
+  assert.ok(power);
+  assert.equal(power.connectorCapability, "windows.power");
+  assert.equal(power.risk, "change_critical");
+  assert.equal(power.supportsRollback, true);
+  assert.equal(power.maxAttempts, 1);
+  const powerParams = parseControlledOperationParams(power, { action: "restart" });
+  assert.equal(powerParams.success, true);
+  assert.equal(powerParams.params.delaySeconds, 60);
+  assert.equal(parseControlledOperationParams(power, { action: "restart", delaySeconds: 5 }).success, false);
+
   const systemdActive = getOperationDefinition("linux.systemd.unit.set_active");
   const firewallCreate = getOperationDefinition("windows.firewall.rule.create");
   assert.ok(firewallUpdate && systemdActive && firewallCreate);

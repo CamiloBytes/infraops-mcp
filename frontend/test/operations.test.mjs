@@ -164,6 +164,40 @@ test("operations frontend: formulario dinámico conserva select, boolean, texto 
   });
 });
 
+test("operations frontend: formulario dinámico soporta campos numéricos con límites y default", () => {
+  const operation = {
+    ...baseOperation,
+    id: "windows.power.control",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["restart", "shutdown"] },
+        delaySeconds: { type: "number", minimum: 30, maximum: 3600, default: 60 },
+      },
+      required: ["action"],
+    },
+  };
+  const fields = operationFormFields(operation);
+  assert.equal(fields.find((field) => field.name === "delaySeconds")?.kind, "number");
+  assert.match(fields.find((field) => field.name === "delaySeconds")?.hint ?? "", /30 y 3600/);
+  assert.deepEqual(initialOperationValues(operation), { action: "restart", delaySeconds: "60" });
+  assert.deepEqual(buildOperationParams(operation, { action: "restart", delaySeconds: "120" }), {
+    ok: true, params: { action: "restart", delaySeconds: 120 },
+  });
+  assert.deepEqual(buildOperationParams(operation, { action: "shutdown", delaySeconds: "" }), {
+    ok: true, params: { action: "shutdown" },
+  });
+  const notNumber = buildOperationParams(operation, { action: "restart", delaySeconds: "abc" });
+  assert.equal(notNumber.ok, false);
+  assert.match(notNumber.message, /número entero/);
+  const tooLow = buildOperationParams(operation, { action: "restart", delaySeconds: "5" });
+  assert.equal(tooLow.ok, false);
+  assert.match(tooLow.message, /al menos 30/);
+  const tooHigh = buildOperationParams(operation, { action: "restart", delaySeconds: "5000" });
+  assert.equal(tooHigh.ok, false);
+  assert.match(tooHigh.message, /no puede superar 3600/);
+});
+
 test("operations frontend: runConfirmedMutation unifica confirmar, mutar, avisar y refrescar", async () => {
   const calls = [];
   const result = { status: "succeeded" };

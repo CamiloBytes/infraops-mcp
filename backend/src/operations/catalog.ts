@@ -4,6 +4,7 @@ import { windowsFirewallOperations } from "./windows/firewall.js";
 import { windowsHostOperations } from "./windows/host.js";
 import { windowsIdentityOperations } from "./windows/identity.js";
 import { windowsIisOperations } from "./windows/iis.js";
+import { windowsPowerOperations } from "./windows/power.js";
 import { windowsScheduledTaskOperations } from "./windows/scheduled-tasks.js";
 import { windowsServiceOperations } from "./windows/services.js";
 
@@ -14,6 +15,7 @@ const definitions = [
   ...windowsServiceOperations,
   ...windowsIdentityOperations,
   ...windowsIisOperations,
+  ...windowsPowerOperations,
   ...linuxOperations,
 ];
 
