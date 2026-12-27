@@ -1,5 +1,33 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Configuración de raíces permitidas (`fileRoots`) desde la vista
+
+### Objetivo
+
+Permitir que un administrador configure las raíces permitidas de archivos por servidor desde **Configuración → Carpetas permitidas**, sin reenviar credenciales, con validación por sistema operativo, alcance, auditoría y sin exponer rutas fuera de la allowlist.
+
+### Archivos involucrados
+
+- `backend/src/services/infrastructure-service.ts`: métodos `listFileRootSettings` y `updateServerFileRoots`; vista de raíces configuradas/efectivas/predeterminadas, validación reutilizada (`normalizeFileRoots`), actualización sin alterar credenciales y auditoría `server.file_roots.updated` (sin secretos).
+- `backend/src/controllers/settings-controller.ts`: `GET /api/settings/file-roots` y `PUT /api/settings/file-roots/:serverId` con permiso `servers:write`, validación Zod y rate limit.
+- `backend/src/app.ts`: inyección de `InfrastructureService` en el controlador de configuración.
+- `frontend/src/validation.ts`: `parseFileRootsText` para validar y normalizar rutas Windows/Linux en el cliente.
+- `frontend/src/hooks/useFileRoots.ts` y `frontend/src/hooks/index.ts`: carga con cancelación, estado de guardado por servidor y actualización de raíces.
+- `frontend/src/organisms/FileRootCard.tsx` y `frontend/src/organisms/index.ts`: tarjeta por servidor con rutas efectivas, editor, guardar y restablecer predeterminadas.
+- `frontend/src/pages/FileRootsPage.tsx` y `frontend/src/pages/index.ts`: página de configuración con permisos `settings:manage` y `servers:write`.
+- `frontend/src/routes/settings.tsx` y `frontend/src/routes/Router.tsx`: pestaña **Carpetas permitidas** y ruta `/configuracion/archivos`, más el fallback SPA existente `/configuracion/:section`.
+- `backend/test/settings-file-roots.test.mjs` (nuevo): listado, normalización, credenciales intactas, auditoría, validación de rutas Windows/Linux, permisos y alcance.
+- Documentación: `README.md`, `docs/guias/MANUAL_USUARIO.md`, `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md` y este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto en contratos, backend y frontend.
+- `pnpm lint`: sin errores.
+- `pnpm test` (con `OPENSSL_BIN`): 66 pruebas, 62 aprobadas, 0 fallidas y 4 omitidas por diseño; incluye las 4 pruebas nuevas de `backend/test/settings-file-roots.test.mjs`.
+- Pruebas dirigidas `backend/test/settings-file-roots.test.mjs`: 4 aprobadas; `frontend/test/dev-proxy.test.mjs`: 1 aprobada.
+- `git diff --check`: solo avisos esperados de conversión LF/CRLF en Windows.
+- La vista permite dejar la lista vacía para volver a las raíces predeterminadas del SO; los cambios quedan auditados. El plan de animaciones y diseño visual queda pendiente para una tarea posterior. Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Fix WinRM `spawn ENAMETOOLONG` tras añadir diagnósticos
 
 ### Objetivo

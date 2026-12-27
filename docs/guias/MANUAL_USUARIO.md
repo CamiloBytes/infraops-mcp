@@ -188,6 +188,8 @@ Las herramientas de diagnóstico de solo lectura (`servers.system_info`, `server
 
 Las herramientas de archivos y recursos compartidos requieren `servers:files:read` (`servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con ruta). Solo operan dentro de las raíces permitidas del servidor (`fileRoots`), rechazan `..` y enlaces simbólicos fuera de la raíz, limitan el texto a 64 KiB y bloquean archivos sensibles por nombre. `servers.create_folder` requiere `servers:files:write`; `servers.create_shared_folder` y `servers.set_permissions` requieren `servers:shares:manage`. Estas tres últimas crean una solicitud pendiente que otra persona debe aprobar en **Aprobaciones → Archivos y permisos**.
 
+Un administrador con permisos `settings:manage` y `servers:write` puede ajustar las raíces permitidas de los servidores dentro de su alcance desde **Configuración → Carpetas permitidas**, sin volver a introducir credenciales. Dejar la lista vacía restablece las predeterminadas del sistema operativo; los cambios quedan auditados como `server.file_roots.updated`.
+
 Las herramientas de inventario de solo lectura (`servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`) requieren `servers:inventory:read`; `audit.search` requiere `audit:read`; e `infra.overview` devuelve un resumen según los permisos efectivos del usuario.
 
 Las herramientas de administración adicionales están limitadas al protocolo SSH y al alcance de la cuenta:

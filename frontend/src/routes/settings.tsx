@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useOutletContext } from "react-router-dom";
 import { CertificatesPage } from "../pages/CertificatesPage";
+import { FileRootsPage } from "../pages/FileRootsPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
 import { RolePermissionsPage } from "../pages/RolePermissionsPage";
 import { can } from "../permissions";
@@ -29,6 +30,7 @@ export function SettingsRoute() {
   };
   const tabs = [
     { to: "/configuracion", label: "Certificados", end: true, allowed: can(user, "settings:manage") },
+    { to: "/configuracion/archivos", label: "Carpetas permitidas", end: false, allowed: can(user, "settings:manage") && can(user, "servers:write") },
     { to: "/configuracion/roles", label: "Roles y permisos", end: false, allowed: can(user, "permissions:manage") },
     { to: "/configuracion/permisos", label: "Permisos por usuario", end: false, allowed: can(user, "permissions:manage") },
   ].filter((tab) => tab.allowed);
@@ -57,4 +59,9 @@ export function RolePermissionsRoute() {
 export function PermissionsRoute() {
   const context = useOutletContext<SettingsContext>();
   return <PermissionsPage user={context.user} feedback={context.feedback} />;
+}
+
+export function FileRootsRoute() {
+  const context = useOutletContext<SettingsContext>();
+  return <FileRootsPage user={context.user} feedback={context.feedback} />;
 }

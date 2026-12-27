@@ -3,6 +3,7 @@ export { useAuthProviders, type AuthProviders } from "./useAuthProviders";
 export { useCloudApprovals } from "./useCloudApprovals";
 export { useCloudConnectionForm } from "./useCloudConnectionForm";
 export { cloudActionLabel, cloudInstanceFields, cloudInventoryQuery, useCloudInventory } from "./useCloudInventory";
+export { useFileRoots, type FileRootServer } from "./useFileRoots";
 export { useInventory } from "./useInventory";
 export { useMcpAccess } from "./useMcpAccess";
 export { useQuery } from "./useQuery";

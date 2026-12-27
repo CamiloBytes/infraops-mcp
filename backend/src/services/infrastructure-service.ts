@@ -46,7 +46,7 @@ import {
   type TimeSyncStatus,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
@@ -167,8 +167,35 @@ function fileChangePermission(operation: FileChangeOperation): string {
   return operation === "create_folder" ? "servers:files:write" : "servers:shares:manage";
 }
 
-function effectiveFileRoots(server: ServerRecord): string[] {
+export interface FileRootServerSettings {
+  id: string;
+  name: string;
+  host: string;
+  os: "linux" | "windows";
+  connector: "ssh" | "winrm";
+  fileRoots: string[];
+  effectiveFileRoots: string[];
+  defaultFileRoots: string[];
+  usesDefaults: boolean;
+}
+
+function effectiveFileRoots(server: { os: "linux" | "windows"; fileRoots?: string[] }): string[] {
   return server.fileRoots?.length ? server.fileRoots : DEFAULT_FILE_ROOTS[server.os];
+}
+
+function fileRootServerSettings(server: Pick<PublicServer, "id" | "name" | "host" | "os" | "connector" | "fileRoots">): FileRootServerSettings {
+  const configured = server.fileRoots ?? [];
+  return {
+    id: server.id,
+    name: server.name,
+    host: server.host,
+    os: server.os,
+    connector: server.connector,
+    fileRoots: configured,
+    effectiveFileRoots: effectiveFileRoots(server),
+    defaultFileRoots: DEFAULT_FILE_ROOTS[server.os],
+    usesDefaults: configured.length === 0,
+  };
 }
 
 function normalizeRemotePath(os: "linux" | "windows", rawPath: string): string {
@@ -672,6 +699,36 @@ export class InfrastructureService {
     if (!updated) throw new MissingEntityError("Servidor no encontrado");
     await this.repository.addAudit(user.id, "server.updated", "server", updated.id, { name: updated.name, host: updated.host });
     return updated;
+  }
+
+  async listFileRootSettings(user: User): Promise<FileRootServerSettings[]> {
+    this.require(user, "servers:write");
+    const servers = await this.repository.listServers({ allowedServerIds: user.allowedServerIds });
+    return servers.map(fileRootServerSettings);
+  }
+
+  async updateServerFileRoots(user: User, id: string, fileRoots: unknown): Promise<FileRootServerSettings> {
+    const current = await this.authorizedServer(user, id, "servers:write");
+    const normalized = normalizeFileRoots(fileRoots, current.os);
+    const updated = await this.repository.updateServer(id, {
+      name: current.name,
+      host: current.host,
+      os: current.os,
+      connector: current.connector,
+      port: current.port,
+      credentialCiphertext: current.credentialCiphertext,
+      tags: current.tags ?? [],
+      location: current.location ?? "on_premise",
+      fileRoots: normalized,
+    });
+    if (!updated) throw new MissingEntityError("Servidor no encontrado");
+    const view = fileRootServerSettings(updated);
+    await this.repository.addAudit(user.id, "server.file_roots.updated", "server", updated.id, {
+      fileRoots: JSON.stringify(normalized),
+      rootCount: normalized.length,
+      usesDefaults: view.usesDefaults,
+    });
+    return view;
   }
 
   async deleteServer(user: User, id: string): Promise<boolean> {

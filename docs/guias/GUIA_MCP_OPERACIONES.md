@@ -73,7 +73,7 @@ Las consultas de diagnóstico tienen tiempo máximo (15 s en SSH y 25 s en WinRM
 | `servers.create_shared_folder` | Crea una solicitud de carpeta compartida. Linux: `mode`, `owner`, `group`; Windows: `shareName`, `principal`, `access` (`read`, `modify`, `full`) creando recurso SMB y ACL NTFS. | `servers:shares:manage`; aprobación posterior obligatoria. |
 | `servers.set_permissions` | Crea una solicitud de cambio de permisos. Linux: `mode` octal, `owner`, `group`, `recursive`. Windows: `owner`, `acl` (`principal`, `rights`, `access`), `recursive`. | `servers:shares:manage`; aprobación posterior obligatoria. |
 
-Todas las rutas se resuelven contra `fileRoots` del servidor. Por defecto Linux permite `/var/www`, `/srv`, `/opt` y `/etc/nginx`; Windows permite `C:\inetpub` y `C:\Shares`. Un admin puede definir raíces concretas al crear o actualizar un servidor con el campo `fileRoots` en `createServer`/`updateServer`. Se rechazan rutas relativas, `..`, enlaces simbólicos y rutas fuera de la allowlist. Las lecturas y cambios de archivos se auditan como `server.files.operation`, `server.files.denied`, `server.files.failed` y `file.change.*` sin guardar contenido.
+Todas las rutas se resuelven contra `fileRoots` del servidor. Por defecto Linux permite `/var/www`, `/srv`, `/opt` y `/etc/nginx`; Windows permite `C:\inetpub` y `C:\Shares`. Un admin puede definir raíces concretas desde **Configuración → Carpetas permitidas** o al crear/actualizar un servidor con el campo `fileRoots` en `createServer`/`updateServer`; la vista de configuración guarda sin reenviar credenciales y audita `server.file_roots.updated`. Se rechazan rutas relativas, `..`, enlaces simbólicos y rutas fuera de la allowlist. Las lecturas y cambios de archivos se auditan como `server.files.operation`, `server.files.denied`, `server.files.failed` y `file.change.*` sin guardar contenido.
 
 ### Logs y auditoría
 
@@ -83,7 +83,7 @@ Todas las rutas se resuelven contra `fileRoots` del servidor. Por defecto Linux 
 | `servers.log_sources` | Fuentes de log disponibles y permitidas. | `servers:diagnostics:read`. |
 | `audit.search` | Consulta eventos de auditoría con filtros `eventType`, `actor`, `targetType`, `targetId`, `from`, `to` y `limit` (máximo 200). | `audit:read`. |
 
-`audit.search` devuelve los eventos con `detailsJson`; la propia consulta queda registrada como `audit.searched`. Ejemplos de eventos: `role.permission.updated`, `user.permission.updated`, `file.change.requested`, `file.change.approved`, `file.change.rejected`, `file.change.succeeded`, `file.change.failed`, `action.approved`, `action.rejected`, `server.diagnostic.operation` y `server.inventory.operation`.
+`audit.search` devuelve los eventos con `detailsJson`; la propia consulta queda registrada como `audit.searched`. Ejemplos de eventos: `role.permission.updated`, `user.permission.updated`, `server.file_roots.updated`, `file.change.requested`, `file.change.approved`, `file.change.rejected`, `file.change.succeeded`, `file.change.failed`, `action.approved`, `action.rejected`, `server.diagnostic.operation` y `server.inventory.operation`.
 
 ### Inventario de seguridad y cumplimiento
 
