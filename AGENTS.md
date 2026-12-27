@@ -8,6 +8,7 @@
 - Antes de modificar código, lee la skill de buenas prácticas que corresponda al paquete: `nodejs-backend-patterns` para backend y `vercel-react-best-practices` para frontend.
 - Toda la documentación vive en `docs/` con subcarpetas: `planes/` (`PLAN_*.md`), `guias/` (guías y manuales), `reglas/` (catálogos y reglas) y `registros/` (bitácora de avances). Sólo `README.md` y `AGENTS.md` permanecen en la raíz.
 - En este repositorio, cada tarea de trabajo debe dejar o actualizar un archivo de registro/plan con las secciones `Objetivo` y `Archivos involucrados`, además de su estado y validación cuando corresponda. Usa `docs/registros/CONTEXTO.md` para avances generales y un `docs/planes/PLAN_*.md` para planes específicos; registra únicamente rutas y resultados no sensibles, nunca secretos, tokens, contraseñas ni material de llaves.
+- Al iniciar o cambiar de plan (`docs/planes/PLAN_*.md`), crea o cambia a una rama Git propia del plan antes de escribir código (por ejemplo `feature/subplan-01-plataforma-seguridad-escala`). Si la rama no existe, créala desde la rama actual; no mezcles cambios de planes distintos en la misma rama y registra la rama usada en `docs/registros/CONTEXTO.md`.
 
 ## Preferencia React del usuario
 

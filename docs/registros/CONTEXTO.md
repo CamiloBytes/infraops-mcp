@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Rama propia para el Subplan 01 y regla de rama por plan
+
+### Objetivo
+
+Crear y activar una rama Git dedicada para continuar el resto del Subplan 01 y dejar constancia en las reglas del proyecto de que cada cambio de plan/subplan debe hacerse en su propia rama.
+
+### Archivos involucrados y rama
+
+- Rama creada y activa: `feature/subplan-01-plataforma-seguridad-escala`, partiendo de `2e06d49` (incluye el bloque 1A de auditoría tamper-evident y exportación). La rama anterior `feature/mcp-diagnostico` conserva el historial previo y el commit de auditoría ya publicado.
+- `AGENTS.md`: regla para crear o cambiar de rama al iniciar o cambiar de plan, sin mezclar planes distintos y registrando la rama en `CONTEXTO.md`.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `git branch --show-current` → `feature/subplan-01-plataforma-seguridad-escala`.
+- Rama publicada en `origin` con seguimiento local (`-u`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Plan maestro / Subplan 01: auditoría tamper-evident y exportación
 
 ### Objetivo
