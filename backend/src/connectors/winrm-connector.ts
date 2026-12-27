@@ -59,6 +59,9 @@ import type {
   WindowsOsDetails,
   WindowsPhysicalDiskInfo,
   WindowsProcessState,
+  WindowsUpdateInstallResult,
+  WindowsUpdateStatus,
+  WindowsUpdateStatusEntry,
   FirewallRuleState,
   ScheduledTaskState,
   SetPermissionsRequest,
@@ -116,6 +119,7 @@ export type WinRmMode =
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
   | "scheduledTaskSnapshot" | "registerScheduledTask" | "unregisterScheduledTask" | "restoreScheduledTask"
   | "windowsProcessState" | "terminateWindowsProcess"
+  | "windowsUpdateStatus" | "installWindowsUpdates"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -908,6 +912,61 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
     [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
+  } elseif ($mode -eq 'windowsUpdateStatus') {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $results = @()
+    foreach ($kb in @($req.kbArticleIds)) {
+      $kbValue = ([string]$kb).ToUpper()
+      $number = $kbValue -replace '^KB',''
+      $pending = $false
+      $installed = $false
+      $title = $null
+      try {
+        $pendingResult = $searcher.Search("IsInstalled=0 and IsHidden=0 and KBArticleIDs='$number'")
+        if (@($pendingResult.Updates).Count -gt 0) {
+          $pending = $true
+          $title = [string]$pendingResult.Updates.Item(0).Title
+        }
+      } catch {}
+      try {
+        $installedResult = $searcher.Search("IsInstalled=1 and KBArticleIDs='$number'")
+        if (@($installedResult.Updates).Count -gt 0) {
+          $installed = $true
+          if (-not $title) { $title = [string]$installedResult.Updates.Item(0).Title }
+        }
+      } catch {}
+      $results += [pscustomobject]@{ kb = $kbValue; title = $title; pending = $pending; installed = $installed }
+    }
+    [pscustomobject]@{ updates = @($results) }
+  } elseif ($mode -eq 'installWindowsUpdates') {
+    $kbList = @($req.kbArticleIds | ForEach-Object { ([string]$_).ToUpper() })
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+    $selected = New-Object -ComObject Microsoft.Update.UpdateColl
+    $found = @()
+    foreach ($update in @($result.Updates)) {
+      $updateKbs = @($update.KBArticleIDs | ForEach-Object { 'KB' + [string]$_ })
+      $matching = @($updateKbs | Where-Object { $kbList -contains $_ })
+      if ($matching.Count -gt 0) {
+        if (-not $update.EulaAccepted) { try { $update.AcceptEula() } catch {} }
+        [void]$selected.Add($update)
+        foreach ($kbMatch in $matching) { $found += $kbMatch }
+      }
+    }
+    $missing = @($kbList | Where-Object { $found -notcontains $_ })
+    if ($missing.Count -gt 0) { throw ('No se encontraron actualizaciones pendientes: ' + ($missing -join ', ')) }
+    if ($selected.Count -eq 0) { throw 'No hay actualizaciones para instalar' }
+    $downloader = $session.CreateUpdateDownloader()
+    $downloader.Updates = $selected
+    $downloadResult = $downloader.Download()
+    if ($downloadResult.ResultCode -notin @(2, 3)) { throw ('La descarga de actualizaciones falló con código ' + $downloadResult.ResultCode) }
+    $installer = $session.CreateUpdateInstaller()
+    $installer.Updates = $selected
+    $installResult = $installer.Install()
+    if ($installResult.ResultCode -notin @(2, 3)) { throw ('La instalación de actualizaciones falló con código ' + $installResult.ResultCode) }
+    [pscustomobject]@{ installed = @($found | Select-Object -Unique); rebootRequired = [bool]$installResult.RebootRequired }
   } elseif ($mode -eq 'windowsProcessState') {
     $pidValue = [int]$req.pid
     $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1219,6 +1278,43 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     if (!current.name || current.name.toLowerCase() !== expectedName.toLowerCase()) throw new Error("El PID no corresponde al proceso indicado");
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "terminateWindowsProcess", { pid }), {});
     return this.normalizeWindowsProcessState(result, pid);
+  }
+
+  private normalizeWindowsUpdateKbs(kbArticleIds: string[]): string[] {
+    if (!Array.isArray(kbArticleIds) || kbArticleIds.length < 1 || kbArticleIds.length > 10) throw new Error("Indica entre 1 y 10 actualizaciones KB");
+    const normalized: string[] = [];
+    for (const value of kbArticleIds) {
+      if (typeof value !== "string" || !/^KB\d{5,8}$/i.test(value.trim())) throw new Error("El identificador de actualización KB no es válido");
+      const kb = value.trim().toUpperCase();
+      if (normalized.includes(kb)) throw new Error("No repitas identificadores KB");
+      normalized.push(kb);
+    }
+    return normalized;
+  }
+
+  async getWindowsUpdateStatus(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateStatus> {
+    const kbs = this.normalizeWindowsUpdateKbs(kbArticleIds);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsUpdateStatus", { kbArticleIds: kbs }), {});
+    const rawUpdates = Array.isArray(result.updates) ? result.updates : [];
+    const updates: WindowsUpdateStatusEntry[] = kbs.map((kb) => {
+      const found = rawUpdates.map((item) => asObject<Record<string, unknown>>(item, {})).find((item) => String(item.kb ?? "").toUpperCase() === kb);
+      return {
+        kb,
+        title: found?.title === null || found?.title === undefined || found?.title === "" ? null : String(found.title),
+        pending: found?.pending === true || String(found?.pending).toLowerCase() === "true",
+        installed: found?.installed === true || String(found?.installed).toLowerCase() === "true",
+      };
+    });
+    return { updates };
+  }
+
+  async installWindowsUpdates(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateInstallResult> {
+    const kbs = this.normalizeWindowsUpdateKbs(kbArticleIds);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "installWindowsUpdates", { kbArticleIds: kbs }), {});
+    return {
+      installed: Array.isArray(result.installed) ? result.installed.map(String).slice(0, 10) : [],
+      rebootRequired: result.rebootRequired === true || String(result.rebootRequired).toLowerCase() === "true",
+    };
   }
 
   private validateWindowsServiceName(serviceName: string): void {

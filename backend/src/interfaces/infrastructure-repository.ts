@@ -81,6 +81,7 @@ export interface InfrastructureRepository {
   decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">, options?: { maxAttempts?: number }): Promise<OperationRequest | null>;
   cancelOperation(id: string, actor: ActionActor, allowAnyRequester: boolean): Promise<OperationRequest | null>;
   claimOperation(workerId: string, now: Date): Promise<OperationRequest | null>;
+  extendOperationLease?(id: string, workerId: string, now: Date): Promise<boolean>;
   recoverStaleOperations(now: Date, cutoff: Date): Promise<OperationRequest[]>;
   requeueOperation(id: string, workerId: string, availableAt: Date, error: string): Promise<boolean>;
   finishOperation(id: string, workerId: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string, lastError?: string | null): Promise<boolean>;

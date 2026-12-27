@@ -249,6 +249,7 @@ function makeConnector() {
   let failNextScheduledRegister = false;
   const firewallRuleSnapshots = new Map();
   const scheduledTaskSnapshots = new Map();
+  const windowsUpdateStates = new Map();
   let localGroupMemberPresent = false;
   let localUserEnabled = true;
   let rdpEnabled = true;
@@ -267,6 +268,10 @@ function makeConnector() {
     failNextScheduledRegister(value) { failNextScheduledRegister = value; },
     setScheduledTaskEnabledState(value) { scheduledTaskEnabled = value; },
     setWindowsProcessState(value) { windowsProcess = value ? { ...value } : null; },
+    setWindowsUpdates(entries) {
+      windowsUpdateStates.clear();
+      for (const entry of entries) windowsUpdateStates.set(entry.kb.toUpperCase(), { ...entry, kb: entry.kb.toUpperCase() });
+    },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
@@ -462,6 +467,25 @@ function makeConnector() {
       scheduledTaskSnapshots.set(`${taskPath}${taskName}`, xml);
       return { taskName, taskPath, state: "Ready", enabled: true };
     },
+    async getWindowsUpdateStatus(_server, _credentials, kbArticleIds) {
+      calls.push(["getWindowsUpdateStatus", kbArticleIds.join(",")]);
+      return {
+        updates: kbArticleIds.map((kb) => windowsUpdateStates.get(kb.toUpperCase()) ?? { kb: kb.toUpperCase(), title: null, pending: false, installed: false }),
+      };
+    },
+    async installWindowsUpdates(_server, _credentials, kbArticleIds) {
+      calls.push(["installWindowsUpdates", kbArticleIds.join(",")]);
+      for (const kb of kbArticleIds) {
+        const current = windowsUpdateStates.get(kb.toUpperCase());
+        windowsUpdateStates.set(kb.toUpperCase(), {
+          kb: kb.toUpperCase(),
+          title: current?.title ?? `Actualización ${kb.toUpperCase()}`,
+          pending: false,
+          installed: true,
+        });
+      }
+      return { installed: kbArticleIds, rebootRequired: true };
+    },
     async getWindowsProcessState(_server, _credentials, pid) {
       calls.push(["getWindowsProcessState", pid]);
       if (!windowsProcess || windowsProcess.pid !== pid || !windowsProcess.exists) return { pid, name: null, exists: false };
@@ -566,7 +590,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 22);
+    assert.equal(catalog.json.operations.length, 23);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -576,6 +600,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.create" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.update" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.delete" && entry.supportsRollback === true && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.update.install" && entry.supportsRollback === false && entry.maxAttempts === 1 && entry.timeoutMs === 900_000));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -1125,6 +1150,51 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(missingTaskDelete.status, 400);
     assert.match(missingTaskDelete.json.error, /no existe/);
+
+    const invalidKbFormat = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install", serverId: windowsServer.id, params: { kbArticleIds: ["KB123"] } },
+    });
+    assert.equal(invalidKbFormat.status, 400);
+    const duplicateKbs = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install", serverId: windowsServer.id, params: { kbArticleIds: ["KB5031234", "kb5031234"] } },
+    });
+    assert.equal(duplicateKbs.status, 400);
+    connector.setWindowsUpdates([
+      { kb: "KB5031234", title: "Actualización acumulativa", pending: true, installed: false },
+      { kb: "KB5035678", title: "Actualización de seguridad", pending: true, installed: false },
+    ]);
+    const installUpdates = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install", serverId: windowsServer.id, params: { kbArticleIds: ["KB5031234", "kb5035678"] } },
+    });
+    assert.equal(installUpdates.status, 201);
+    const installPlan = JSON.parse(installUpdates.json.operation.planJson);
+    assert.equal(installPlan.before, "pending");
+    assert.equal(installPlan.requested, "installed");
+    const installedUpdates = await request(`/api/operations/${installUpdates.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(installedUpdates.status, 200);
+    assert.equal(installedUpdates.json.operation.status, "succeeded");
+    const installedResult = JSON.parse(installedUpdates.json.operation.result);
+    assert.equal(installedResult.observed, "installed");
+    assert.ok(Array.isArray(installedResult.updates) && installedResult.updates.every((entry) => entry.installed === true));
+    assert.ok(connector.calls.some((call) => call[0] === "installWindowsUpdates" && call[1] === "KB5031234,KB5035678"));
+    const alreadyInstalled = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install", serverId: windowsServer.id, params: { kbArticleIds: ["KB5031234"] } },
+    });
+    assert.equal(alreadyInstalled.status, 400);
+    assert.match(alreadyInstalled.json.error, /deben estar pendientes/);
+    connector.setWindowsUpdates([
+      { kb: "KB5031111", pending: true, installed: false },
+      { kb: "KB5032222", pending: false, installed: true },
+    ]);
+    const mixedUpdates = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install", serverId: windowsServer.id, params: { kbArticleIds: ["KB5031111", "KB5032222"] } },
+    });
+    assert.equal(mixedUpdates.status, 400);
 
     const retryNonFailed = await request(`/api/operations/${firewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
     assert.equal(retryNonFailed.status, 400);
@@ -1683,6 +1753,28 @@ test("WinRM: crear, actualizar, restaurar y eliminar tareas programadas valida d
   await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, triggerType: "daily", startTime: null }, false), /hora diaria/);
   await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, program: "notepad.exe" }, false), /no es válido/);
   assert.ok(modes.some((entry) => entry.mode === "registerScheduledTask" && entry.extra.force === false));
+});
+
+test("WinRM: estado e instalación de actualizaciones Windows valida KB y normaliza resultados", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsUpdateStatus") {
+      return { updates: extra.kbArticleIds.map((kb) => ({ kb: kb.toLowerCase(), title: "Parche de prueba", pending: true, installed: false })) };
+    }
+    if (mode === "installWindowsUpdates") return { installed: extra.kbArticleIds, rebootRequired: true };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const status = await connector.getWindowsUpdateStatus(serverRecord, credentials, ["kb5031234"]);
+  assert.deepEqual(status, { updates: [{ kb: "KB5031234", title: "Parche de prueba", pending: true, installed: false }] });
+  const installed = await connector.installWindowsUpdates(serverRecord, credentials, ["kb5031234", "KB5035678"]);
+  assert.deepEqual(installed, { installed: ["KB5031234", "KB5035678"], rebootRequired: true });
+  await assert.rejects(() => connector.getWindowsUpdateStatus(serverRecord, credentials, ["KB123"]), /KB no es válido/);
+  await assert.rejects(() => connector.getWindowsUpdateStatus(serverRecord, credentials, ["KB5031234", "kb5031234"]), /No repitas/);
+  await assert.rejects(() => connector.installWindowsUpdates(serverRecord, credentials, []), /entre 1 y 10/);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsUpdateStatus", "installWindowsUpdates"]);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

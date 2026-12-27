@@ -40,7 +40,9 @@ export const config = {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
   powershellBin: process.env.POWERSHELL_BIN?.trim() || (process.platform === "win32" ? "powershell.exe" : "pwsh"),
-  operationTimeoutMs: Math.max(1, Number(process.env.OPERATION_TIMEOUT_MS ?? 30_000) || 30_000),
+  operationTimeoutMs: process.env.OPERATION_TIMEOUT_MS?.trim()
+    ? Math.max(1, Number(process.env.OPERATION_TIMEOUT_MS) || 30_000)
+    : Number.MAX_SAFE_INTEGER,
   operationWorkerConcurrency: integerEnv("OPERATION_WORKER_CONCURRENCY", 2, 1, 16),
   operationWorkerPollMs: integerEnv("OPERATION_WORKER_POLL_MS", 500, 25, 30_000),
   operationLeaseTimeoutMs: integerEnv("OPERATION_LEASE_TIMEOUT_MS", 120_000, 1_000, 3_600_000),

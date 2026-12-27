@@ -138,6 +138,13 @@ const windowsRdpSchema = z.object({
   enabled: z.boolean(),
 }).strict();
 
+const windowsUpdateInstallSchema = z.object({
+  kbArticleIds: z.array(z.string().trim().regex(/^KB\d{5,8}$/i, "Cada actualización debe ser un KB válido (KB + 5 a 8 dígitos)."))
+    .min(1, "Indica al menos una actualización KB.")
+    .max(10, "No se pueden instalar más de 10 actualizaciones a la vez.")
+    .refine((values) => new Set(values.map((value) => value.toUpperCase())).size === values.length, "No repitas identificadores KB."),
+}).strict();
+
 const windowsIisResourceNameSchema = z.string().trim().min(1, "Indica el nombre del recurso IIS.").max(200)
   .regex(/^[A-Za-z0-9_.() -]{1,200}$/, "El nombre del recurso IIS contiene caracteres no permitidos.")
   .refine(noWildcards, "El nombre del recurso IIS no puede contener comodines ni caracteres de control.");
@@ -319,6 +326,23 @@ export const operationCatalog = [
     maxAttempts: 1,
     schema: scheduledTaskRefSchema,
     summarize: (params: { taskPath: string; taskName: string }) => `Eliminar tarea "${params.taskPath}${params.taskName}"`,
+  },
+  {
+    id: "windows.update.install",
+    version: 1,
+    title: "Instalar actualizaciones Windows por KB",
+    description: "Busca actualizaciones pendientes de Windows Update/WSUS por KB, las descarga e instala con Windows Update Agent y verifica su instalación. Puede requerir reinicio y no es reversible. Requiere aprobación crítica.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 900_000,
+    maxAttempts: 1,
+    schema: windowsUpdateInstallSchema,
+    summarize: (params: { kbArticleIds: string[] }) => `Instalar actualizaciones ${params.kbArticleIds.join(", ")}`,
   },
   {
     id: "windows.service.control",
@@ -568,5 +592,8 @@ export function getOperationDefinition(id: string): OperationDefinition | null {
 }
 
 export function operationSupportsRollback(id: string): boolean {
-  return id !== "windows.scheduled_task.run" && id !== "windows.iis.app_pool.recycle" && id !== "windows.process.terminate";
+  return id !== "windows.scheduled_task.run"
+    && id !== "windows.iis.app_pool.recycle"
+    && id !== "windows.process.terminate"
+    && id !== "windows.update.install";
 }

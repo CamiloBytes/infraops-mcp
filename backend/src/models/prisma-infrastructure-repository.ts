@@ -527,6 +527,14 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     }
   }
 
+  async extendOperationLease(id: string, workerId: string, now: Date): Promise<boolean> {
+    const result = await prisma.operationRequest.updateMany({
+      where: { id, status: "running", workerId },
+      data: { lockedAt: now },
+    });
+    return result.count > 0;
+  }
+
   async recoverStaleOperations(now: Date, cutoff: Date): Promise<OperationRequest[]> {
     return prisma.$transaction(async (transaction) => {
       const stale = await transaction.operationRequest.findMany({

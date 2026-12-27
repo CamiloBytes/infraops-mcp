@@ -546,6 +546,22 @@ export interface WindowsProcessState {
   exists: boolean;
 }
 
+export interface WindowsUpdateStatusEntry {
+  kb: string;
+  title: string | null;
+  pending: boolean;
+  installed: boolean;
+}
+
+export interface WindowsUpdateStatus {
+  updates: WindowsUpdateStatusEntry[];
+}
+
+export interface WindowsUpdateInstallResult {
+  installed: string[];
+  rebootRequired: boolean;
+}
+
 export interface RdpEnabledState {
   enabled: boolean;
 }
@@ -576,6 +592,8 @@ export interface ServerOperationConnector {
   restoreScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, xml: string): Promise<ScheduledTaskState>;
   getWindowsProcessState?(server: ServerRecord, credentials: ServerCredentials, pid: number): Promise<WindowsProcessState>;
   terminateWindowsProcess?(server: ServerRecord, credentials: ServerCredentials, pid: number, expectedName: string): Promise<WindowsProcessState>;
+  getWindowsUpdateStatus?(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateStatus>;
+  installWindowsUpdates?(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateInstallResult>;
   getLocalUserEnabledState?(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
   setLocalUserEnabled?(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
   getRdpEnabledState?(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;

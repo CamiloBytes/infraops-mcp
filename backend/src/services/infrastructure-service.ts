@@ -1347,6 +1347,8 @@ export class InfrastructureService {
       supported = typeof connector.getScheduledTaskRunState === "function" && typeof connector.runScheduledTask === "function";
     } else if (operationId === "windows.process.terminate") {
       supported = typeof connector.getWindowsProcessState === "function" && typeof connector.terminateWindowsProcess === "function";
+    } else if (operationId === "windows.update.install") {
+      supported = typeof connector.getWindowsUpdateStatus === "function" && typeof connector.installWindowsUpdates === "function";
     } else if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update" || operationId === "windows.scheduled_task.delete") {
       supported = typeof connector.getScheduledTaskSnapshot === "function"
         && typeof connector.registerScheduledTask === "function"
@@ -1384,6 +1386,7 @@ export class InfrastructureService {
     if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update") return "present";
     if (operationId === "windows.scheduled_task.delete") return "absent";
     if (operationId === "windows.process.terminate") return "absent";
+    if (operationId === "windows.update.install") return "installed";
     if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
     if (operationId === "windows.iis.app_pool.recycle") return "started";
     return Boolean(params.enabled);
@@ -1466,6 +1469,21 @@ export class InfrastructureService {
       if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
       const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
       return { value: "present", target: `firewall:${ruleName}`, snapshot };
+    }
+    if (operationId === "windows.update.install") {
+      const kbArticleIds = Array.isArray(params.kbArticleIds) ? params.kbArticleIds.map((value) => String(value).toUpperCase()) : [];
+      if (typeof connector.getWindowsUpdateStatus !== "function") throw new ConnectorError("El conector no admite Windows Update");
+      const status = await connector.getWindowsUpdateStatus(server, credentials, kbArticleIds);
+      const allPending = kbArticleIds.every((kb) => {
+        const entry = status.updates.find((item) => item.kb.toUpperCase() === kb.toUpperCase());
+        return entry?.pending === true && entry.installed !== true;
+      });
+      const allInstalled = kbArticleIds.every((kb) => {
+        const entry = status.updates.find((item) => item.kb.toUpperCase() === kb.toUpperCase());
+        return entry?.installed === true && entry.pending !== true;
+      });
+      const value = allPending ? "pending" : allInstalled ? "installed" : "mixed";
+      return { value, target: `windows_update:${kbArticleIds.join(",")}`, snapshot: { updates: status.updates } };
     }
     if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update" || operationId === "windows.scheduled_task.delete") {
       const taskName = String(params.taskName);
@@ -1632,6 +1650,13 @@ export class InfrastructureService {
       if (revert) return;
       if (typeof connector.terminateWindowsProcess !== "function") throw new ConnectorError("El conector no admite procesos de Windows");
       await connector.terminateWindowsProcess(server, credentials, Number(params.pid), String(params.processName));
+      return;
+    }
+    if (operationId === "windows.update.install") {
+      if (revert) return;
+      const kbArticleIds = Array.isArray(params.kbArticleIds) ? params.kbArticleIds.map((value) => String(value).toUpperCase()) : [];
+      if (typeof connector.installWindowsUpdates !== "function") throw new ConnectorError("El conector no admite Windows Update");
+      await connector.installWindowsUpdates(server, credentials, kbArticleIds);
       return;
     }
     if (operationId === "windows.scheduled_task.create") {
@@ -1808,6 +1833,9 @@ export class InfrastructureService {
     const parsed = definition.schema.safeParse(input.params ?? {});
     if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Parámetros de operación no válidos");
     const params = parsed.data as Record<string, unknown>;
+    if (definition.id === "windows.update.install" && Array.isArray(params.kbArticleIds)) {
+      params.kbArticleIds = params.kbArticleIds.map((value) => String(value).toUpperCase());
+    }
     const justification = typeof input.justification === "string" ? input.justification.trim() : "";
     if (!justification) throw new ValidationError("La justificación es obligatoria");
     if (justification.length > 500) throw new ValidationError("La justificación no puede superar 500 caracteres");
@@ -1850,6 +1878,9 @@ export class InfrastructureService {
     }
     if ((definition.id === "windows.scheduled_task.update" || definition.id === "windows.scheduled_task.delete") && state.value !== "present") {
       throw new ValidationError("La tarea programada no existe");
+    }
+    if (definition.id === "windows.update.install" && state.value !== "pending") {
+      throw new ValidationError("Todas las actualizaciones indicadas deben estar pendientes antes de instalar");
     }
     if (definition.id === "windows.process.terminate") {
       const snapshot = state.snapshot as { name?: string } | undefined;
@@ -2011,10 +2042,17 @@ export class InfrastructureService {
     }
     const operation = await this.repository.claimOperation(workerId, now);
     if (!operation) return false;
+    const heartbeatMs = Math.max(1_000, Math.floor(config.operationLeaseTimeoutMs / 3));
+    const heartbeat = setInterval(() => {
+      if (typeof this.repository.extendOperationLease !== "function") return;
+      void this.repository.extendOperationLease(operation.id, workerId, new Date()).catch(() => false);
+    }, heartbeatMs);
+    heartbeat.unref?.();
     let outcome: OperationExecutionOutcome;
     try {
       outcome = await this.executeClaimedOperation(operation);
     } catch (error) {
+      clearInterval(heartbeat);
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Fallo inesperado en operación (${operation.operationId}) [${operation.id.slice(0, 8)}]: ${detail.slice(0, 300)}`);
       const errorSummary = "Fallo inesperado del worker";
@@ -2043,6 +2081,7 @@ export class InfrastructureService {
       }
       return finished;
     }
+    clearInterval(heartbeat);
     if (outcome.status === "succeeded") {
       const finished = await this.repository.finishOperation(operation.id, workerId, "succeeded", outcome.result, null);
       if (finished) {
@@ -2127,6 +2166,7 @@ export class InfrastructureService {
       }
       if (definition.id === "windows.scheduled_task.create" && before.value !== "absent") throw new Error("La tarea programada ya existe");
       if ((definition.id === "windows.scheduled_task.update" || definition.id === "windows.scheduled_task.delete") && before.value !== "present") throw new Error("La tarea programada ya no existe");
+      if (definition.id === "windows.update.install" && before.value !== "pending") throw new Error("Las actualizaciones ya no están pendientes");
       if (definition.id === "windows.firewall.rule.update") requestedValue = this.operationRequestedValue(definition.id, params, before.value);
       previousValue = before.value;
       previousSnapshot = before.snapshot;
@@ -2151,6 +2191,9 @@ export class InfrastructureService {
         observed: after.value,
         verified: true,
         ...(typeof after.value === "boolean" ? { enabled: after.value } : {}),
+        ...(definition.id === "windows.update.install" && after.snapshot && typeof after.snapshot === "object" && "updates" in after.snapshot
+          ? { updates: (after.snapshot as { updates?: unknown }).updates }
+          : {}),
       };
       return {
         status: "succeeded",

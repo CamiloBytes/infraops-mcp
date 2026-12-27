@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: instalación controlada de parches Windows Update/WSUS (bloque 2X)
+
+### Objetivo
+
+Instalar parches de Windows Update/WSUS por lista explícita de KB con verificación, timeout extendido y lease renovado durante ejecuciones largas.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operación `windows.update.install` (`change_critical`, `maxAttempts: 1`, `supportsRollback: false`, `timeoutMs: 900000`), esquema de 1–10 KB únicos; catálogo con 23 operaciones.
+- `backend/src/interfaces/server-connector.ts` y `backend/src/connectors/winrm-connector.ts`: tipos `WindowsUpdateStatus`/`WindowsUpdateInstallResult`, modos `windowsUpdateStatus` e `installWindowsUpdates` con `Microsoft.Update.Session`, `IUpdateSearcher`, `IUpdateDownloader`, `IUpdateInstaller`, descarga, aceptación de EULA y verificación.
+- `backend/src/services/infrastructure-service.ts`: preflight exige todos los KB pendientes, verifica que queden instalados, normaliza KB a mayúsculas, agrega estado al resultado y bloquea ejecución si cambian antes de aplicar.
+- `backend/src/config.ts`: `OPERATION_TIMEOUT_MS` pasa a ser techo global opcional; por defecto rige `timeoutMs` de cada operación.
+- `backend/src/interfaces/infrastructure-repository.ts`, `backend/src/models/prisma-infrastructure-repository.ts` y `backend/src/services/infrastructure-service.ts`: `extendOperationLease` y heartbeat en el worker cada `lease/3` para operaciones largas.
+- `backend/test/operations.test.mjs`: catálogo de 23 operaciones, validaciones KB, instalación aprobada, rechazo de ya instaladas/mezcladas y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 14 pruebas aprobadas en el archivo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: crear, actualizar y eliminar tareas programadas (bloque 2W)
 
 ### Objetivo
