@@ -75,6 +75,8 @@ services:
       context: .
     environment:
       NODE_ENV: development
+      INFRAOPS_INSTALLED: "true"
+      INFRAOPS_DATABASE_MODE: "external"
       PORT: 8443
       BIND_HOST: 0.0.0.0
       DATABASE_URL: postgresql://infraops@postgres:5432/infraops

@@ -86,7 +86,7 @@ docker compose --env-file compose.env up --build -d
 docker compose --env-file compose.env ps -a
 ```
 
-Abre [https://localhost:8444](https://localhost:8444). En el primer inicio un contenedor genera un certificado autofirmado para `localhost` y secretos de desarrollo en un volumen Docker privado. El navegador puede advertir que el certificado no es de confianza.
+Abre [https://localhost:8444](https://localhost:8444). En el primer inicio un contenedor genera un certificado autofirmado para `localhost` y secretos de desarrollo en un volumen Docker privado. El navegador puede advertir que el certificado no es de confianza. El servicio `app` arranca con `INFRAOPS_INSTALLED=true` y `INFRAOPS_DATABASE_MODE=external` para entrar directo al panel con las cuentas locales sembradas y usar el PostgreSQL de Compose, sin mostrar el asistente de instalación; no uses `INFRAOPS_INSTALLED=true` en instalaciones que deban configurarse con el asistente.
 
 Las cuentas locales sembradas son `root@infraops.test`, `admin@infraops.test`, `operator@infraops.test` y `reader@infraops.test`; todas usan la misma contraseña generada para esta instalación. Para verla:
 

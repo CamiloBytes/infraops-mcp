@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Corrección de Docker Compose en modo desarrollo
+
+### Objetivo
+
+Corregir el stack de Docker Compose que quedaba atrapado en el asistente de instalación y terminaba usando PostgreSQL embebido en lugar del PostgreSQL del compose.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/runtime/runtime-config.ts`: overrides por entorno `INFRAOPS_INSTALLED` (fuerza modo instalado sin asistente) e `INFRAOPS_DATABASE_MODE` (`external` usa `DATABASE_URL` o la URL almacenada; `embedded` fuerza embebido).
+- `docker-compose.yml`: el servicio `app` define `INFRAOPS_INSTALLED=true` e `INFRAOPS_DATABASE_MODE=external`.
+- `.env.example`: documentadas ambas variables.
+- `backend/test/runtime-config.test.mjs`: pruebas de los overrides.
+- `README.md`: aclarado el arranque de Compose con `INFRAOPS_INSTALLED=true` y base externa.
+
+### Resultado y validación
+
+- `pnpm build` y `pnpm lint`: correctos.
+- `node --test backend/test/runtime-config.test.mjs`: 8 pruebas aprobadas.
+- `docker compose up -d --build`: contenedor `app` saludable, sin PostgreSQL embebido; login local con `admin@infraops.test` responde `200` con sesión. Se rotó la contraseña local de Compose para alinear los usuarios sembrados existentes con el volumen de runtime. Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: cuentas locales y RDP en allowlist (bloque 2J)
 
 ### Objetivo

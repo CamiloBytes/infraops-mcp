@@ -98,12 +98,24 @@ export function loadRuntimeConfig(): RuntimeConfig {
 
   const session = resolveSecret("SESSION_SECRET", stored?.secrets.sessionSecret, generateSessionSecret);
   const credential = resolveSecret("CREDENTIAL_ENCRYPTION_KEY", stored?.secrets.credentialKey, generateCredentialKey);
+  const installedFromEnvironment = process.env.INFRAOPS_INSTALLED?.trim();
+  const installed = installedFromEnvironment === "true"
+    ? true
+    : installedFromEnvironment === "false"
+      ? false
+      : stored?.installed ?? false;
+  const databaseMode = process.env.INFRAOPS_DATABASE_MODE?.trim();
+  const database = databaseMode === "external"
+    ? { mode: "external" as const, url: process.env.DATABASE_URL?.trim() || stored?.database.url }
+    : databaseMode === "embedded"
+      ? { mode: "embedded" as const }
+      : stored?.database ?? { mode: "embedded" as const };
 
   const config: RuntimeConfig = {
     version: 1,
-    installed: stored?.installed ?? false,
+    installed,
     deployment: stored?.deployment ?? "native",
-    database: stored?.database ?? { mode: "embedded" },
+    database,
     publicUrl: stored?.publicUrl,
     tls: stored?.tls ?? { mode: "selfsigned" },
     admin: stored?.admin,

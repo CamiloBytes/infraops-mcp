@@ -56,6 +56,35 @@ test("las variables de entorno tienen prioridad sobre el archivo", () => {
   }
 });
 
+test("INFRAOPS_INSTALLED permite forzar el modo instalado por variables de entorno", () => {
+  process.env.INFRAOPS_INSTALLED = "true";
+  try {
+    assert.equal(loadRuntimeConfig().installed, true);
+  } finally {
+    delete process.env.INFRAOPS_INSTALLED;
+  }
+  process.env.INFRAOPS_INSTALLED = "false";
+  try {
+    assert.equal(loadRuntimeConfig().installed, false);
+  } finally {
+    delete process.env.INFRAOPS_INSTALLED;
+  }
+});
+
+test("INFRAOPS_DATABASE_MODE permite forzar base externa usando DATABASE_URL", () => {
+  process.env.INFRAOPS_DATABASE_MODE = "external";
+  process.env.DATABASE_URL = "postgresql://infraops@postgres:5432/infraops";
+  try {
+    assert.deepEqual(loadRuntimeConfig().database, {
+      mode: "external",
+      url: "postgresql://infraops@postgres:5432/infraops",
+    });
+  } finally {
+    delete process.env.INFRAOPS_DATABASE_MODE;
+    delete process.env.DATABASE_URL;
+  }
+});
+
 test("el archivo queda con permisos restrictivos (solo POSIX)", { skip: process.platform === "win32" }, () => {
   loadRuntimeConfig();
   const mode = statSync(configFile).mode & 0o777;
