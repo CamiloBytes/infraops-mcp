@@ -144,6 +144,8 @@ function makeConnector() {
   let systemdActive = true;
   let windowsServiceStatus = "running";
   let windowsServiceStartMode = "automatic";
+  let firewallRuleCreated = false;
+  let localGroupMemberPresent = false;
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -173,6 +175,28 @@ function makeConnector() {
       calls.push(["setWindowsServiceStartupType", serviceName, startupType]);
       windowsServiceStartMode = startupType;
       return { serviceName, status: windowsServiceStatus, startMode: windowsServiceStartMode };
+    },
+    async firewallRuleExists(_server, _credentials, ruleName) {
+      calls.push(["firewallRuleExists", ruleName]);
+      return { exists: firewallRuleCreated, count: firewallRuleCreated ? 1 : 0 };
+    },
+    async createFirewallRule(_server, _credentials, input) {
+      calls.push(["createFirewallRule", input.ruleName, input.direction, input.action, input.protocol, input.localPort, input.profile]);
+      firewallRuleCreated = true;
+      return { name: input.ruleName, enabled: true, profile: input.profile, direction: input.direction, action: input.action };
+    },
+    async deleteFirewallRule(_server, _credentials, ruleName) {
+      calls.push(["deleteFirewallRule", ruleName]);
+      firewallRuleCreated = false;
+    },
+    async getLocalGroupMemberState(_server, _credentials, groupSid, member) {
+      calls.push(["getLocalGroupMemberState", groupSid, member]);
+      return { groupSid, member, present: localGroupMemberPresent };
+    },
+    async setLocalGroupMember(_server, _credentials, groupSid, member, present) {
+      calls.push(["setLocalGroupMember", groupSid, member, present]);
+      localGroupMemberPresent = present;
+      return { groupSid, member, present };
     },
     async getFirewallRuleState(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleState", ruleName]);
@@ -270,10 +294,13 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 7);
+    assert.equal(catalog.json.operations.length, 10);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.set_start_mode" && entry.connector === "winrm"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.create" && entry.os === "windows"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_group.member.add" && entry.os === "windows"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_group.member.remove" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sysctl.set" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_enabled" && entry.connector === "ssh"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
@@ -431,6 +458,58 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(resolved.status, 200);
     assert.equal(resolved.json.operation.status, "succeeded");
 
+    const invalidFirewallCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "ICMP Demo", direction: "inbound", action: "allow", protocol: "icmpv4", localPort: "443", profile: "any" } },
+    });
+    assert.equal(invalidFirewallCreate.status, 400);
+    const firewallCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Abrir HTTPS", direction: "inbound", action: "allow", protocol: "tcp", localPort: "443", profile: "any" } },
+    });
+    assert.equal(firewallCreate.status, 201);
+    assert.equal(JSON.parse(firewallCreate.json.operation.planJson).before, "absent");
+    assert.equal(JSON.parse(firewallCreate.json.operation.planJson).requested, "present");
+    const firewallCreated = await request(`/api/operations/${firewallCreate.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(firewallCreated.status, 200);
+    assert.equal(firewallCreated.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(firewallCreated.json.operation.result).observed, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "createFirewallRule" && call[1] === "Abrir HTTPS" && call[5] === "443"));
+    const duplicateFirewall = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Abrir HTTPS", direction: "inbound", action: "allow", protocol: "tcp", localPort: "443", profile: "any" } },
+    });
+    assert.equal(duplicateFirewall.status, 400);
+    assert.match(duplicateFirewall.json.error, /Ya existe/);
+
+    const invalidGroupMember = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_group.member.add", serverId: windowsServer.id, params: { group: "remote_desktop_users", member: "operador*" } },
+    });
+    assert.equal(invalidGroupMember.status, 400);
+    const invalidGroup = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_group.member.add", serverId: windowsServer.id, params: { group: "administrators", member: "operador" } },
+    });
+    assert.equal(invalidGroup.status, 400);
+    const groupAdd = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_group.member.add", serverId: windowsServer.id, params: { group: "remote_desktop_users", member: "operador" } },
+    });
+    const groupAdded = await request(`/api/operations/${groupAdd.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(groupAdded.status, 200);
+    assert.equal(groupAdded.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(groupAdded.json.operation.result).observed, true);
+    assert.ok(connector.calls.some((call) => call[0] === "setLocalGroupMember" && call[1] === "S-1-5-32-555" && call[2] === "operador" && call[3] === true));
+    const groupRemove = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_group.member.remove", serverId: windowsServer.id, params: { group: "remote_desktop_users", member: "operador" } },
+    });
+    const groupRemoved = await request(`/api/operations/${groupRemove.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(groupRemoved.status, 200);
+    assert.equal(groupRemoved.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(groupRemoved.json.operation.result).observed, false);
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -580,6 +659,41 @@ test("WinRM: operaciones de servicio normalizan estado y bloquean servicios crí
   await assert.rejects(() => connector.getWindowsServiceState(serverRecord, credentials, "lsass"), /no es válido/);
   await assert.rejects(() => connector.setWindowsServiceState(serverRecord, credentials, "Spooler*", "stop"), /no es válido/);
   await assert.rejects(() => connector.setWindowsServiceStartupType(serverRecord, credentials, "Spooler", "invalid"), /no es válido/);
+});
+
+test("WinRM: creación de reglas de firewall y membresía de grupos locales usan SID y validan parámetros", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "firewallRuleExists") return { exists: false, count: 0 };
+    if (mode === "createFirewallRule") return { name: extra.ruleName, enabled: true, profile: "Any", direction: "Inbound", action: "Allow" };
+    if (mode === "deleteFirewallRule") return true;
+    if (mode === "localGroupMemberState") return { groupSid: extra.groupSid, member: extra.member, present: false };
+    if (mode === "setLocalGroupMember") return { groupSid: extra.groupSid, member: extra.member, present: extra.present };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const exists = await connector.firewallRuleExists(serverRecord, credentials, "Abrir HTTPS");
+  assert.deepEqual(exists, { exists: false, count: 0 });
+  const created = await connector.createFirewallRule(serverRecord, credentials, {
+    ruleName: "Abrir HTTPS", direction: "inbound", action: "allow", protocol: "tcp", localPort: "443", profile: "any",
+  });
+  assert.equal(created.name, "Abrir HTTPS");
+  assert.equal(created.enabled, true);
+  await connector.deleteFirewallRule(serverRecord, credentials, "Abrir HTTPS");
+  const before = await connector.getLocalGroupMemberState(serverRecord, credentials, "S-1-5-32-555", "operador");
+  assert.equal(before.present, false);
+  const added = await connector.setLocalGroupMember(serverRecord, credentials, "S-1-5-32-555", "operador", true);
+  assert.equal(added.present, true);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["firewallRuleExists", "createFirewallRule", "deleteFirewallRule", "localGroupMemberState", "setLocalGroupMember"]);
+  assert.equal(modes[1].extra.localPort, "443");
+  await assert.rejects(() => connector.getLocalGroupMemberState(serverRecord, credentials, "S-1-5-32-544", "operador"), /no permitido/);
+  await assert.rejects(() => connector.setLocalGroupMember(serverRecord, credentials, "S-1-5-32-555", "operador*", true), /no es válido/);
+  await assert.rejects(() => connector.createFirewallRule(serverRecord, credentials, {
+    ruleName: "Mala", direction: "inbound", action: "allow", protocol: "tcp", localPort: "70000", profile: "any",
+  }), /no es válido/);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

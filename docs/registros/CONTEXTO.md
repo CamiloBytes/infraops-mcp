@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: creación de reglas de firewall y membresía de grupos locales (bloque 2D)
+
+### Objetivo
+
+Ampliar la cobertura Windows con creación de reglas de firewall estructuradas y alta/baja de usuarios locales en grupos no críticos, manteniendo preflight, aprobación, verificación, rollback y auditoría.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operaciones `windows.firewall.rule.create` y `windows.local_group.member.add`/`windows.local_group.member.remove`; validación de dirección, acción, protocolo, perfil, puerto y allowlist de grupos locales por SID.
+- `backend/src/interfaces/server-connector.ts`: tipos `FirewallRuleCreateRequest`, `LocalGroupMemberState` y métodos opcionales de operaciones de firewall y grupos locales.
+- `backend/src/connectors/winrm-connector.ts`: modos `firewallRuleExists`, `createFirewallRule`, `deleteFirewallRule`, `localGroupMemberState` y `setLocalGroupMember`; comandos PowerShell estructurados, validación de rangos/puertos y uso de SID para evitar depender de nombres localizados.
+- `backend/src/services/infrastructure-service.ts`: preflight/ejecución/verificación/rollback para las nuevas operaciones; rollback de creación de regla solo elimina si el estado previo era `absent`; errores claros si la regla ya existe.
+- `backend/test/operations.test.mjs`: cobertura de catálogo ampliado, validaciones, creación de regla, duplicado rechazado, alta/baja de grupo permitido y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs`: 6 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: servicios Windows, timeout y concurrencia (bloque 2C)
 
 ### Objetivo

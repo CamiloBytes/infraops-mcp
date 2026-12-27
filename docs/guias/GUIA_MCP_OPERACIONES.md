@@ -50,7 +50,7 @@ Las operaciones controladas también están disponibles por REST autenticado: `G
 
 Operaciones incluidas en el catálogo:
 
-- Windows/WinRM: `windows.service.control` (start/stop/restart; bloquea servicios críticos del sistema), `windows.service.set_start_mode` (automatic/manual/disabled), `windows.firewall.rule.set_enabled`, `windows.scheduled_task.set_enabled`.
+- Windows/WinRM: `windows.service.control` (start/stop/restart; bloquea servicios críticos del sistema), `windows.service.set_start_mode` (automatic/manual/disabled), `windows.firewall.rule.set_enabled`, `windows.firewall.rule.create` (crea regla estructurada y elimina la creada si falla la verificación), `windows.scheduled_task.set_enabled` y `windows.local_group.member.add`/`windows.local_group.member.remove` (solo `Remote Desktop Users` y `Remote Management Users`, resueltos por SID).
 - Linux/SSH: `linux.sysctl.set` (allowlist de claves con rangos numéricos validados), `linux.systemd.unit.set_enabled` (enable/disable) y `linux.systemd.unit.set_active` (start/stop/restart/reload). Los comandos SSH son fijos, validan el nombre de la unidad y no aceptan shell libre.
 
 Cada operación declara `timeoutMs` en el catálogo y el motor aplica un timeout duro configurable con `OPERATION_TIMEOUT_MS` (por defecto 30 s). Solo puede haber una operación aprobada/en ejecución por servidor; las demás solicitudes pendientes deben esperar o reciben un error claro al intentar aprobarse mientras exista otra activa.

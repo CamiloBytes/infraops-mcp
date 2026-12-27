@@ -12,10 +12,29 @@ const windowsServiceNameSchema = z.string().trim().min(1, "Indica el nombre del 
   .refine(noWildcards, "El nombre del servicio no puede contener comodines ni caracteres de control.")
   .refine((value) => !isProtectedWindowsService(value), "No se puede operar sobre un servicio crítico del sistema.");
 
+const firewallRuleNameSchema = z.string().trim().min(1, "Indica el nombre de la regla de firewall.").max(200).refine(noWildcards, "El nombre de la regla no puede contener comodines ni caracteres de control.");
 const firewallRuleSchema = z.object({
-  ruleName: z.string().trim().min(1, "Indica el nombre de la regla de firewall.").max(200).refine(noWildcards, "El nombre de la regla no puede contener comodines ni caracteres de control."),
+  ruleName: firewallRuleNameSchema,
   enabled: z.boolean(),
 }).strict();
+const firewallRuleCreateSchema = z.object({
+  ruleName: firewallRuleNameSchema,
+  direction: z.enum(["inbound", "outbound"], { message: "La dirección debe ser inbound o outbound." }),
+  action: z.enum(["allow", "block"], { message: "La acción debe ser allow o block." }),
+  protocol: z.enum(["tcp", "udp", "icmpv4"], { message: "El protocolo debe ser tcp, udp o icmpv4." }),
+  localPort: z.string().trim().regex(/^\d{1,5}$/, "El puerto local debe ser un número entre 1 y 65535.").optional(),
+  profile: z.enum(["any", "domain", "private", "public"], { message: "El perfil debe ser any, domain, private o public." }),
+}).strict().superRefine((input, context) => {
+  if (input.localPort !== undefined) {
+    const port = Number(input.localPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      context.addIssue({ code: "custom", path: ["localPort"], message: "El puerto local debe estar entre 1 y 65535." });
+    }
+    if (input.protocol === "icmpv4") {
+      context.addIssue({ code: "custom", path: ["localPort"], message: "ICMPv4 no usa puerto local." });
+    }
+  }
+});
 
 const scheduledTaskSchema = z.object({
   taskName: z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200).refine(noWildcards, "El nombre de la tarea no puede contener comodines ni caracteres de control."),
@@ -31,6 +50,19 @@ const windowsServiceControlSchema = z.object({
 const windowsServiceStartModeSchema = z.object({
   serviceName: windowsServiceNameSchema,
   startupType: z.enum(["automatic", "manual", "disabled"], { message: "El tipo de inicio debe ser automatic, manual o disabled." }),
+}).strict();
+
+export const windowsLocalGroupSids = {
+  remote_desktop_users: "S-1-5-32-555",
+  remote_management_users: "S-1-5-32-580",
+} as const;
+export const windowsLocalGroupLabels: Record<keyof typeof windowsLocalGroupSids, string> = {
+  remote_desktop_users: "Usuarios de escritorio remoto",
+  remote_management_users: "Usuarios de administración remota",
+};
+const windowsLocalGroupSchema = z.object({
+  group: z.enum(["remote_desktop_users", "remote_management_users"], { message: "Selecciona un grupo local permitido." }),
+  member: z.string().trim().min(1, "Indica el usuario local.").max(64).regex(/^[A-Za-z0-9_.-]{1,64}$/, "Usa un nombre de usuario local válido sin dominio, rutas ni comodines."),
 }).strict();
 
 const sysctlAllowlist = {
@@ -127,6 +159,54 @@ export const operationCatalog = [
     timeoutMs: 30_000,
     schema: windowsServiceStartModeSchema,
     summarize: (params: { serviceName: string; startupType: string }) => `Cambiar inicio de servicio "${params.serviceName}" a ${params.startupType}`,
+  },
+  {
+    id: "windows.firewall.rule.create",
+    version: 1,
+    title: "Crear regla de firewall",
+    description: "Crea una regla entrante o saliente de Windows Firewall con parámetros estructurados. Si falla la verificación posterior, elimina la regla creada. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    schema: firewallRuleCreateSchema,
+    summarize: (params: { ruleName: string; direction: string; action: string; protocol: string; localPort?: string; profile: string }) => `Crear regla de firewall "${params.ruleName}" (${params.direction}/${params.action} ${params.protocol}${params.localPort ? ` ${params.localPort}` : ""}, perfil ${params.profile})`,
+  },
+  {
+    id: "windows.local_group.member.add",
+    version: 1,
+    title: "Agregar usuario local a grupo permitido",
+    description: "Agrega un usuario local a un grupo local no crítico (Usuarios de escritorio remoto o Usuarios de administración remota) usando su SID, con verificación y rollback. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    schema: windowsLocalGroupSchema,
+    summarize: (params: { group: keyof typeof windowsLocalGroupSids; member: string }) => `Agregar "${params.member}" a ${windowsLocalGroupLabels[params.group]}`,
+  },
+  {
+    id: "windows.local_group.member.remove",
+    version: 1,
+    title: "Quitar usuario local de grupo permitido",
+    description: "Quita un usuario local de un grupo local no crítico (Usuarios de escritorio remoto o Usuarios de administración remota) usando su SID, con verificación y rollback. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    schema: windowsLocalGroupSchema,
+    summarize: (params: { group: keyof typeof windowsLocalGroupSids; member: string }) => `Quitar "${params.member}" de ${windowsLocalGroupLabels[params.group]}`,
   },
   {
     id: "linux.sysctl.set",

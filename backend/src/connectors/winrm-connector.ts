@@ -10,9 +10,11 @@ import type {
   DiskUsageEntry,
   FileOperationResult,
   FilePermissionInfo,
+  FirewallRuleCreateRequest,
   FirewallRuleInfo,
   FolderUsage,
   ListeningPort,
+  LocalGroupMemberState,
   LogSearchQuery,
   LogSearchResult,
   LogSources,
@@ -49,7 +51,7 @@ import type {
   WindowsServiceState,
 } from "../interfaces/server-connector.js";
 import { config } from "../config.js";
-import { isProtectedWindowsService } from "../operations/catalog.js";
+import { isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
 import {
   applyProcessQuery,
   normalizeDiskUsage,
@@ -89,8 +91,10 @@ export type WinRmMode =
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
-  | "firewallRuleState" | "setFirewallRule" | "scheduledTaskState" | "setScheduledTask"
-  | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType";
+  | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "createFirewallRule" | "deleteFirewallRule"
+  | "scheduledTaskState" | "setScheduledTask"
+  | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
+  | "localGroupMemberState" | "setLocalGroupMember";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -611,6 +615,51 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     Set-Service -Name $serviceName -StartupType $resolved -ErrorAction Stop
     $verify = Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction Stop | Select-Object -First 1
     [pscustomobject]@{ serviceName = [string]$verify.Name; status = [string]$verify.State; startMode = [string]$verify.StartMode }
+  } elseif ($mode -eq 'firewallRuleExists') {
+    $ruleName = [string]$req.ruleName
+    $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
+    [pscustomobject]@{ exists = ($rules.Count -gt 0); count = [int]$rules.Count }
+  } elseif ($mode -eq 'createFirewallRule') {
+    $ruleName = [string]$req.ruleName
+    $existing = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) { throw 'La regla de firewall ya existe' }
+    $direction = switch ([string]$req.direction) { 'inbound' { 'Inbound' } 'outbound' { 'Outbound' } default { throw 'Direcci��n no vǭlida' } }
+    $action = switch ([string]$req.action) { 'allow' { 'Allow' } 'block' { 'Block' } default { throw 'Acci��n no vǭlida' } }
+    $protocol = switch ([string]$req.protocol) { 'tcp' { 'TCP' } 'udp' { 'UDP' } 'icmpv4' { 'ICMPv4' } default { throw 'Protocolo no vǭlido' } }
+    $profile = switch ([string]$req.profile) { 'any' { 'Any' } 'domain' { 'Domain' } 'private' { 'Private' } 'public' { 'Public' } default { throw 'Perfil no vǭlido' } }
+    $ruleParams = @{ DisplayName = $ruleName; Direction = $direction; Action = $action; Protocol = $protocol; Profile = $profile; Enabled = 'True' }
+    if ($null -ne $req.localPort -and [string]$req.localPort -ne '') { $ruleParams['LocalPort'] = [string]$req.localPort }
+    New-NetFirewallRule @ruleParams -ErrorAction Stop | Out-Null
+    $verify = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($verify.Count -ne 1) { throw 'No se pudo verificar la regla de firewall creada' }
+    [pscustomobject]@{
+      name = [string]$verify[0].DisplayName
+      enabled = ([string]$verify[0].Enabled -eq 'True')
+      profile = [string]$verify[0].Profile
+      direction = [string]$verify[0].Direction
+      action = [string]$verify[0].Action
+    }
+  } elseif ($mode -eq 'deleteFirewallRule') {
+    $ruleName = [string]$req.ruleName
+    $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($rules.Count -eq 0) { throw 'Regla de firewall no encontrada' }
+    if ($rules.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    Remove-NetFirewallRule -InputObject $rules[0] -ErrorAction Stop
+    $true
+  } elseif ($mode -eq 'localGroupMemberState' -or $mode -eq 'setLocalGroupMember') {
+    $sid = [string]$req.groupSid
+    $member = [string]$req.member
+    $group = Get-LocalGroup -SID $sid -ErrorAction Stop
+    $members = @(Get-LocalGroupMember -Group $group -ErrorAction SilentlyContinue)
+    $present = @($members | Where-Object { ([string]$_.Name).Split('\')[-1] -ieq $member }).Count -gt 0
+    if ($mode -eq 'setLocalGroupMember') {
+      $want = [bool]$req.present
+      if ($want -and -not $present) { Add-LocalGroupMember -Group $group -Member $member -ErrorAction Stop }
+      elseif (-not $want -and $present) { Remove-LocalGroupMember -Group $group -Member $member -ErrorAction Stop }
+      $members = @(Get-LocalGroupMember -Group $group -ErrorAction SilentlyContinue)
+      $present = @($members | Where-Object { ([string]$_.Name).Split('\')[-1] -ieq $member }).Count -gt 0
+    }
+    [pscustomobject]@{ groupSid = $sid; member = $member; present = $present }
   } elseif ($mode -eq 'firewallRuleState') {
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
@@ -839,6 +888,71 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     if (!["automatic", "manual", "disabled"].includes(startupType)) throw new Error("El tipo de inicio del servicio no es válido");
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsServiceStartupType", { serviceName, startupType }), {});
     return this.normalizeWindowsServiceState(result, serviceName);
+  }
+
+  async firewallRuleExists(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }> {
+    this.validateOperationName(ruleName, "El nombre de la regla de firewall");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "firewallRuleExists", { ruleName }), {});
+    const count = Number(result.count ?? (result.exists ? 1 : 0));
+    return { exists: count > 0 || result.exists === true, count: Number.isFinite(count) ? count : 0 };
+  }
+
+  async createFirewallRule(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState> {
+    this.validateOperationName(input.ruleName, "El nombre de la regla de firewall");
+    if (!["inbound", "outbound"].includes(input.direction)) throw new Error("La dirección de la regla no es válida");
+    if (!["allow", "block"].includes(input.action)) throw new Error("La acción de la regla no es válida");
+    if (!["tcp", "udp", "icmpv4"].includes(input.protocol)) throw new Error("El protocolo de la regla no es válido");
+    if (!["any", "domain", "private", "public"].includes(input.profile)) throw new Error("El perfil de la regla no es válido");
+    if (input.localPort !== undefined) {
+      const port = Number(input.localPort);
+      if (!/^\d{1,5}$/.test(input.localPort) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("El puerto local no es válido");
+      if (input.protocol === "icmpv4") throw new Error("ICMPv4 no usa puerto local");
+    }
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "createFirewallRule", {
+      ruleName: input.ruleName,
+      direction: input.direction,
+      action: input.action,
+      protocol: input.protocol,
+      ...(input.localPort !== undefined ? { localPort: input.localPort } : {}),
+      profile: input.profile,
+    }), {});
+    return {
+      name: String(result.name ?? input.ruleName),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+      profile: result.profile === null || result.profile === undefined ? String(input.profile) : String(result.profile),
+      direction: result.direction === null || result.direction === undefined ? String(input.direction) : String(result.direction),
+      action: result.action === null || result.action === undefined ? String(input.action) : String(result.action),
+    };
+  }
+
+  async deleteFirewallRule(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void> {
+    this.validateOperationName(ruleName, "El nombre de la regla de firewall");
+    await this.run(server, credentials, "deleteFirewallRule", { ruleName });
+  }
+
+  private validateLocalGroupInput(groupSid: string, member: string): void {
+    if (!(Object.values(windowsLocalGroupSids) as string[]).includes(groupSid)) throw new Error("Grupo local no permitido");
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(member)) throw new Error("El usuario local no es válido");
+  }
+
+  private normalizeLocalGroupMemberState(result: Record<string, unknown>, groupSid: string, member: string): LocalGroupMemberState {
+    return {
+      groupSid: String(result.groupSid ?? groupSid),
+      member: String(result.member ?? member),
+      present: result.present === true || String(result.present).toLowerCase() === "true",
+    };
+  }
+
+  async getLocalGroupMemberState(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string): Promise<LocalGroupMemberState> {
+    this.validateLocalGroupInput(groupSid, member);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "localGroupMemberState", { groupSid, member }), {});
+    return this.normalizeLocalGroupMemberState(result, groupSid, member);
+  }
+
+  async setLocalGroupMember(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string, present: boolean): Promise<LocalGroupMemberState> {
+    this.validateLocalGroupInput(groupSid, member);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setLocalGroupMember", { groupSid, member, present }), {});
+    return this.normalizeLocalGroupMemberState(result, groupSid, member);
   }
 
   async getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState> {

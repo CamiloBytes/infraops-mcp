@@ -406,7 +406,27 @@ export interface WindowsServiceState {
 export type WindowsServiceAction = "start" | "stop" | "restart";
 export type WindowsServiceStartupType = "automatic" | "manual" | "disabled";
 
+export interface FirewallRuleCreateRequest {
+  ruleName: string;
+  direction: "inbound" | "outbound";
+  action: "allow" | "block";
+  protocol: "tcp" | "udp" | "icmpv4";
+  localPort?: string;
+  profile: "any" | "domain" | "private" | "public";
+}
+
+export interface LocalGroupMemberState {
+  groupSid: string;
+  member: string;
+  present: boolean;
+}
+
 export interface ServerOperationConnector {
+  firewallRuleExists?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }>;
+  createFirewallRule?(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState>;
+  deleteFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void>;
+  getLocalGroupMemberState?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string): Promise<LocalGroupMemberState>;
+  setLocalGroupMember?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string, present: boolean): Promise<LocalGroupMemberState>;
   getWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string): Promise<WindowsServiceState>;
   setWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: WindowsServiceAction): Promise<WindowsServiceState>;
   setWindowsServiceStartupType?(server: ServerRecord, credentials: ServerCredentials, serviceName: string, startupType: WindowsServiceStartupType): Promise<WindowsServiceState>;

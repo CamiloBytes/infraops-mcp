@@ -51,7 +51,7 @@ import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionC
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
-import { getOperationDefinition, operationCatalog, type OperationId } from "../operations/catalog.js";
+import { getOperationDefinition, operationCatalog, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -1220,6 +1220,12 @@ export class InfrastructureService {
         && (operationId === "windows.service.control"
           ? typeof connector.setWindowsServiceState === "function"
           : typeof connector.setWindowsServiceStartupType === "function");
+    } else if (operationId === "windows.firewall.rule.create") {
+      supported = typeof connector.firewallRuleExists === "function"
+        && typeof connector.createFirewallRule === "function"
+        && typeof connector.deleteFirewallRule === "function";
+    } else if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
+      supported = typeof connector.getLocalGroupMemberState === "function" && typeof connector.setLocalGroupMember === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
@@ -1240,10 +1246,29 @@ export class InfrastructureService {
     if (operationId === "linux.systemd.unit.set_active") return String(params.action) !== "stop";
     if (operationId === "windows.service.control") return String(params.action) === "stop" ? "stopped" : "running";
     if (operationId === "windows.service.set_start_mode") return String(params.startupType);
+    if (operationId === "windows.firewall.rule.create") return "present";
+    if (operationId === "windows.local_group.member.add") return true;
+    if (operationId === "windows.local_group.member.remove") return false;
     return Boolean(params.enabled);
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.firewall.rule.create") {
+      const ruleName = String(params.ruleName);
+      if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite creación de reglas de firewall");
+      const state = await connector.firewallRuleExists(server, credentials, ruleName);
+      if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
+      return { value: state.exists ? "present" : "absent", target: `firewall:${ruleName}` };
+    }
+    if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
+      const groupKey = String(params.group) as keyof typeof windowsLocalGroupSids;
+      const groupSid = windowsLocalGroupSids[groupKey];
+      if (!groupSid) throw new ConnectorError("Grupo local no permitido");
+      const member = String(params.member);
+      if (typeof connector.getLocalGroupMemberState !== "function") throw new ConnectorError("El conector no admite grupos locales de Windows");
+      const state = await connector.getLocalGroupMemberState(server, credentials, groupSid, member);
+      return { value: state.present as string | boolean, target: `local_group:${groupKey}:${member}` };
+    }
     if (operationId === "windows.service.control" || operationId === "windows.service.set_start_mode") {
       const serviceName = String(params.serviceName);
       if (typeof connector.getWindowsServiceState !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
@@ -1306,6 +1331,33 @@ export class InfrastructureService {
   }
 
   private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
+    if (operationId === "windows.firewall.rule.create") {
+      const ruleName = String(params.ruleName);
+      if (revert) {
+        if (value === "present") return;
+        if (typeof connector.deleteFirewallRule !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
+        await connector.deleteFirewallRule(server, credentials, ruleName);
+        return;
+      }
+      if (typeof connector.createFirewallRule !== "function") throw new ConnectorError("El conector no admite creación de reglas de firewall");
+      await connector.createFirewallRule(server, credentials, {
+        ruleName,
+        direction: String(params.direction) as "inbound" | "outbound",
+        action: String(params.action) as "allow" | "block",
+        protocol: String(params.protocol) as "tcp" | "udp" | "icmpv4",
+        ...(params.localPort !== undefined ? { localPort: String(params.localPort) } : {}),
+        profile: String(params.profile) as "any" | "domain" | "private" | "public",
+      });
+      return;
+    }
+    if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
+      const groupKey = String(params.group) as keyof typeof windowsLocalGroupSids;
+      const groupSid = windowsLocalGroupSids[groupKey];
+      if (!groupSid) throw new ConnectorError("Grupo local no permitido");
+      if (typeof connector.setLocalGroupMember !== "function") throw new ConnectorError("El conector no admite grupos locales de Windows");
+      await connector.setLocalGroupMember(server, credentials, groupSid, String(params.member), value === true);
+      return;
+    }
     if (operationId === "windows.service.control") {
       if (typeof connector.setWindowsServiceState !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
       const action = revert ? (value === "running" ? "start" : "stop") : String(params.action);
@@ -1375,6 +1427,9 @@ export class InfrastructureService {
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
       throw new ConnectorError("No se pudo preparar la operación en el servidor");
+    }
+    if (definition.id === "windows.firewall.rule.create" && state.value === "present") {
+      throw new ValidationError("Ya existe una regla de firewall con ese nombre");
     }
     const requestedValue = this.operationRequestedValue(definition.id, params);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
