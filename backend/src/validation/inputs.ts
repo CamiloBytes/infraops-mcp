@@ -84,8 +84,14 @@ export const aclEntrySchema = z.object({
   rights: z.enum(["read", "modify", "full"], "Los derechos de la ACL no son válidos"),
   access: z.enum(["allow", "deny"], "El tipo de acceso de la ACL no es válido"),
 }).strict();
+export const fileContentSchema = z.string().max(32000, "El contenido no puede superar 32000 caracteres")
+  .refine((value) => !value.includes("\u0000"), "El contenido no puede incluir caracteres nulos");
+export const fileDestinationSchema = z.string().min(1, "La ruta de destino es obligatoria").max(4096, "La ruta de destino es demasiado larga");
 export const fileChangeSchema = z.object({
   path: pathInputSchema,
+  destination: fileDestinationSchema.optional(),
+  content: fileContentSchema.optional(),
+  overwrite: z.boolean().optional(),
   shareName: shareNameSchema.optional(),
   owner: ownerSchema.optional(),
   group: groupSchema.optional(),
@@ -120,7 +126,15 @@ export const auditExportQuerySchema = z.object({
 });
 
 export const networkProbeFields = {
-  mode: z.enum(["ping", "dns", "tcp"]),
+  mode: z.enum(["ping", "dns", "tcp", "traceroute"]),
   target: z.string().trim().min(1).max(253),
   port: z.number().int().min(1).max(65535).optional(),
 };
+export const windowsEventExportSchema = z.object({
+  logName: z.enum(["Application", "System", "Security"], "El registro de eventos debe ser Application, System o Security"),
+  level: z.enum(["critical", "error", "warning", "info", "debug"], "El nivel de evento no es válido").optional(),
+  since: isoDateSchema.optional(),
+  maxEvents: z.number().int("El máximo de eventos debe estar entre 1 y 100").min(1, "El máximo de eventos debe estar entre 1 y 100").max(100, "El máximo de eventos debe estar entre 1 y 100").optional(),
+  format: z.enum(["jsonl", "csv"], "El formato debe ser jsonl o csv").optional(),
+}).strict();
+export const windowsEventExportFields = windowsEventExportSchema.shape;

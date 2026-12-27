@@ -30,7 +30,7 @@ export interface PublicServer {
 
 export type ServiceAction = "start" | "stop" | "restart";
 export type ActionStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed";
-export type FileChangeOperation = "create_folder" | "create_shared_folder" | "set_permissions";
+export type FileChangeOperation = "create_folder" | "create_shared_folder" | "set_permissions" | "write_text_file" | "copy_path" | "move_path" | "delete_path";
 export type FileChangeStatus = ActionStatus;
 export type OperationStatus = "pending" | "approved" | "queued" | "running" | "rejected" | "succeeded" | "failed" | "cancelled";
 export type OperationWindowKind = "maintenance" | "freeze";

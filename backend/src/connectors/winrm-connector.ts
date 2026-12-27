@@ -18,7 +18,9 @@ import type {
   FolderUsage,
   IisApplicationInfo,
   IisAppPoolInfo,
+  IisAppPoolStartModeState,
   IisAppPoolState,
+  IisBindingState,
   IisInventory,
   IisResourceState,
   IisSiteInfo,
@@ -111,6 +113,8 @@ import type {
   WindowsServiceAction,
   WindowsServiceStartupType,
   WindowsServiceState,
+  WindowsEventLogExport,
+  WindowsEventLogLevel,
   WindowsSessionInfo,
   WindowsSessionsInventory,
   WindowsStorageConnector,
@@ -160,7 +164,7 @@ import {
 export type WinRmMode =
   | "connection" | "health" | "services" | "service-action"
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network" | "networkProbe"
-  | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
+  | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "writeTextFile" | "copyPath" | "movePath" | "deletePath" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections" | "windowsDetails"
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "updateFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
@@ -178,7 +182,9 @@ export type WinRmMode =
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
   | "windowsLocalUserState" | "createWindowsLocalUser" | "setWindowsLocalUserPassword" | "setWindowsLocalUserDescription" | "removeWindowsLocalUser" | "windowsLocalUsers"
-  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool" | "iisInventory";
+  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool" | "iisInventory"
+  | "iisBindingState" | "addIisBinding" | "removeIisBinding" | "iisAppPoolStartMode" | "setIisAppPoolStartMode"
+  | "exportEventLog";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -275,6 +281,44 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       networkCategory = $category
       ipv4Connectivity = if ($profile.IPv4Connectivity) { [string]$profile.IPv4Connectivity } else { $null }
       ipv6Connectivity = if ($profile.IPv6Connectivity) { [string]$profile.IPv6Connectivity } else { $null }
+    }
+  }
+
+  function Get-IisBindingStateObject($siteName, $protocol, $port, $hostHeader) {
+    Import-Module WebAdministration -ErrorAction Stop
+    $site = Get-Website -Name $siteName -ErrorAction Stop
+    $normalizedHost = if ($null -eq $hostHeader) { '' } else { [string]$hostHeader }
+    $found = $null
+    foreach ($binding in @($site.Bindings.Collection)) {
+      if ([string]$binding.protocol -ne $protocol) { continue }
+      $match = [regex]::Match([string]$binding.bindingInformation, '^(.+):(\d+):(.*)$')
+      if (-not $match.Success) { continue }
+      if ([int]$match.Groups[2].Value -ne $port) { continue }
+      if ($match.Groups[3].Value -ine $normalizedHost) { continue }
+      $found = $binding
+      break
+    }
+    if ($null -eq $found) {
+      return [pscustomobject]@{
+        siteName = $siteName
+        protocol = $protocol
+        port = [int]$port
+        hostHeader = if ($normalizedHost) { $normalizedHost } else { $null }
+        exists = $false
+        certificateThumbprint = $null
+      }
+    }
+    $certificateThumbprint = $null
+    try {
+      if ($found.certificateHash) { $certificateThumbprint = ([string]$found.certificateHash).ToUpper() }
+    } catch {}
+    [pscustomobject]@{
+      siteName = $siteName
+      protocol = $protocol
+      port = [int]$port
+      hostHeader = if ($normalizedHost) { $normalizedHost } else { $null }
+      exists = $true
+      certificateThumbprint = $certificateThumbprint
     }
   }
 
@@ -509,8 +553,55 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         $task = $client.ConnectAsync($target, $port)
         if ($task.Wait(3000) -and $client.Connected) { $ok = $true }
       } catch {} finally { $client.Close() }
-      [pscustomobject]@{ mode = 'tcp'; target = $target; success = [bool]$ok; addresses = @(); summary = $(if ($ok) { "Puerto $port accesible" } else { "Puerto $port no accesible" }) }
+      [pscustomobject]@{ mode = 'tcp'; target = $target; success = [bool]$ok; addresses = @(); hops = @(); summary = $(if ($ok) { "Puerto $port accesible" } else { "Puerto $port no accesible" }) }
+    } elseif ($probeMode -eq 'traceroute') {
+      $hops = @()
+      $ok = $false
+      try {
+        $output = @(& "$env:SystemRoot\System32\tracert.exe" -d -h 15 -w 1000 $target 2>&1)
+        $exitCode = $LASTEXITCODE
+        foreach ($line in $output) {
+          $text = ([string]$line).Trim()
+          if ($text -match '^\d+\s+') { $hops += $text.Substring(0, [Math]::Min(200, $text.Length)) }
+        }
+        $hops = @($hops | Select-Object -First 20)
+        $ok = ($exitCode -eq 0) -and ($hops.Count -gt 0)
+      } catch { $ok = $false }
+      [pscustomobject]@{ mode = 'traceroute'; target = $target; success = [bool]$ok; addresses = @(); hops = @($hops); summary = $(if ($ok) { "Trayecto con $($hops.Count) saltos" } else { 'Sin trayecto de red' }) }
     } else { throw 'Modo de diagnóstico de red no válido' }
+  } elseif ($mode -eq 'exportEventLog') {
+    $logName = [string]$req.logName
+    if (@('Application', 'System', 'Security') -notcontains $logName) { throw 'Registro de eventos no permitido' }
+    $level = if ($req.level) { [string]$req.level } else { $null }
+    $since = if ($req.since) { [string]$req.since } else { $null }
+    $maxEvents = [int]$req.maxEvents
+    $format = if ($req.format) { [string]$req.format } else { 'jsonl' }
+    if ($maxEvents -lt 1 -or $maxEvents -gt 100) { throw 'El máximo de eventos debe estar entre 1 y 100' }
+    if ($format -ne 'jsonl' -and $format -ne 'csv') { throw 'Formato de exportación no válido' }
+    $events = @(Get-LogEvents $logName $since $level ($maxEvents + 1))
+    $truncated = $events.Count -gt $maxEvents
+    $selected = @($events | Select-Object -First $maxEvents)
+    if ($format -eq 'csv') {
+      $lines = @('time,level,provider,id,message')
+      foreach ($evt in $selected) {
+        $message = if ($evt.Message) { ($evt.Message -replace '\r?\n', ' ') } else { '' }
+        if ($message.Length -gt 500) { $message = $message.Substring(0, 500) }
+        $values = @($evt.TimeCreated.ToUniversalTime().ToString('o'), [string]$evt.LevelDisplayName, [string]$evt.ProviderName, [string]$evt.Id, $message)
+        $escaped = @($values | ForEach-Object { '"' + ((([string]$_) -replace '"', '""')) + '"' })
+        $lines += ($escaped -join ',')
+      }
+      $content = ($lines -join ([char]10))
+    } else {
+      $lines = @()
+      foreach ($evt in $selected) {
+        $message = if ($evt.Message) { ($evt.Message -replace '\r?\n', ' ') } else { '' }
+        if ($message.Length -gt 500) { $message = $message.Substring(0, 500) }
+        $row = [pscustomobject]@{ time = $evt.TimeCreated.ToUniversalTime().ToString('o'); level = [string]$evt.LevelDisplayName; provider = [string]$evt.ProviderName; id = [int]$evt.Id; message = $message }
+        $lines += ($row | ConvertTo-Json -Compress -Depth 3)
+      }
+      $content = ($lines -join ([char]10))
+    }
+    [pscustomobject]@{ supported = $true; source = ('eventlog:' + $logName); format = $format; lineCount = $selected.Count; truncated = [bool]$truncated; content = $content }
   } elseif ($mode -eq 'network') {
     [pscustomobject]@{
       interfaces = @(Get-NetIPAddress -ErrorAction SilentlyContinue | Sort-Object InterfaceIndex, IPAddress | Select-Object -First 200 | ForEach-Object {
@@ -632,6 +723,50 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     if (-not (Test-Path -LiteralPath $fullRoot -PathType Container)) { throw 'La raíz permitida no existe' }
     New-Item -ItemType Directory -Path $fullPath -Force -ErrorAction Stop | Out-Null
     [pscustomobject]@{ path = $fullPath; summary = 'Carpeta creada' }
+  } elseif ($mode -eq 'writeTextFile') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $false
+    $parent = Split-Path -Parent $fullPath
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { throw 'La carpeta destino no existe' }
+    if (Test-Path -LiteralPath $fullPath) {
+      $existing = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+      Assert-SafeItem $existing
+      if ($existing.PSIsContainer) { throw 'La ruta remota es una carpeta' }
+      if (-not [bool]$req.overwrite) { throw 'El archivo ya existe' }
+    }
+    [System.IO.File]::WriteAllText($fullPath, [string]$req.content, (New-Object System.Text.UTF8Encoding($false)))
+    [pscustomobject]@{ path = $fullPath; summary = 'Archivo de texto escrito' }
+  } elseif ($mode -eq 'copyPath' -or $mode -eq 'movePath') {
+    $source = Assert-InAllowedRoot $req.root $req.path $false
+    $destination = Assert-InAllowedRoot $req.root $req.destination $false
+    if ($source -ieq $destination) { throw 'El origen y el destino no pueden ser iguales' }
+    if (-not (Test-Path -LiteralPath $source)) { throw 'La ruta de origen no existe' }
+    $sourceItem = Get-Item -LiteralPath $source -Force -ErrorAction Stop
+    Assert-SafeItem $sourceItem
+    $destinationParent = Split-Path -Parent $destination
+    if (-not (Test-Path -LiteralPath $destinationParent -PathType Container)) { throw 'La carpeta destino no existe' }
+    if (Test-Path -LiteralPath $destination) {
+      $destinationItem = Get-Item -LiteralPath $destination -Force -ErrorAction Stop
+      Assert-SafeItem $destinationItem
+      if (-not [bool]$req.overwrite) { throw 'El destino ya existe' }
+    }
+    if ($mode -eq 'copyPath') {
+      Copy-Item -LiteralPath $source -Destination $destination -Recurse -Force -ErrorAction Stop
+      [pscustomobject]@{ path = $destination; summary = 'Ruta copiada' }
+    } else {
+      Move-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
+      [pscustomobject]@{ path = $destination; summary = 'Ruta movida' }
+    }
+  } elseif ($mode -eq 'deletePath') {
+    $fullPath = Assert-InAllowedRoot $req.root $req.path $false
+    if (-not (Test-Path -LiteralPath $fullPath)) { throw 'La ruta remota no existe' }
+    $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    Assert-SafeItem $item
+    if ($item.PSIsContainer -and -not [bool]$req.recursive) {
+      $children = @(Get-ChildItem -LiteralPath $fullPath -Force -ErrorAction Stop)
+      if ($children.Count -gt 0) { throw 'La carpeta no está vacía; indica recursive' }
+    }
+    Remove-Item -LiteralPath $fullPath -Recurse:$([bool]$req.recursive) -Force -ErrorAction Stop
+    [pscustomobject]@{ path = $fullPath; summary = 'Ruta eliminada' }
   } elseif ($mode -eq 'createSharedFolder') {
     $fullRoot = Assert-InAllowedRoot $req.root $req.root $true
     $fullPath = Assert-InAllowedRoot $req.root $req.path $false
@@ -1124,7 +1259,12 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $sites = @(Get-Website -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
       $site = $_
       $bindings = @($site.Bindings.Collection | Select-Object -First 50 | ForEach-Object {
-        [pscustomobject]@{ protocol = [string]$_.protocol; bindingInformation = [string]$_.bindingInformation }
+        $binding = $_
+        $certHash = $null
+        try { if ($binding.certificateHash) { $certHash = ([string]$binding.certificateHash).ToUpper() } } catch {}
+        $sslFlags = $null
+        try { if ($null -ne $binding.sslFlags) { $sslFlags = [string]$binding.sslFlags } } catch {}
+        [pscustomobject]@{ protocol = [string]$binding.protocol; bindingInformation = [string]$binding.bindingInformation; certificateThumbprint = $certHash; sslFlags = $sslFlags }
       })
       $logDirectory = $null
       try { if ($site.logFile.directory) { $logDirectory = [string]$site.logFile.directory } } catch {}
@@ -1157,6 +1297,60 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
     [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
+  } elseif ($mode -eq 'iisBindingState') {
+    $siteName = [string]$req.siteName
+    $protocol = [string]$req.protocol
+    $port = [int]$req.port
+    $hostHeader = if ($req.hostHeader) { [string]$req.hostHeader } else { '' }
+    Get-IisBindingStateObject $siteName $protocol $port $hostHeader
+  } elseif ($mode -eq 'addIisBinding') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $siteName = [string]$req.siteName
+    $protocol = [string]$req.protocol
+    $port = [int]$req.port
+    $hostHeader = if ($req.hostHeader) { [string]$req.hostHeader } else { '' }
+    $existing = Get-IisBindingStateObject $siteName $protocol $port $hostHeader
+    if ($existing.exists) { throw 'Ya existe un binding IIS con ese protocolo, puerto y host' }
+    $newParams = @{ Name = $siteName; Protocol = $protocol; Port = $port; ErrorAction = 'Stop' }
+    if ($hostHeader) { $newParams['HostHeader'] = $hostHeader }
+    New-WebBinding @newParams | Out-Null
+    if ($protocol -eq 'https' -and $req.certificateThumbprint) {
+      $thumbprint = ([string]$req.certificateThumbprint).ToUpper()
+      $lookup = @{ Name = $siteName; Protocol = 'https'; Port = $port; ErrorAction = 'Stop' }
+      if ($hostHeader) { $lookup['HostHeader'] = $hostHeader }
+      $binding = Get-WebBinding @lookup | Select-Object -First 1
+      if ($null -eq $binding) { throw 'No se encontró el binding HTTPS creado' }
+      $binding.AddSslCertificate($thumbprint, 'my')
+    }
+    $state = Get-IisBindingStateObject $siteName $protocol $port $hostHeader
+    if (-not $state.exists) { throw 'No se pudo verificar el binding IIS creado' }
+    $state
+  } elseif ($mode -eq 'removeIisBinding') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $siteName = [string]$req.siteName
+    $protocol = [string]$req.protocol
+    $port = [int]$req.port
+    $hostHeader = if ($req.hostHeader) { [string]$req.hostHeader } else { '' }
+    $existing = Get-IisBindingStateObject $siteName $protocol $port $hostHeader
+    if (-not $existing.exists) { throw 'El binding IIS no existe' }
+    $removeParams = @{ Name = $siteName; Protocol = $protocol; Port = $port; ErrorAction = 'Stop' }
+    if ($hostHeader) { $removeParams['HostHeader'] = $hostHeader }
+    Remove-WebBinding @removeParams
+    $state = Get-IisBindingStateObject $siteName $protocol $port $hostHeader
+    if ($state.exists) { throw 'No se pudo verificar la eliminación del binding IIS' }
+    $state
+  } elseif ($mode -eq 'iisAppPoolStartMode' -or $mode -eq 'setIisAppPoolStartMode') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $appPoolName = [string]$req.appPoolName
+    if ($mode -eq 'setIisAppPoolStartMode') {
+      $startMode = [string]$req.startMode
+      if ($startMode -eq 'alwaysrunning') { $targetMode = 'AlwaysRunning' }
+      elseif ($startMode -eq 'ondemand') { $targetMode = 'OnDemand' }
+      else { throw 'Modo de inicio de AppPool no válido' }
+      Set-ItemProperty -Path ('IIS:\AppPools\' + $appPoolName) -Name startMode -Value $targetMode -ErrorAction Stop
+    }
+    $verify = Get-Item ('IIS:\AppPools\' + $appPoolName) -ErrorAction Stop
+    [pscustomobject]@{ appPoolName = $appPoolName; startMode = ([string]$verify.startMode).ToLower() }
   } elseif ($mode -eq 'windowsUpdateStatus') {
     $session = New-Object -ComObject Microsoft.Update.Session
     $searcher = $session.CreateUpdateSearcher()
@@ -2466,6 +2660,130 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
   }
 
+  private validateIisProtocol(protocol: string): asserts protocol is "http" | "https" {
+    if (protocol !== "http" && protocol !== "https") throw new Error("El protocolo del binding IIS no es válido");
+  }
+
+  private validateIisPort(port: number): void {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("El puerto del binding IIS no es válido");
+  }
+
+  private normalizeIisHostHeader(hostHeader: string | null | undefined): string | null {
+    if (hostHeader === null || hostHeader === undefined) return null;
+    const value = String(hostHeader).trim().toLowerCase();
+    if (value === "") return null;
+    if (value.length > 253 || !/^(\*\.)?[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(value) || value.includes("..")) {
+      throw new Error("El host del binding IIS no es válido");
+    }
+    return value;
+  }
+
+  private normalizeIisCertificateThumbprint(thumbprint: string | null | undefined): string | null {
+    if (thumbprint === null || thumbprint === undefined || String(thumbprint).trim() === "") return null;
+    const normalized = String(thumbprint).replace(/[\s:]/g, "").toUpperCase();
+    if (!/^[0-9A-F]{40}$/.test(normalized)) throw new Error("La huella del certificado del binding IIS no es válida");
+    return normalized;
+  }
+
+  private normalizeIisBindingInput(input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null }): {
+    siteName: string;
+    protocol: "http" | "https";
+    port: number;
+    hostHeader: string | null;
+  } {
+    this.validateIisResourceName(input.siteName, "El nombre del sitio IIS");
+    this.validateIisProtocol(input.protocol);
+    this.validateIisPort(input.port);
+    return {
+      siteName: input.siteName,
+      protocol: input.protocol,
+      port: input.port,
+      hostHeader: this.normalizeIisHostHeader(input.hostHeader),
+    };
+  }
+
+  private normalizeIisBindingState(result: Record<string, unknown>, input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null }): IisBindingState {
+    const protocol = result.protocol === "https" ? "https" : result.protocol === "http" ? "http" : input.protocol;
+    const portValue = Number(result.port);
+    return {
+      siteName: String(result.siteName ?? input.siteName),
+      protocol,
+      port: Number.isInteger(portValue) && portValue >= 1 && portValue <= 65535 ? portValue : input.port,
+      hostHeader: this.normalizeIisHostHeader(result.hostHeader === null || result.hostHeader === undefined ? input.hostHeader : String(result.hostHeader)),
+      exists: result.exists === true || String(result.exists).toLowerCase() === "true",
+      certificateThumbprint: result.certificateThumbprint === null || result.certificateThumbprint === undefined || result.certificateThumbprint === ""
+        ? null
+        : String(result.certificateThumbprint).replace(/[\s:]/g, "").toUpperCase().slice(0, 64),
+    };
+  }
+
+  async getIisBindingState(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null },
+  ): Promise<IisBindingState> {
+    const normalized = this.normalizeIisBindingInput(input);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "iisBindingState", normalized), {});
+    return this.normalizeIisBindingState(result, normalized);
+  }
+
+  async addIisBinding(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null; certificateThumbprint: string | null },
+  ): Promise<IisBindingState> {
+    const normalized = this.normalizeIisBindingInput(input);
+    const thumbprint = this.normalizeIisCertificateThumbprint(input.certificateThumbprint);
+    if (normalized.protocol === "https" && !thumbprint) throw new Error("El binding HTTPS requiere un certificado");
+    if (normalized.protocol === "http" && thumbprint) throw new Error("El binding HTTP no usa certificado");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "addIisBinding", {
+      ...normalized,
+      certificateThumbprint: thumbprint,
+    }), {});
+    const state = this.normalizeIisBindingState(result, normalized);
+    if (!state.exists) throw new Error("No se pudo verificar el binding IIS creado");
+    if (thumbprint && state.certificateThumbprint && state.certificateThumbprint !== thumbprint) {
+      throw new Error("El certificado del binding IIS no coincide con el solicitado");
+    }
+    return state;
+  }
+
+  async removeIisBinding(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null },
+  ): Promise<IisBindingState> {
+    const normalized = this.normalizeIisBindingInput(input);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "removeIisBinding", normalized), {});
+    const state = this.normalizeIisBindingState(result, normalized);
+    if (state.exists) throw new Error("No se pudo verificar la eliminación del binding IIS");
+    return state;
+  }
+
+  private normalizeIisAppPoolStartMode(value: unknown): "ondemand" | "alwaysrunning" {
+    const text = String(value ?? "").toLowerCase();
+    return text === "alwaysrunning" || text === "always_running" ? "alwaysrunning" : "ondemand";
+  }
+
+  async getIisAppPoolStartMode(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolStartModeState> {
+    this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "iisAppPoolStartMode", { appPoolName }), {});
+    return {
+      appPoolName: String(result.appPoolName ?? appPoolName),
+      startMode: this.normalizeIisAppPoolStartMode(result.startMode),
+    };
+  }
+
+  async setIisAppPoolStartMode(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, startMode: "ondemand" | "alwaysrunning"): Promise<IisAppPoolStartModeState> {
+    this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
+    if (startMode !== "ondemand" && startMode !== "alwaysrunning") throw new Error("El modo de inicio del pool IIS no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setIisAppPoolStartMode", { appPoolName, startMode }), {});
+    return {
+      appPoolName: String(result.appPoolName ?? appPoolName),
+      startMode: this.normalizeIisAppPoolStartMode(result.startMode ?? startMode),
+    };
+  }
+
   async getWindowsDetails(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails> {
     const raw = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsDetails"), {});
     const textOrNull = (value: unknown) => value === null || value === undefined || value === "" ? null : String(value);
@@ -2524,7 +2842,15 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
         logDirectory: optionalText(site.logDirectory),
         bindings: bindingsRaw.slice(0, 50).map((bindingItem) => {
           const binding = asObject<Record<string, unknown>>(bindingItem, {});
-          return { protocol: String(binding.protocol ?? ""), bindingInformation: String(binding.bindingInformation ?? "") };
+          const certificateThumbprint = binding.certificateThumbprint === null || binding.certificateThumbprint === undefined || binding.certificateThumbprint === ""
+            ? null
+            : String(binding.certificateThumbprint).replace(/[\s:]/g, "").toUpperCase().slice(0, 64);
+          return {
+            protocol: String(binding.protocol ?? ""),
+            bindingInformation: String(binding.bindingInformation ?? ""),
+            certificateThumbprint,
+            sslFlags: binding.sslFlags === null || binding.sslFlags === undefined || binding.sslFlags === "" ? null : String(binding.sslFlags).slice(0, 32),
+          };
         }),
       };
     }).filter((site) => site.name.length > 0);
@@ -3442,7 +3768,7 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     return normalizeNetworkInfo(await this.run(server, credentials, "network"));
   }
 
-  async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult> {
+  async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp" | "traceroute"; target: string; port?: number }): Promise<NetworkProbeResult> {
     const query = validateNetworkProbe(request);
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "networkProbe", {
       mode: query.mode,
@@ -3450,13 +3776,55 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       ...(query.port !== null ? { port: query.port } : {}),
     }), {});
     const addresses = Array.isArray(result.addresses) ? result.addresses.map(String).slice(0, 20) : [];
+    const hops = Array.isArray(result.hops) ? result.hops.map((value) => String(value).slice(0, 200)).slice(0, 20) : [];
     return {
       mode: query.mode,
       target: query.target,
       port: query.port,
       success: result.success === true || String(result.success).toLowerCase() === "true",
       addresses,
+      ...(query.mode === "traceroute" ? { hops } : {}),
       summary: String(result.summary ?? (result.success ? "Comprobación correcta" : "Comprobación sin respuesta")).slice(0, 200),
+    };
+  }
+
+  async exportEventLog(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: {
+      logName: "Application" | "System" | "Security";
+      level?: WindowsEventLogLevel;
+      since?: string;
+      maxEvents: number;
+      format: "jsonl" | "csv";
+    },
+  ): Promise<WindowsEventLogExport> {
+    if (!["Application", "System", "Security"].includes(request.logName)) throw new Error("El registro de eventos no está permitido");
+    if (request.level !== undefined && !["critical", "error", "warning", "info", "debug"].includes(request.level)) throw new Error("El nivel de evento no es válido");
+    if (!Number.isInteger(request.maxEvents) || request.maxEvents < 1 || request.maxEvents > 100) throw new Error("El máximo de eventos debe estar entre 1 y 100");
+    if (request.format !== "jsonl" && request.format !== "csv") throw new Error("El formato de exportación no es válido");
+    if (request.since !== undefined && Number.isNaN(Date.parse(request.since))) throw new Error("La fecha desde no es válida");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "exportEventLog", {
+      logName: request.logName,
+      level: request.level ?? null,
+      since: request.since ?? null,
+      maxEvents: request.maxEvents,
+      format: request.format,
+    }), {});
+    let content = typeof result.content === "string" ? result.content : "";
+    let truncated = result.truncated === true || String(result.truncated).toLowerCase() === "true";
+    if (content.length > 131_072) {
+      content = content.slice(0, 131_072);
+      truncated = true;
+    }
+    const lineCount = Number(result.lineCount);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      source: result.source === null || result.source === undefined || result.source === "" ? null : String(result.source).slice(0, 100),
+      format: request.format,
+      lineCount: Number.isFinite(lineCount) ? Math.max(0, Math.min(100, Math.round(lineCount))) : 0,
+      truncated,
+      content,
     };
   }
 
@@ -3501,6 +3869,69 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
   async createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult> {
     const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "createFolder", { root: request.root, path: request.path }), {});
     return { path: result.path ?? request.path, summary: result.summary ?? "Carpeta creada" };
+  }
+
+  async writeTextFile(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { content: string; overwrite: boolean },
+  ): Promise<FileOperationResult> {
+    if (typeof request.content !== "string" || typeof request.overwrite !== "boolean") throw new Error("Los parámetros de escritura de archivo no son válidos");
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "writeTextFile", {
+      root: request.root,
+      path: request.path,
+      content: request.content,
+      overwrite: request.overwrite,
+    }), {});
+    return { path: result.path ?? request.path, summary: result.summary ?? "Archivo de texto escrito" };
+  }
+
+  async copyPath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+  ): Promise<FileOperationResult> {
+    if (typeof request.destination !== "string" || request.destination.length === 0 || typeof request.overwrite !== "boolean") {
+      throw new Error("Los parámetros de copia de ruta no son válidos");
+    }
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "copyPath", {
+      root: request.root,
+      path: request.path,
+      destination: request.destination,
+      overwrite: request.overwrite,
+    }), {});
+    return { path: result.path ?? request.destination, summary: result.summary ?? "Ruta copiada" };
+  }
+
+  async movePath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+  ): Promise<FileOperationResult> {
+    if (typeof request.destination !== "string" || request.destination.length === 0 || typeof request.overwrite !== "boolean") {
+      throw new Error("Los parámetros de movimiento de ruta no son válidos");
+    }
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "movePath", {
+      root: request.root,
+      path: request.path,
+      destination: request.destination,
+      overwrite: request.overwrite,
+    }), {});
+    return { path: result.path ?? request.destination, summary: result.summary ?? "Ruta movida" };
+  }
+
+  async deletePath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { recursive: boolean },
+  ): Promise<FileOperationResult> {
+    if (typeof request.recursive !== "boolean") throw new Error("Los parámetros de eliminación de ruta no son válidos");
+    const result = asObject<Partial<FileOperationResult>>(await this.run(server, credentials, "deletePath", {
+      root: request.root,
+      path: request.path,
+      recursive: request.recursive,
+    }), {});
+    return { path: result.path ?? request.path, summary: result.summary ?? "Ruta eliminada" };
   }
 
   async createSharedFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateSharedFolderRequest): Promise<FileOperationResult> {

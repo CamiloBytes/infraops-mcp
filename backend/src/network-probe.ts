@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 
-export type NetworkProbeMode = "ping" | "dns" | "tcp";
+export type NetworkProbeMode = "ping" | "dns" | "tcp" | "traceroute";
 
 export interface ValidatedNetworkProbe {
   mode: NetworkProbeMode;
@@ -23,7 +23,7 @@ export function validateNetworkProbeTarget(value: unknown): string {
 /** Valida modo, destino y puerto (solo permitido para TCP). Lanza errores con mensajes seguros. */
 export function validateNetworkProbe(input: { mode?: unknown; target?: unknown; port?: unknown }): ValidatedNetworkProbe {
   const mode = input.mode;
-  if (mode !== "ping" && mode !== "dns" && mode !== "tcp") throw new Error("El modo de diagnóstico de red no es válido");
+  if (mode !== "ping" && mode !== "dns" && mode !== "tcp" && mode !== "traceroute") throw new Error("El modo de diagnóstico de red no es válido");
   const target = validateNetworkProbeTarget(input.target);
   let port: number | null = null;
   if (mode === "tcp") {

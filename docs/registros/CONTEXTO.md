@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: parches, almacenamiento, certificados, IIS, archivos/ACL y diagnóstico de red (bloques 2AI-2AN)
+
+### Objetivo
+
+Implementar en orden los seis frentes acordados: cumplimiento de Windows Update e instalación por categoría, almacenamiento local (SMART, cuotas y extensión de volumen), certificados Windows, IIS (bindings y modo de inicio de AppPools), archivos/shares con ACL y transferencias, y cierre de diagnóstico (traceroute y exportación acotada de eventos).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- **Parches (2AI)**: `servers.windows_update_compliance` con `Microsoft.Update.Session` (pendientes con categorías/severidad/reinicio y historial de 20), `windows.update.install_by_category` (`security`/`critical`/`definition`, `maxUpdates` 1-20, crítico sin rollback, timeout 900 s) y pruebas en `windows-inventory.test.mjs`, `operations.test.mjs`, `capabilities.test.mjs`.
+- **Almacenamiento (2AJ)**: `servers.windows_disks` (`Get-PhysicalDisk` + `Get-StorageReliabilityCounter`), `servers.windows_disk_quotas` (`Win32_DiskQuota`), `windows.volume.extend` (`Resize-Partition` con tamaño objetivo validado, crítico sin rollback), nueva capability `windows.storage` y pruebas de normalización, ejecución/rollback y fallback.
+- **Certificados (2AK)**: `servers.windows_certificates` (My/Root/CA con huella, vigencia y clave privada), `windows.certificate.import` (PFX base64 + contraseña en `secretParams` cifrados en reposo, huella SHA-1 validada, rollback elimina el importado) y `windows.certificate.delete` (crítico sin rollback); nueva capability `windows.certificate`.
+- **IIS (2AL)**: bindings de `servers.iis_inventory` con `certificateThumbprint` y `sslFlags`; operaciones `windows.iis.binding.add`/`remove` con bloqueo de puertos críticos, HTTPS con certificado y rollback con recreación; `windows.iis.app_pool.set_start_mode` (`ondemand`/`alwaysrunning`) reversible.
+- **Archivos y ACL (2AM)**: `FileChangeOperation` ampliado con `write_text_file`, `copy_path`, `move_path` y `delete_path` en contratos, Prisma (migración `20261227070000_file_change_transfer_operations`), GraphQL, validación y servicio; `ServerFilesConnector` y conectores WinRM/SSH (límite 32000 caracteres, destino en la misma raíz, `recursive`/`overwrite`, guardas de raíz y enlaces); nuevas tools MCP `servers.write_text_file`, `servers.copy_path`, `servers.move_path` y `servers.delete_path`; etiquetas y permisos en el panel.
+- **Diagnóstico (2AN)**: `servers.network_probe` añade `traceroute` controlado (15 saltos, 20 líneas) en WinRM (`tracert -d -h 15 -w 1000`) y SSH (`traceroute` con fallback `tracepath`); nueva tool `servers.windows_event_export` (`Application`/`System`/`Security`, `maxEvents` 1-100, `level`/`since`, `jsonl`/`csv`, contenido máximo 128 KiB, `truncated`).
+- Pruebas actualizadas en `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `capabilities.test.mjs`, `windows-inventory.test.mjs`, `mcp-files-inventory.test.mjs`, `network-probe.test.mjs` y `frontend/test/operations.test.mjs`; catálogo con 40 operaciones.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 130 pruebas totales, 125 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: dominio completo de usuarios locales Windows con secretos cifrados (bloque 2AH)
 
 ### Objetivo

@@ -76,6 +76,23 @@ function makeConnector(label) {
       if (failNextFile) { failNextFile = false; throw new Error("detalle privado de archivos"); }
       return { path: request.path, summary: "Carpeta creada" };
     },
+    async writeTextFile(_server, _credentials, request) {
+      calls.push([label, "writeTextFile", request]);
+      if (failNextFile) { failNextFile = false; throw new Error("detalle privado de archivos"); }
+      return { path: request.path, summary: "Archivo de texto escrito" };
+    },
+    async copyPath(_server, _credentials, request) {
+      calls.push([label, "copyPath", request]);
+      return { path: request.destination, summary: "Ruta copiada" };
+    },
+    async movePath(_server, _credentials, request) {
+      calls.push([label, "movePath", request]);
+      return { path: request.destination, summary: "Ruta movida" };
+    },
+    async deletePath(_server, _credentials, request) {
+      calls.push([label, "deletePath", request]);
+      return { path: request.path, summary: "Ruta eliminada" };
+    },
     async createSharedFolder(_server, _credentials, request) {
       calls.push([label, "createSharedFolder", request]);
       return { path: request.path, summary: "Carpeta compartida creada" };
@@ -312,6 +329,44 @@ test("cambios de archivos: solicitud, aprobación por otra persona, rechazo y ej
   assert.equal(rejected.status, "rejected");
   assert.equal(calls.length, countBeforeReject);
   assert.ok(audit.some((event) => event.eventType === "file.change.rejected" && event.targetId === rejectedRequest.id));
+});
+
+test("cambios de archivos: escribir texto, copiar, mover y eliminar dentro de raíces permitidas", async () => {
+  await assert.rejects(service.writeTextFile(requester, linuxId, { path: "/etc/passwd", content: "x" }), ValidationError);
+  await assert.rejects(service.writeTextFile(requester, linuxId, { path: "/srv/demo/app.conf", content: "x", destination: "/srv/demo/otro" }), ValidationError);
+  await assert.rejects(service.writeTextFile(requester, linuxId, { path: "/srv/demo/app.conf" }), ValidationError);
+  await assert.rejects(service.copyPath(requester, linuxId, { path: "/srv/demo/a", destination: "/etc/b" }), ValidationError);
+  await assert.rejects(service.copyPath(requester, windowsId, { path: "C:\\Shares\\a", destination: "C:\\Shares\\..\\b" }), ValidationError);
+  await assert.rejects(service.movePath(requester, linuxId, { path: "/srv/demo/a", destination: "/srv/demo/a" }), ValidationError);
+  await assert.rejects(service.deletePath(requester, linuxId, { path: "/srv/demo", recursive: true }), ValidationError);
+  await assert.rejects(service.deletePath(requester, linuxId, { path: "/srv/demo/a", content: "x" }), ValidationError);
+
+  const writeRequest = await service.writeTextFile(requester, linuxId, { path: "/srv/demo/app.conf", content: "clave=valor\n", overwrite: true });
+  assert.equal(writeRequest.operation, "write_text_file");
+  const written = await service.decideFileChange(approver, writeRequest.id, true);
+  assert.equal(written.status, "succeeded");
+  assert.deepEqual(calls.at(-1), ["ssh", "writeTextFile", { root: "/srv/demo", path: "/srv/demo/app.conf", content: "clave=valor\n", overwrite: true }]);
+
+  const copyRequest = await service.copyPath(requester, windowsId, { path: "C:\\Shares\\a.txt", destination: "C:\\Shares\\b.txt", overwrite: true });
+  assert.equal(copyRequest.operation, "copy_path");
+  assert.equal((await service.decideFileChange(approver, copyRequest.id, true)).status, "succeeded");
+  assert.deepEqual(calls.at(-1), ["winrm", "copyPath", { root: "C:\\Shares", path: "C:\\Shares\\a.txt", destination: "C:\\Shares\\b.txt", overwrite: true }]);
+
+  const moveRequest = await service.movePath(requester, linuxId, { path: "/srv/demo/a", destination: "/srv/demo/archivo" });
+  assert.equal(moveRequest.operation, "move_path");
+  assert.equal((await service.decideFileChange(approver, moveRequest.id, true)).status, "succeeded");
+  assert.deepEqual(calls.at(-1), ["ssh", "movePath", { root: "/srv/demo", path: "/srv/demo/a", destination: "/srv/demo/archivo", overwrite: false }]);
+
+  const deleteRequest = await service.deletePath(requester, windowsId, { path: "C:\\Shares\\obsoleto", recursive: true });
+  assert.equal(deleteRequest.operation, "delete_path");
+  assert.equal((await service.decideFileChange(approver, deleteRequest.id, true)).status, "succeeded");
+  assert.deepEqual(calls.at(-1), ["winrm", "deletePath", { root: "C:\\Shares", path: "C:\\Shares\\obsoleto", recursive: true }]);
+
+  failNextFile = true;
+  const failedWriteRequest = await service.writeTextFile(requester, linuxId, { path: "/srv/demo/falla.conf", content: "x" });
+  const failedWrite = await service.decideFileChange(approver, failedWriteRequest.id, true);
+  assert.equal(failedWrite.status, "failed");
+  assert.doesNotMatch(JSON.stringify(failedWrite), /detalle privado/);
 });
 
 test("cambios de archivos: validación por sistema operativo, permisos y fallo saneado", async () => {

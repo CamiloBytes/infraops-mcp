@@ -201,6 +201,9 @@ function makeConnector() {
   let rdpEnabled = true;
   let iisSiteState = "started";
   let iisAppPoolState = "started";
+  let iisAppPoolStartMode = "ondemand";
+  const iisBindings = new Map();
+  let failNextIisBindingRemove = false;
   let scheduledTaskEnabled = true;
   let windowsProcess = { pid: 4321, name: "notepad.exe", exists: true };
   let powerAction = null;
@@ -247,6 +250,7 @@ function makeConnector() {
     setVolumeState(value) { volumeState = structuredClone(value); },
     failNextVolumeExtend(value) { failNextVolumeExtend = value; },
     failNextCertificateImportAfterImport(value) { failNextCertificateImportAfterImport = value; },
+    failNextIisBindingRemove(value) { failNextIisBindingRemove = value; },
     failNextRegistrySet(value) { failNextRegistrySet = value; },
     resetPowerSchedule() { powerAction = null; powerScheduledAt = null; },
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -481,6 +485,48 @@ function makeConnector() {
     async recycleIisAppPool(_server, _credentials, appPoolName) {
       calls.push(["recycleIisAppPool", appPoolName]);
       return { appPoolName, state: iisAppPoolState };
+    },
+    async getIisBindingState(_server, _credentials, input) {
+      calls.push(["getIisBindingState", input.siteName, input.protocol, input.port, input.hostHeader ?? null]);
+      const key = `${input.siteName}|${input.protocol}|${input.port}|${input.hostHeader ?? ""}`;
+      const existing = iisBindings.get(key);
+      return structuredClone(existing ?? { ...input, hostHeader: input.hostHeader ?? null, exists: false, certificateThumbprint: null });
+    },
+    async addIisBinding(_server, _credentials, input) {
+      calls.push(["addIisBinding", input.siteName, input.protocol, input.port, input.hostHeader ?? null, input.certificateThumbprint ?? null]);
+      const key = `${input.siteName}|${input.protocol}|${input.port}|${input.hostHeader ?? ""}`;
+      if (iisBindings.get(key)?.exists) throw new Error("Ya existe un binding IIS con ese protocolo, puerto y host");
+      const state = {
+        siteName: input.siteName,
+        protocol: input.protocol,
+        port: input.port,
+        hostHeader: input.hostHeader ?? null,
+        exists: true,
+        certificateThumbprint: input.certificateThumbprint ?? null,
+      };
+      iisBindings.set(key, state);
+      return structuredClone(state);
+    },
+    async removeIisBinding(_server, _credentials, input) {
+      calls.push(["removeIisBinding", input.siteName, input.protocol, input.port, input.hostHeader ?? null]);
+      const key = `${input.siteName}|${input.protocol}|${input.port}|${input.hostHeader ?? ""}`;
+      const current = iisBindings.get(key);
+      if (!current?.exists) throw new Error("El binding IIS no existe");
+      iisBindings.set(key, { ...current, exists: false, certificateThumbprint: null });
+      if (failNextIisBindingRemove) {
+        failNextIisBindingRemove = false;
+        throw new Error("fallo posterior a la eliminación de binding de prueba");
+      }
+      return structuredClone(iisBindings.get(key));
+    },
+    async getIisAppPoolStartMode(_server, _credentials, appPoolName) {
+      calls.push(["getIisAppPoolStartMode", appPoolName]);
+      return { appPoolName, startMode: iisAppPoolStartMode };
+    },
+    async setIisAppPoolStartMode(_server, _credentials, appPoolName, startMode) {
+      calls.push(["setIisAppPoolStartMode", appPoolName, startMode]);
+      iisAppPoolStartMode = startMode;
+      return { appPoolName, startMode: iisAppPoolStartMode };
     },
     async getFirewallRuleState(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleState", ruleName]);
@@ -758,7 +804,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 37);
+    assert.equal(catalog.json.operations.length, 40);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -2045,6 +2091,125 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.match(managementDelete.json.error, /conector de gestión/);
     assert.doesNotMatch(JSON.stringify(audits), /ClaveSegura-1234!|NuevaClave-5678!|OtraClave-1234!/);
 
+    const invalidStartMode = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.app_pool.set_start_mode", serverId: windowsServer.id, params: { appPoolName: "DefaultAppPool", startMode: "manual" } },
+    });
+    assert.equal(invalidStartMode.status, 400);
+    const startModeChange = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.app_pool.set_start_mode", serverId: windowsServer.id, params: { appPoolName: "DefaultAppPool", startMode: "alwaysrunning" } },
+    });
+    assert.equal(startModeChange.status, 201);
+    assert.equal(JSON.parse(startModeChange.json.operation.planJson).before, "ondemand");
+    assert.equal(JSON.parse(startModeChange.json.operation.planJson).requested, "alwaysrunning");
+    await app.locals.infrastructure.approveOperation(admin2, startModeChange.json.operation.id);
+    await drainOperations();
+    const startModeApproved = await app.locals.infrastructure.getOperation(admin2, startModeChange.json.operation.id);
+    assert.equal(startModeApproved.status, "succeeded");
+    assert.equal(JSON.parse(startModeApproved.result).observed, "alwaysrunning");
+    assert.ok(connector.calls.some((call) => call[0] === "setIisAppPoolStartMode" && call[1] === "DefaultAppPool" && call[2] === "alwaysrunning"));
+
+    const httpsBindingWithoutCert = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.add", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "https", port: 8443 } },
+    });
+    assert.equal(httpsBindingWithoutCert.status, 400);
+    const httpBindingWithCert = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.add", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 8080, certificateThumbprint: "C".repeat(40) } },
+    });
+    assert.equal(httpBindingWithCert.status, 400);
+    const invalidBindingHost = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.add", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "bad host" } },
+    });
+    assert.equal(invalidBindingHost.status, 400);
+    const criticalBindingPort = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.add", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 5986 } },
+    });
+    assert.equal(criticalBindingPort.status, 400);
+    assert.match(criticalBindingPort.json.error, /puerto crítico/);
+
+    const addHttpBinding = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.add", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "App.Example.Test" } },
+    });
+    assert.equal(addHttpBinding.status, 201);
+    assert.equal(JSON.parse(addHttpBinding.json.operation.planJson).before, "absent");
+    assert.equal(JSON.parse(addHttpBinding.json.operation.planJson).requested, "present");
+    await app.locals.infrastructure.approveOperation(admin2, addHttpBinding.json.operation.id);
+    await drainOperations();
+    const httpBindingAdded = await app.locals.infrastructure.getOperation(admin2, addHttpBinding.json.operation.id);
+    assert.equal(httpBindingAdded.status, "succeeded");
+    assert.equal(JSON.parse(httpBindingAdded.result).observed, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "addIisBinding" && call[1] === "Default Web Site" && call[2] === "http" && call[3] === 8080 && call[4] === "app.example.test" && call[5] === null));
+    const duplicateHttpBinding = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.add", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "app.example.test" } },
+    });
+    assert.equal(duplicateHttpBinding.status, 400);
+    assert.match(duplicateHttpBinding.json.error, /Ya existe un binding/);
+
+    const testBindingCertificate = "C".repeat(40);
+    const addHttpsBinding = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: {
+        operationId: "windows.iis.binding.add",
+        serverId: windowsServer.id,
+        params: {
+          siteName: "Default Web Site",
+          protocol: "https",
+          port: 8443,
+          hostHeader: "secure.example.test",
+          certificateThumbprint: testBindingCertificate.toLowerCase(),
+        },
+      },
+    });
+    assert.equal(addHttpsBinding.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, addHttpsBinding.json.operation.id);
+    await drainOperations();
+    const httpsBindingAdded = await app.locals.infrastructure.getOperation(admin2, addHttpsBinding.json.operation.id);
+    assert.equal(httpsBindingAdded.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "addIisBinding" && call[2] === "https" && call[3] === 8443 && call[5] === testBindingCertificate));
+
+    const removeHttpBinding = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.remove", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "app.example.test" } },
+    });
+    assert.equal(removeHttpBinding.status, 201);
+    assert.equal(JSON.parse(removeHttpBinding.json.operation.planJson).before, "present");
+    assert.equal(JSON.parse(removeHttpBinding.json.operation.planJson).requested, "absent");
+    await app.locals.infrastructure.approveOperation(admin2, removeHttpBinding.json.operation.id);
+    await drainOperations();
+    const httpBindingRemoved = await app.locals.infrastructure.getOperation(admin2, removeHttpBinding.json.operation.id);
+    assert.equal(httpBindingRemoved.status, "succeeded");
+    assert.equal(JSON.parse(httpBindingRemoved.result).observed, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "removeIisBinding" && call[2] === "http" && call[3] === 8080));
+    const missingBindingRemove = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.remove", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "app.example.test" } },
+    });
+    assert.equal(missingBindingRemove.status, 400);
+    assert.match(missingBindingRemove.json.error, /no existe/);
+
+    connector.failNextIisBindingRemove(true);
+    const failedRemoveHttpsBinding = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.binding.remove", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "https", port: 8443, hostHeader: "secure.example.test" } },
+    });
+    assert.equal(failedRemoveHttpsBinding.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, failedRemoveHttpsBinding.json.operation.id);
+    await drainOperations();
+    const failedHttpsBindingRemoved = await app.locals.infrastructure.getOperation(admin2, failedRemoveHttpsBinding.json.operation.id);
+    assert.equal(failedHttpsBindingRemoved.status, "failed");
+    assert.equal(JSON.parse(failedHttpsBindingRemoved.result).rollback, "succeeded");
+    assert.equal(connector.calls.at(-1)[0], "addIisBinding");
+    assert.equal(connector.calls.at(-1)[2], "https");
+    assert.equal(connector.calls.at(-1)[3], 8443);
+    assert.equal(connector.calls.at(-1)[5], testBindingCertificate);
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -2335,6 +2500,74 @@ test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () =
   await assert.rejects(() => connector.recycleIisAppPool(serverRecord, credentials, "DefaultAppPool\\x"), /no es válido/);
 });
 
+test("WinRM: bindings IIS y modo de inicio de AppPool normalizan estado y validan entradas", async () => {
+  const modes = [];
+  const thumbprint = "C".repeat(40);
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "iisBindingState") {
+      return {
+        siteName: extra.siteName,
+        protocol: extra.protocol,
+        port: extra.port,
+        hostHeader: extra.hostHeader,
+        exists: extra.port === 8080,
+        certificateThumbprint: extra.port === 8080 ? null : thumbprint,
+      };
+    }
+    if (mode === "addIisBinding") {
+      return {
+        siteName: extra.siteName,
+        protocol: extra.protocol,
+        port: extra.port,
+        hostHeader: extra.hostHeader,
+        exists: "True",
+        certificateThumbprint: extra.certificateThumbprint,
+      };
+    }
+    if (mode === "removeIisBinding") {
+      return { siteName: extra.siteName, protocol: extra.protocol, port: extra.port, hostHeader: extra.hostHeader, exists: false, certificateThumbprint: null };
+    }
+    if (mode === "iisAppPoolStartMode") return { appPoolName: extra.appPoolName, startMode: "OnDemand" };
+    if (mode === "setIisAppPoolStartMode") return { appPoolName: extra.appPoolName, startMode: extra.startMode === "alwaysrunning" ? "AlwaysRunning" : "OnDemand" };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const state = await connector.getIisBindingState(serverRecord, credentials, { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "App.Example.Test" });
+  assert.deepEqual(state, {
+    siteName: "Default Web Site",
+    protocol: "http",
+    port: 8080,
+    hostHeader: "app.example.test",
+    exists: true,
+    certificateThumbprint: null,
+  });
+  const added = await connector.addIisBinding(serverRecord, credentials, {
+    siteName: "Default Web Site",
+    protocol: "https",
+    port: 8443,
+    hostHeader: "secure.example.test",
+    certificateThumbprint: thumbprint.toLowerCase(),
+  });
+  assert.equal(added.exists, true);
+  assert.equal(added.certificateThumbprint, thumbprint);
+  const removed = await connector.removeIisBinding(serverRecord, credentials, { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "app.example.test" });
+  assert.equal(removed.exists, false);
+  const startMode = await connector.getIisAppPoolStartMode(serverRecord, credentials, "DefaultAppPool");
+  assert.equal(startMode.startMode, "ondemand");
+  const changedStartMode = await connector.setIisAppPoolStartMode(serverRecord, credentials, "DefaultAppPool", "alwaysrunning");
+  assert.equal(changedStartMode.startMode, "alwaysrunning");
+  await assert.rejects(() => connector.getIisBindingState(serverRecord, credentials, { siteName: "Default Web Site", protocol: "ftp", port: 21, hostHeader: null }), /protocolo/);
+  await assert.rejects(() => connector.getIisBindingState(serverRecord, credentials, { siteName: "Default Web Site", protocol: "http", port: 70000, hostHeader: null }), /puerto/);
+  await assert.rejects(() => connector.getIisBindingState(serverRecord, credentials, { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "bad host" }), /host/);
+  await assert.rejects(() => connector.addIisBinding(serverRecord, credentials, { siteName: "Default Web Site", protocol: "https", port: 8443, hostHeader: null, certificateThumbprint: null }), /requiere un certificado/);
+  await assert.rejects(() => connector.addIisBinding(serverRecord, credentials, { siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: null, certificateThumbprint: thumbprint }), /no usa certificado/);
+  await assert.rejects(() => connector.setIisAppPoolStartMode(serverRecord, credentials, "DefaultAppPool", "manual"), /modo de inicio/);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["iisBindingState", "addIisBinding", "removeIisBinding", "iisAppPoolStartMode", "setIisAppPoolStartMode"]);
+});
+
 test("WinRM: inventario IIS normaliza sitios, bindings, aplicaciones y pools", async () => {
   const connector = new WinRmConnector(async (_server, _credentials, mode) => {
     if (mode !== "iisInventory") return null;
@@ -2345,7 +2578,7 @@ test("WinRM: inventario IIS normaliza sitios, bindings, aplicaciones y pools", a
         state: "Started",
         physicalPath: "C:\\inetpub\\wwwroot",
         logDirectory: "C:\\inetpub\\logs\\LogFiles",
-        bindings: [{ protocol: "http", bindingInformation: "*:80:" }, { protocol: "https", bindingInformation: "*:443:" }],
+        bindings: [{ protocol: "http", bindingInformation: "*:80:", certificateThumbprint: null, sslFlags: null }, { protocol: "https", bindingInformation: "*:443:", certificateThumbprint: "D".repeat(40), sslFlags: "1" }],
       }],
       appPools: [{ name: "DefaultAppPool", state: "Started", managedRuntimeVersion: "v4.0" }],
       applications: [{
@@ -2366,7 +2599,7 @@ test("WinRM: inventario IIS normaliza sitios, bindings, aplicaciones y pools", a
     state: "started",
     physicalPath: "C:\\inetpub\\wwwroot",
     logDirectory: "C:\\inetpub\\logs\\LogFiles",
-    bindings: [{ protocol: "http", bindingInformation: "*:80:" }, { protocol: "https", bindingInformation: "*:443:" }],
+    bindings: [{ protocol: "http", bindingInformation: "*:80:", certificateThumbprint: null, sslFlags: null }, { protocol: "https", bindingInformation: "*:443:", certificateThumbprint: "D".repeat(40), sslFlags: "1" }],
   }]);
   assert.deepEqual(inventory.appPools, [{ name: "DefaultAppPool", state: "started", managedRuntimeVersion: "v4.0" }]);
   assert.deepEqual(inventory.applications, [{

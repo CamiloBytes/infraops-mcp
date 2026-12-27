@@ -612,7 +612,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     return this.execute(server, credentials, diagnosticCommands.networkInfo).then(parseNetworkInfo);
   }
 
-  async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult> {
+  async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp" | "traceroute"; target: string; port?: number }): Promise<NetworkProbeResult> {
     const query = validateNetworkProbe(request);
     if (query.mode === "ping") {
       const raw = await this.execute(server, credentials, `ping -c 3 -W 2 ${shellQuote(query.target)} >/dev/null 2>&1; echo $?`);
@@ -624,6 +624,24 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       const addresses = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 20);
       const success = addresses.length > 0;
       return { mode: "dns", target: query.target, port: null, success, addresses, summary: success ? "Resolución DNS correcta" : "Sin registros DNS" };
+    }
+    if (query.mode === "traceroute") {
+      const raw = await this.execute(
+        server,
+        credentials,
+        `if command -v traceroute >/dev/null 2>&1; then traceroute -n -m 15 -w 2 -q 1 ${shellQuote(query.target)} 2>&1 || true; elif command -v tracepath >/dev/null 2>&1; then tracepath -n -m 15 ${shellQuote(query.target)} 2>&1 || true; else echo 'Sin traceroute'; fi`,
+      );
+      const hops = raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\d+:?\s+/.test(line)).slice(0, 20).map((line) => line.slice(0, 200));
+      const success = hops.length > 0;
+      return {
+        mode: "traceroute",
+        target: query.target,
+        port: null,
+        success,
+        addresses: [],
+        hops,
+        summary: success ? `Trayecto con ${hops.length} saltos` : "Sin trayecto de red",
+      };
     }
     const port = query.port as number;
     const raw = await this.execute(server, credentials, `timeout 3 bash -c ${shellQuote(`exec 3<>/dev/tcp/${query.target}/${port}`)} >/dev/null 2>&1; echo $?`);
@@ -763,6 +781,102 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (path === root || !isWithinRoot(root, path)) throw new Error("La ruta remota sale de la raíz permitida");
     await this.execute(server, credentials, `test -d ${shellQuote(root)} && mkdir -p -- ${shellQuote(path)}`);
     return { path, summary: "Carpeta creada" };
+  }
+
+  async writeTextFile(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { content: string; overwrite: boolean },
+  ): Promise<FileOperationResult> {
+    if (typeof request.content !== "string" || request.content.length > 32000 || request.content.includes("\u0000") || typeof request.overwrite !== "boolean") {
+      throw new Error("Los parámetros de escritura de archivo no son válidos");
+    }
+    const root = assertSafePathArgument(request.root);
+    const path = assertSafePathArgument(request.path);
+    if (path === root || !isWithinRoot(root, path)) throw new Error("La ruta remota sale de la raíz permitida");
+    const parent = path.slice(0, path.lastIndexOf("/")) || "/";
+    return runSftp(server, credentials, async (sftp) => {
+      const realRoot = await sftpRealpath(sftp, root);
+      if (realRoot !== root) throw new Error("La raíz remota permitida no es un directorio seguro");
+      const rootStats = await sftpStat(sftp, root);
+      if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) throw new Error("La raíz remota permitida no es un directorio seguro");
+      const parentStats = await sftpStat(sftp, parent);
+      if (!parentStats.isDirectory() || parentStats.isSymbolicLink()) throw new Error("La carpeta destino no es un directorio seguro");
+      if (await sftpRealpath(sftp, parent) !== parent) throw new Error("La carpeta destino sale de la raíz permitida");
+      try {
+        const current = await secureSftpEntry(sftp, root, path);
+        if (!current.isFile()) throw new Error("La ruta remota no es un archivo regular");
+        if (!request.overwrite) throw new Error("El archivo ya existe");
+      } catch (error) {
+        if (!isMissingFile(error)) throw error;
+      }
+      await callbackDone((callback) => sftp.writeFile(path, Buffer.from(request.content, "utf8"), { mode: 0o644 }, callback));
+      return { path, summary: "Archivo de texto escrito" };
+    });
+  }
+
+  private async transferPath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+    operation: "copy" | "move",
+  ): Promise<FileOperationResult> {
+    if (typeof request.destination !== "string" || typeof request.overwrite !== "boolean") throw new Error("Los parámetros de transferencia de ruta no son válidos");
+    const root = assertSafePathArgument(request.root);
+    const source = assertSafePathArgument(request.path);
+    const destination = assertSafePathArgument(request.destination);
+    if (source === root || destination === root || !isWithinRoot(root, source) || !isWithinRoot(root, destination)) {
+      throw new Error("La ruta remota sale de la raíz permitida");
+    }
+    if (source === destination) throw new Error("El origen y el destino no pueden ser iguales");
+    const destinationParent = destination.slice(0, destination.lastIndexOf("/")) || "/";
+    const checks = [
+      `test -d ${shellQuote(root)}`,
+      `test -e ${shellQuote(source)}`,
+      `test ! -L ${shellQuote(source)}`,
+      `test -d ${shellQuote(destinationParent)}`,
+      `test ! -L ${shellQuote(destinationParent)}`,
+      request.overwrite
+        ? `{ test ! -e ${shellQuote(destination)} || test ! -d ${shellQuote(destination)}; }`
+        : `test ! -e ${shellQuote(destination)}`,
+    ];
+    const command = operation === "copy" ? "cp -a" : "mv";
+    await this.execute(server, credentials, `${checks.join(" && ")} && ${command} -- ${shellQuote(source)} ${shellQuote(destination)}`);
+    return { path: destination, summary: operation === "copy" ? "Ruta copiada" : "Ruta movida" };
+  }
+
+  async copyPath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+  ): Promise<FileOperationResult> {
+    return this.transferPath(server, credentials, request, "copy");
+  }
+
+  async movePath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+  ): Promise<FileOperationResult> {
+    return this.transferPath(server, credentials, request, "move");
+  }
+
+  async deletePath(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { recursive: boolean },
+  ): Promise<FileOperationResult> {
+    if (typeof request.recursive !== "boolean") throw new Error("Los parámetros de eliminación de ruta no son válidos");
+    const root = assertSafePathArgument(request.root);
+    const path = assertSafePathArgument(request.path);
+    if (path === root || !isWithinRoot(root, path)) throw new Error("La ruta remota sale de la raíz permitida");
+    const flags = request.recursive ? "-rf" : "-f";
+    await this.execute(
+      server,
+      credentials,
+      `test -d ${shellQuote(root)} && test -e ${shellQuote(path)} && test ! -L ${shellQuote(path)} && rm ${flags} -- ${shellQuote(path)}`,
+    );
+    return { path, summary: "Ruta eliminada" };
   }
 
   async createSharedFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateSharedFolderRequest): Promise<FileOperationResult> {

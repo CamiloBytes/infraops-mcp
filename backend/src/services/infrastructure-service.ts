@@ -45,6 +45,7 @@ import {
   type WindowsCertificatesInventory,
   type WindowsDetails,
   type WindowsDiskQuotasInventory,
+  type WindowsEventLogExport,
   type WindowsDisksInventory,
   type WindowsFeaturesInventory,
   type WindowsFirewallPolicy,
@@ -92,6 +93,7 @@ import {
   searchLogsSchema,
   serviceActionSchema,
   serviceNameSchema,
+  windowsEventExportSchema,
 } from "../validation/inputs.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
@@ -149,6 +151,9 @@ export interface SearchLogsInput extends TailLogInput {
 
 export interface FileChangeInput {
   path: string;
+  destination?: string;
+  content?: string;
+  overwrite?: boolean;
   shareName?: string;
   owner?: string;
   group?: string;
@@ -176,7 +181,9 @@ const DEFAULT_FILE_ROOTS: Record<"linux" | "windows", string[]> = {
 const sensitiveFileName = /^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)|\.pgpass|\.netrc|.+\.(?:pem|key|p12|pfx|kdbx|jks|keystore))$/i;
 
 function fileChangePermission(operation: FileChangeOperation): string {
-  return operation === "create_folder" ? "servers:files:write" : "servers:shares:manage";
+  return operation === "create_folder" || operation === "write_text_file" || operation === "copy_path" || operation === "move_path" || operation === "delete_path"
+    ? "servers:files:write"
+    : "servers:shares:manage";
 }
 
 export interface FileRootServerSettings {
@@ -269,14 +276,58 @@ function parseDiagnostic<T>(schema: z.ZodType<T>, value: unknown, fallback: stri
 function validateFileChangeInput(server: ServerRecord, operation: FileChangeOperation, input: unknown): Record<string, unknown> {
   const parsed = parseDiagnostic(fileChangeSchema, input ?? {}, "Los parámetros de la operación no son válidos");
   const resolved = resolveAllowedRemotePath(server, parsed.path, false);
+  const hasTransferFields = parsed.destination !== undefined || parsed.content !== undefined || parsed.overwrite !== undefined;
   if (operation === "create_folder") {
     if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
-      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
+      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined || hasTransferFields) {
       throw new ValidationError("create_folder solo acepta path");
     }
     return { root: resolved.root, path: resolved.path };
   }
+  if (operation === "write_text_file") {
+    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
+      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined || parsed.destination !== undefined) {
+      throw new ValidationError("write_text_file solo acepta path, content y overwrite");
+    }
+    if (parsed.content === undefined) throw new ValidationError("Indica el contenido de texto a escribir");
+    return {
+      root: resolved.root,
+      path: resolved.path,
+      content: parsed.content,
+      overwrite: parsed.overwrite === true,
+    };
+  }
+  if (operation === "copy_path" || operation === "move_path") {
+    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
+      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined || parsed.content !== undefined) {
+      throw new ValidationError(`${operation} solo acepta path, destination y overwrite`);
+    }
+    if (parsed.destination === undefined) throw new ValidationError("Indica la ruta de destino");
+    const destination = normalizeRemotePath(server.os, parsed.destination);
+    const separator = server.os === "windows" ? "\\" : "/";
+    const rootComparable = server.os === "windows" ? resolved.root.toLowerCase() : resolved.root;
+    const pathComparable = server.os === "windows" ? resolved.path.toLowerCase() : resolved.path;
+    const destinationComparable = server.os === "windows" ? destination.toLowerCase() : destination;
+    if (destinationComparable === rootComparable || !destinationComparable.startsWith(`${rootComparable}${separator}`)) {
+      throw new ValidationError("El destino debe estar dentro de la misma raíz permitida");
+    }
+    if (destinationComparable === pathComparable) throw new ValidationError("El origen y el destino no pueden ser iguales");
+    return {
+      root: resolved.root,
+      path: resolved.path,
+      destination,
+      overwrite: parsed.overwrite === true,
+    };
+  }
+  if (operation === "delete_path") {
+    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
+      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || hasTransferFields) {
+      throw new ValidationError("delete_path solo acepta path y recursive");
+    }
+    return { root: resolved.root, path: resolved.path, recursive: parsed.recursive === true };
+  }
   if (operation === "create_shared_folder") {
+    if (hasTransferFields) throw new ValidationError("La carpeta compartida no acepta destination, content ni overwrite");
     if (server.os === "linux") {
       if (parsed.shareName !== undefined || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
         throw new ValidationError("shareName, principal, access, acl y recursive solo aplican a Windows");
@@ -301,6 +352,7 @@ function validateFileChangeInput(server: ServerRecord, operation: FileChangeOper
       access: parsed.access ?? "read",
     };
   }
+  if (hasTransferFields) throw new ValidationError("El cambio de permisos no acepta destination, content ni overwrite");
   if (server.os === "linux") {
     if (parsed.acl?.length) throw new ValidationError("Las ACL solo están disponibles en Windows; usa mode, owner o group");
     if (!parsed.mode && !parsed.owner && !parsed.group) throw new ValidationError("Indica al menos mode, owner o group");
@@ -477,6 +529,37 @@ export class InfrastructureService {
       let result: FileOperationResult;
       if (operation === "create_folder") {
         result = await files.connector.createFolder(server, files.credentials, { root: String(params.root), path: String(params.path) });
+      } else if (operation === "write_text_file") {
+        if (typeof files.connector.writeTextFile !== "function") throw new ConnectorError("La escritura de archivos de texto no está disponible");
+        result = await files.connector.writeTextFile(server, files.credentials, {
+          root: String(params.root),
+          path: String(params.path),
+          content: String(params.content),
+          overwrite: params.overwrite === true,
+        });
+      } else if (operation === "copy_path") {
+        if (typeof files.connector.copyPath !== "function") throw new ConnectorError("La copia de archivos no está disponible");
+        result = await files.connector.copyPath(server, files.credentials, {
+          root: String(params.root),
+          path: String(params.path),
+          destination: String(params.destination),
+          overwrite: params.overwrite === true,
+        });
+      } else if (operation === "move_path") {
+        if (typeof files.connector.movePath !== "function") throw new ConnectorError("El movimiento de archivos no está disponible");
+        result = await files.connector.movePath(server, files.credentials, {
+          root: String(params.root),
+          path: String(params.path),
+          destination: String(params.destination),
+          overwrite: params.overwrite === true,
+        });
+      } else if (operation === "delete_path") {
+        if (typeof files.connector.deletePath !== "function") throw new ConnectorError("La eliminación de archivos no está disponible");
+        result = await files.connector.deletePath(server, files.credentials, {
+          root: String(params.root),
+          path: String(params.path),
+          recursive: params.recursive === true,
+        });
       } else if (operation === "create_shared_folder") {
         result = await files.connector.createSharedFolder(server, files.credentials, {
           root: String(params.root),
@@ -860,6 +943,22 @@ export class InfrastructureService {
 
   async setPermissions(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
     return this.requestFileChange(user, serverId, "set_permissions", input);
+  }
+
+  async writeTextFile(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "write_text_file", input);
+  }
+
+  async copyPath(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "copy_path", input);
+  }
+
+  async movePath(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "move_path", input);
+  }
+
+  async deletePath(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
+    return this.requestFileChange(user, serverId, "delete_path", input);
   }
 
   async listFileChanges(user: User): Promise<FileChangeRequest[]> {
@@ -1582,6 +1681,46 @@ export class InfrastructureService {
         target: query.target,
         ...(query.port !== null ? { port: query.port } : {}),
       }),
+    );
+  }
+
+  async windowsEventExport(
+    user: User,
+    serverId: string,
+    input: {
+      logName: "Application" | "System" | "Security";
+      level?: "critical" | "error" | "warning" | "info" | "debug";
+      since?: string;
+      maxEvents?: number;
+      format?: "jsonl" | "csv";
+    },
+  ): Promise<WindowsEventLogExport> {
+    const parsed = windowsEventExportSchema.safeParse(input ?? {});
+    if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Los parámetros de exportación de eventos no son válidos");
+    const query = parsed.data;
+    const maxEvents = query.maxEvents ?? 50;
+    const format: "jsonl" | "csv" = query.format ?? "jsonl";
+    const details: Record<string, string | number | boolean | null> = { logName: query.logName, maxEvents, format };
+    if (query.level) details.level = query.level;
+    if (query.since) details.since = query.since;
+    return this.connectorInvocation.invoke(
+      user,
+      serverId,
+      connectorInvocationPresets.diagnostic,
+      "windows.event_export",
+      details,
+      async (connector, server, credentials) => {
+        if (typeof connector.exportEventLog !== "function") {
+          return { supported: false, source: null, format, lineCount: 0, truncated: false, content: "" };
+        }
+        return connector.exportEventLog(server, credentials, {
+          logName: query.logName,
+          ...(query.level ? { level: query.level } : {}),
+          ...(query.since ? { since: query.since } : {}),
+          maxEvents,
+          format,
+        });
+      },
     );
   }
 

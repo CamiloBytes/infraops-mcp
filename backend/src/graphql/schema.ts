@@ -13,7 +13,7 @@ export const infraTypeDefs = /* GraphQL */ `
   enum OperationStatus { pending approved queued running rejected succeeded failed cancelled }
   enum WindowKind { maintenance freeze }
   type OperationWindow { id: ID!, name: String!, kind: WindowKind!, serverId: ID, serverName: String, startsAt: String!, endsAt: String!, createdAt: String! }
-  enum FileChangeOperation { create_folder create_shared_folder set_permissions }
+  enum FileChangeOperation { create_folder create_shared_folder set_permissions write_text_file copy_path move_path delete_path }
   enum CloudProvider { aws azure }
   enum CloudActionStatus { pending executing submitted rejected succeeded failed unknown }
   type CloudConnection { id: ID!, name: String!, provider: CloudProvider!, scopeId: String!, regions: [String!]! }

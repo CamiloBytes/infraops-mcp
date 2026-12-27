@@ -352,16 +352,39 @@ export interface ServerConnector {
 }
 
 export interface NetworkProbeResult {
-  mode: "ping" | "dns" | "tcp";
+  mode: "ping" | "dns" | "tcp" | "traceroute";
   target: string;
   port: number | null;
   success: boolean;
   addresses: string[];
+  hops?: string[];
   summary: string;
 }
 
+export type WindowsEventLogLevel = "critical" | "error" | "warning" | "info" | "debug";
+
+export interface WindowsEventLogExport {
+  supported: boolean;
+  source: string | null;
+  format: "jsonl" | "csv";
+  lineCount: number;
+  truncated: boolean;
+  content: string;
+}
+
 export interface ServerDiagnosticsConnector {
-  networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult>;
+  networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp" | "traceroute"; target: string; port?: number }): Promise<NetworkProbeResult>;
+  exportEventLog?(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: {
+      logName: "Application" | "System" | "Security";
+      level?: WindowsEventLogLevel;
+      since?: string;
+      maxEvents: number;
+      format: "jsonl" | "csv";
+    },
+  ): Promise<WindowsEventLogExport>;
   systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo>;
   listeningPorts(server: ServerRecord, credentials: ServerCredentials): Promise<ListeningPort[]>;
   processByPort(server: ServerRecord, credentials: ServerCredentials, port: number): Promise<PortProcessInfo | null>;
@@ -382,6 +405,26 @@ export interface ServerFilesConnector {
   getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo>;
   listShares(server: ServerRecord, credentials: ServerCredentials): Promise<SharedFolderInfo[]>;
   createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult>;
+  writeTextFile?(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { content: string; overwrite: boolean },
+  ): Promise<FileOperationResult>;
+  copyPath?(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+  ): Promise<FileOperationResult>;
+  movePath?(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { destination: string; overwrite: boolean },
+  ): Promise<FileOperationResult>;
+  deletePath?(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    request: RemotePathRequest & { recursive: boolean },
+  ): Promise<FileOperationResult>;
   createSharedFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateSharedFolderRequest): Promise<FileOperationResult>;
   setPermissions(server: ServerRecord, credentials: ServerCredentials, request: SetPermissionsRequest): Promise<FileOperationResult>;
 }
@@ -389,6 +432,22 @@ export interface ServerFilesConnector {
 export interface IisSiteBinding {
   protocol: string;
   bindingInformation: string;
+  certificateThumbprint: string | null;
+  sslFlags: string | null;
+}
+
+export interface IisBindingState {
+  siteName: string;
+  protocol: "http" | "https";
+  port: number;
+  hostHeader: string | null;
+  exists: boolean;
+  certificateThumbprint: string | null;
+}
+
+export interface IisAppPoolStartModeState {
+  appPoolName: string;
+  startMode: "ondemand" | "alwaysrunning";
 }
 
 export interface IisSiteInfo {
@@ -957,6 +1016,23 @@ export interface WindowsIisConnector {
   getIisAppPoolState(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
   setIisAppPoolState(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, state: IisResourceState): Promise<IisAppPoolState>;
   recycleIisAppPool(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
+  getIisBindingState(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null },
+  ): Promise<IisBindingState>;
+  addIisBinding(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null; certificateThumbprint: string | null },
+  ): Promise<IisBindingState>;
+  removeIisBinding(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { siteName: string; protocol: "http" | "https"; port: number; hostHeader: string | null },
+  ): Promise<IisBindingState>;
+  getIisAppPoolStartMode(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolStartModeState>;
+  setIisAppPoolStartMode(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, startMode: "ondemand" | "alwaysrunning"): Promise<IisAppPoolStartModeState>;
 }
 
 export interface WindowsIdentityConnector {

@@ -82,6 +82,8 @@ export type {
   WindowsDiskQuotaEntry,
   WindowsDiskQuotasInventory,
   WindowsDisksInventory,
+  WindowsEventLogExport,
+  WindowsEventLogLevel,
   WindowsHotfixesInventory,
   WindowsLocalGroupInfo,
   WindowsLocalUserInfo,

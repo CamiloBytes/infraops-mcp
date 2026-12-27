@@ -7,6 +7,8 @@ import {
   auditSearchSchema,
   diagnosticLogSchema,
   diagnosticProcessSchema,
+  fileContentSchema as textFileContentSchema,
+  fileDestinationSchema,
   fileDirectorySchema,
   fileSearchSchema,
   groupSchema,
@@ -25,6 +27,7 @@ import {
   serviceNameSchema,
   shareNameSchema,
   uuidSchema,
+  windowsEventExportFields,
 } from "../validation/inputs.js";
 import { defineCapability, type RegisteredCapability } from "./contract.js";
 
@@ -245,12 +248,21 @@ export const capabilities: readonly RegisteredCapability[] = [
   }),
   defineCapability({
     name: "servers.network_probe",
-    description: "Prueba conectividad acotada desde el servidor: ping (3 intentos), resolución DNS o conexión TCP a un puerto concreto. Solo acepta IP o hostname validados, sin escaneo masivo.",
+    description: "Prueba conectividad acotada desde el servidor: ping (3 intentos), resolución DNS, conexión TCP a un puerto concreto o traceroute controlado (máximo 15 saltos y 20 líneas). Solo acepta IP o hostname validados, sin escaneo masivo.",
     permission: "servers:diagnostics:read",
     inputSchema: { serverId: serverIdSchema, ...networkProbeFields },
     errorMessage: "No se pudo completar el diagnóstico de red",
     handler: async ({ serverId, mode, target, port }, { user, infrastructure }) =>
       infrastructure.networkProbe(user, serverId, { mode, target, port }),
+  }),
+  defineCapability({
+    name: "servers.windows_event_export",
+    description: "Exporta de forma acotada hasta 100 eventos (50 por defecto) de un registro de Windows (Application, System o Security) con filtros opcionales de nivel y fecha, en formato jsonl o csv; limita el contenido a 128 KiB y marca truncated. En servidores no Windows devuelve supported=false.",
+    permission: "servers:diagnostics:read",
+    inputSchema: { serverId: serverIdSchema, ...windowsEventExportFields },
+    errorMessage: "No se pudo exportar el registro de eventos",
+    handler: async ({ serverId, ...input }, { user, infrastructure }) =>
+      infrastructure.windowsEventExport(user, serverId, input),
   }),
 
   defineCapability({
@@ -305,6 +317,61 @@ export const capabilities: readonly RegisteredCapability[] = [
     errorMessage: "No se pudo solicitar la creación de la carpeta",
     handler: async ({ serverId, path }, { user, infrastructure }) =>
       infrastructure.createFolder(user, serverId, { path }),
+  }),
+  defineCapability({
+    name: "servers.write_text_file",
+    description: "Solicita escribir un archivo de texto UTF-8 (máximo 32000 caracteres) dentro de las raíces permitidas del servidor. Queda pendiente de aprobación por otra persona.",
+    permission: "servers:files:write",
+    inputSchema: {
+      serverId: serverIdSchema,
+      path: pathInputSchema,
+      content: textFileContentSchema,
+      overwrite: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo solicitar la escritura del archivo",
+    handler: async ({ serverId, ...input }, { user, infrastructure }) =>
+      infrastructure.writeTextFile(user, serverId, input),
+  }),
+  defineCapability({
+    name: "servers.copy_path",
+    description: "Solicita copiar un archivo o carpeta a otra ruta dentro de la misma raíz permitida. Queda pendiente de aprobación por otra persona.",
+    permission: "servers:files:write",
+    inputSchema: {
+      serverId: serverIdSchema,
+      path: pathInputSchema,
+      destination: fileDestinationSchema,
+      overwrite: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo solicitar la copia de la ruta",
+    handler: async ({ serverId, ...input }, { user, infrastructure }) =>
+      infrastructure.copyPath(user, serverId, input),
+  }),
+  defineCapability({
+    name: "servers.move_path",
+    description: "Solicita mover un archivo o carpeta a otra ruta dentro de la misma raíz permitida. Queda pendiente de aprobación por otra persona.",
+    permission: "servers:files:write",
+    inputSchema: {
+      serverId: serverIdSchema,
+      path: pathInputSchema,
+      destination: fileDestinationSchema,
+      overwrite: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo solicitar el movimiento de la ruta",
+    handler: async ({ serverId, ...input }, { user, infrastructure }) =>
+      infrastructure.movePath(user, serverId, input),
+  }),
+  defineCapability({
+    name: "servers.delete_path",
+    description: "Solicita eliminar un archivo o carpeta dentro de las raíces permitidas (recursive para carpetas no vacías). Queda pendiente de aprobación por otra persona.",
+    permission: "servers:files:write",
+    inputSchema: {
+      serverId: serverIdSchema,
+      path: pathInputSchema,
+      recursive: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo solicitar la eliminación de la ruta",
+    handler: async ({ serverId, ...input }, { user, infrastructure }) =>
+      infrastructure.deletePath(user, serverId, input),
   }),
   defineCapability({
     name: "servers.create_shared_folder",
@@ -387,7 +454,7 @@ export const capabilities: readonly RegisteredCapability[] = [
   }),
   defineCapability({
     name: "servers.iis_inventory",
-    description: "Lista sitios y pools de aplicaciones IIS en Windows con estado, ruta física, directorio de logs, bindings y aplicaciones. En servidores sin IIS o no Windows devuelve supported=false.",
+    description: "Lista sitios y pools de aplicaciones IIS en Windows con estado, ruta física, directorio de logs, bindings (con huella de certificado y sslFlags) y aplicaciones. En servidores sin IIS o no Windows devuelve supported=false.",
     permission: "servers:inventory:read",
     inputSchema: { serverId: serverIdSchema },
     errorMessage: "No se pudo consultar el inventario IIS",

@@ -159,8 +159,12 @@ export function ServersPage({ servers, canWrite, openCreateServer }: { servers: 
 
 function fileChangeLabel(item: FileChangeRequest) {
   try {
-    const params = JSON.parse(item.paramsJson) as { path?: string; shareName?: string };
-    const detail = params.shareName ? `${params.shareName} · ${params.path ?? ""}` : params.path;
+    const params = JSON.parse(item.paramsJson) as { path?: string; destination?: string; shareName?: string };
+    const detail = params.shareName
+      ? `${params.shareName} · ${params.path ?? ""}`
+      : params.destination
+        ? `${params.path ?? ""} → ${params.destination}`
+        : params.path;
     return detail ? `${item.operation} · ${detail}` : item.operation;
   } catch {
     return item.operation;
@@ -168,7 +172,10 @@ function fileChangeLabel(item: FileChangeRequest) {
 }
 
 function canDecideFileChange(user: PublicUser, operation: FileChangeOperation) {
-  return operation === "create_folder" ? can(user, "servers:files:write") : can(user, "servers:shares:manage");
+  const permission = operation === "create_folder" || operation === "write_text_file" || operation === "copy_path" || operation === "move_path" || operation === "delete_path"
+    ? "servers:files:write"
+    : "servers:shares:manage";
+  return can(user, permission);
 }
 
 export function ActionsPage({ actions, fileChanges, operations, pending, canApprove, user, decideAction, decideFileChange, decideOperation, cancelOperation, retryOperation }: {
