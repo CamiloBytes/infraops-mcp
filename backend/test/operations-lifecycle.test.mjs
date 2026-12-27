@@ -11,7 +11,7 @@ const {
 const { connectorCapabilityIds } = await import("../dist/interfaces/server-connector.js");
 
 test("catálogo controlado: cada operación expone un lifecycle uniforme y completo", () => {
-  assert.equal(operationCatalog.length, 24);
+  assert.equal(operationCatalog.length, 25);
   const ids = operationCatalog.map((operation) => operation.id);
   assert.equal(new Set(ids).size, ids.length);
 
@@ -71,6 +71,13 @@ test("lifecycle: valores solicitados compuestos y precondiciones quedan en la op
   assert.equal(powerParams.success, true);
   assert.equal(powerParams.params.delaySeconds, 60);
   assert.equal(parseControlledOperationParams(power, { action: "restart", delaySeconds: 5 }).success, false);
+  const registry = getOperationDefinition("windows.registry.set_value");
+  assert.ok(registry);
+  assert.equal(registry.connectorCapability, "windows.registry");
+  assert.equal(registry.risk, "change_critical");
+  assert.equal(registry.supportsRollback, true);
+  assert.equal(parseControlledOperationParams(registry, { setting: "clear_pagefile_at_shutdown", enabled: true }).success, true);
+  assert.equal(parseControlledOperationParams(registry, { setting: "HKLM\\SAM", enabled: true }).success, false);
 
   const systemdActive = getOperationDefinition("linux.systemd.unit.set_active");
   const firewallCreate = getOperationDefinition("windows.firewall.rule.create");

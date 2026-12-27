@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: valores allowlisted del Registro de Windows (bloque 2Z)
+
+### Objetivo
+
+Agregar `windows.registry.set_value` para cambiar únicamente valores DWORD 0/1 de una allowlist de Registro de Windows, con snapshot, verificación y rollback; sin permitir rutas ni valores arbitrarios.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: capability `windows.registry`, tipos `WindowsRegistrySetting`/`WindowsRegistryValueState` y contrato `WindowsRegistryConnector` (`getWindowsRegistryValue`, `setWindowsRegistryValue`).
+- `backend/src/connectors/winrm-connector.ts`: modos `windowsRegistryValue`/`setWindowsRegistryValue` sobre allowlist fija (`ClearPageFileAtShutdown`, `LimitBlankPasswordUse`, `RestrictNullSessAccess`), lectura/escritura DWORD 0/1, soporte de creación/eliminación según snapshot y normalización; se registra la capability `windows.registry`.
+- `backend/src/operations/windows/registry.ts` y `backend/src/operations/catalog.ts`: operación `windows.registry.set_value` (`change_critical`, `maxAttempts: 1`, `supportsRollback: true`, timeout 30 s), target `registry:<setting>`, snapshot `{ exists, value }`; rollback restaura el valor previo o elimina el valor si estaba ausente.
+- `frontend/src/operations.ts`: etiquetas de formulario/opciones para `setting`.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs` y `backend/test/connector-capabilities.test.mjs`: catálogo con 25 operaciones, rechazo de claves fuera de allowlist, cambio y rollback de valor, normalización WinRM y capability declarada.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 120 pruebas totales, 115 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Acuerdos de arquitectura — 2026-12-27 — Soluciones de la skill `improve-codebase-architecture` y guía de reutilización
 
 ### Objetivo

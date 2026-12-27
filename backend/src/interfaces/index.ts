@@ -73,6 +73,9 @@ export type {
   TimeSyncStatus,
   WindowsPowerAction,
   WindowsPowerConnector,
+  WindowsRegistryConnector,
+  WindowsRegistrySetting,
+  WindowsRegistryValueState,
 } from "./server-connector.js";
 
 export type {

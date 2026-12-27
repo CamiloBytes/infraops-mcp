@@ -19,6 +19,7 @@ const fieldLabels: Record<string, string> = {
   unitName: "Unidad systemd",
   kbArticleIds: "Actualizaciones KB",
   delaySeconds: "Aviso (segundos)",
+  setting: "Configuración",
 };
 
 const optionLabels: Record<string, string> = {
@@ -42,6 +43,9 @@ const optionLabels: Record<string, string> = {
   public: "Pública",
   remote_desktop_users: "Usuarios de escritorio remoto",
   remote_management_users: "Usuarios de administración remota",
+  clear_pagefile_at_shutdown: "Limpiar archivo de paginación al apagar",
+  limit_blank_password_use: "Limitar uso de contraseñas en blanco",
+  restrict_null_session_access: "Restringir acceso de sesiones nulas",
 };
 
 export const operationRiskLabels: Record<OperationCatalogEntry["risk"], string> = {

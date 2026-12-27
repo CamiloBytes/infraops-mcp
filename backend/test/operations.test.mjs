@@ -205,13 +205,16 @@ function makeConnector() {
   let powerAction = null;
   let powerScheduledAt = null;
   let failNextPowerSchedule = false;
+  const registryValues = new Map([["limit_blank_password_use", 1]]);
+  let failNextRegistrySet = false;
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "linux.sysctl", "linux.systemd",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "linux.sysctl", "linux.systemd",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
+    failNextRegistrySet(value) { failNextRegistrySet = value; },
     resetPowerSchedule() { powerAction = null; powerScheduledAt = null; },
     failNextFirewallSet(value) { failNextFirewallSet = value; },
     failNextSystemdSet(value) { failNextSystemdSet = value; },
@@ -460,6 +463,21 @@ function makeConnector() {
       powerScheduledAt = null;
       return { scheduled: false, action: null, scheduledAt: null };
     },
+    async getWindowsRegistryValue(_server, _credentials, setting) {
+      calls.push(["getWindowsRegistryValue", setting]);
+      const exists = registryValues.has(setting);
+      return { setting, exists, value: exists ? registryValues.get(setting) : null };
+    },
+    async setWindowsRegistryValue(_server, _credentials, setting, state) {
+      calls.push(["setWindowsRegistryValue", setting, state.exists, state.value]);
+      if (failNextRegistrySet) {
+        failNextRegistrySet = false;
+        throw new Error("fallo al cambiar valor de Registro de prueba");
+      }
+      if (state.exists) registryValues.set(setting, state.value);
+      else registryValues.delete(setting);
+      return { setting, exists: state.exists, value: state.exists ? state.value : null };
+    },
     async getWindowsProcessState(_server, _credentials, pid) {
       calls.push(["getWindowsProcessState", pid]);
       if (!windowsProcess || windowsProcess.pid !== pid || !windowsProcess.exists) return { pid, name: null, exists: false };
@@ -564,7 +582,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 24);
+    assert.equal(catalog.json.operations.length, 25);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -576,6 +594,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.delete" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.update.install" && entry.supportsRollback === false && entry.maxAttempts === 1 && entry.timeoutMs === 900_000));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.power.control" && entry.risk === "change_critical" && entry.supportsRollback === true && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.registry.set_value" && entry.risk === "change_critical" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -1360,6 +1379,44 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(reservedPowerTask.status, 400);
     assert.match(reservedPowerTask.json.error, /reservada para operaciones de energía/);
 
+    const invalidRegistrySetting = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.registry.set_value", serverId: windowsServer.id, params: { setting: "HKLM\\SAM\\SAM", enabled: true } },
+    });
+    assert.equal(invalidRegistrySetting.status, 400);
+    const registrySet = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.registry.set_value", serverId: windowsServer.id, params: { setting: "clear_pagefile_at_shutdown", enabled: true } },
+    });
+    assert.equal(registrySet.status, 201);
+    const registryPlan = JSON.parse(registrySet.json.operation.planJson);
+    assert.equal(registryPlan.before, "absent");
+    assert.equal(registryPlan.requested, "1");
+    await app.locals.infrastructure.approveOperation(admin2, registrySet.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const registryApproved = await app.locals.infrastructure.getOperation(admin2, registrySet.json.operation.id);
+    assert.equal(registryApproved.status, "succeeded");
+    assert.equal(JSON.parse(registryApproved.result).observed, "1");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsRegistryValue" && call[1] === "clear_pagefile_at_shutdown" && call[2] === true && call[3] === 1));
+    connector.failNextRegistrySet(true);
+    const registryRollback = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.registry.set_value", serverId: windowsServer.id, params: { setting: "limit_blank_password_use", enabled: false } },
+    });
+    assert.equal(registryRollback.status, 201);
+    const registryRollbackPlan = JSON.parse(registryRollback.json.operation.planJson);
+    assert.equal(registryRollbackPlan.before, "1");
+    assert.equal(registryRollbackPlan.requested, "0");
+    await app.locals.infrastructure.approveOperation(admin2, registryRollback.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const registryRollbackApproved = await app.locals.infrastructure.getOperation(admin2, registryRollback.json.operation.id);
+    assert.equal(registryRollbackApproved.status, "failed");
+    assert.equal(JSON.parse(registryRollbackApproved.result).rollback, "succeeded");
+    assert.equal(connector.calls.at(-1)[0], "setWindowsRegistryValue");
+    assert.equal(connector.calls.at(-1)[1], "limit_blank_password_use");
+    assert.equal(connector.calls.at(-1)[2], true);
+    assert.equal(connector.calls.at(-1)[3], 1);
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -1831,6 +1888,40 @@ test("WinRM: acción de energía programada valida entradas y normaliza estado",
   assert.deepEqual(modes.map((entry) => entry.mode), [
     "scheduledPowerAction", "schedulePowerAction", "scheduledPowerAction", "schedulePowerAction", "cancelScheduledPowerAction",
   ]);
+});
+
+test("WinRM: valores de Registro allowlisted validan configuración y normalizan DWORD", async () => {
+  const modes = [];
+  let stored = null;
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsRegistryValue") return stored ?? { setting: extra.setting, exists: false, value: null };
+    if (mode === "setWindowsRegistryValue") {
+      stored = extra.state.exists ? { setting: extra.setting, exists: true, value: extra.state.value } : { setting: extra.setting, exists: false, value: null };
+      return stored;
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  assert.deepEqual(await connector.getWindowsRegistryValue(serverRecord, credentials, "clear_pagefile_at_shutdown"), {
+    setting: "clear_pagefile_at_shutdown", exists: false, value: null,
+  });
+  assert.deepEqual(await connector.setWindowsRegistryValue(serverRecord, credentials, "limit_blank_password_use", { exists: true, value: 1 }), {
+    setting: "limit_blank_password_use", exists: true, value: 1,
+  });
+  assert.deepEqual(await connector.setWindowsRegistryValue(serverRecord, credentials, "limit_blank_password_use", { exists: false, value: null }), {
+    setting: "limit_blank_password_use", exists: false, value: null,
+  });
+  await assert.rejects(
+    () => connector.getWindowsRegistryValue(serverRecord, credentials, "HKLM\\SAM\\SAM"),
+    /no está permitida/,
+  );
+  await assert.rejects(
+    () => connector.setWindowsRegistryValue(serverRecord, credentials, "clear_pagefile_at_shutdown", { exists: true, value: 2 }),
+    /debe ser 0 o 1/,
+  );
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsRegistryValue", "setWindowsRegistryValue", "setWindowsRegistryValue"]);
 });
 
 test("WinRM: estado e instalación de actualizaciones Windows valida KB y normaliza resultados", async () => {

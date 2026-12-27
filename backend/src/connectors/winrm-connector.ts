@@ -68,6 +68,9 @@ import type {
   WindowsPhysicalDiskInfo,
   WindowsPowerAction,
   WindowsPowerConnector,
+  WindowsRegistryConnector,
+  WindowsRegistrySetting,
+  WindowsRegistryValueState,
   WindowsProcessState,
   WindowsUpdateInstallResult,
   WindowsUpdateStatus,
@@ -132,6 +135,7 @@ export type WinRmMode =
   | "windowsProcessState" | "terminateWindowsProcess"
   | "windowsUpdateStatus" | "installWindowsUpdates"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
+  | "windowsRegistryValue" | "setWindowsRegistryValue"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -184,6 +188,30 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $message = if ($evt.Message) { ($evt.Message -replace '\r?\n', ' ') } else { '' }
     if ($message.Length -gt 500) { $message = $message.Substring(0, 500) }
     return ('{0:o} [{1}] {2} {3}: {4}' -f $evt.TimeCreated, $evt.LevelDisplayName, $evt.ProviderName, $evt.Id, $message)
+  }
+
+  function Get-AllowedRegistrySetting($setting) {
+    $settings = @{
+      'clear_pagefile_at_shutdown' = @{ path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'; name = 'ClearPageFileAtShutdown' }
+      'limit_blank_password_use' = @{ path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'; name = 'LimitBlankPasswordUse' }
+      'restrict_null_session_access' = @{ path = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'; name = 'RestrictNullSessAccess' }
+    }
+    $entry = $settings[[string]$setting]
+    if ($null -eq $entry) { throw 'Configuración de Registro no permitida' }
+    return $entry
+  }
+
+  function Read-AllowedRegistrySetting($setting) {
+    $entry = Get-AllowedRegistrySetting $setting
+    $props = Get-ItemProperty -Path $entry.path -ErrorAction Stop
+    $property = $props.PSObject.Properties[$entry.name]
+    if ($null -eq $property) {
+      return [pscustomobject]@{ setting = [string]$setting; exists = $false; value = $null }
+    }
+    $value = $property.Value
+    try { $value = [int]$value } catch { throw 'El valor del Registro no es un entero válido' }
+    if ($value -ne 0 -and $value -ne 1) { throw 'El valor del Registro permitido debe ser 0 o 1' }
+    return [pscustomobject]@{ setting = [string]$setting; exists = $true; value = $value }
   }
 
   if ($mode -eq 'connection') {
@@ -1010,6 +1038,19 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       try { if ($info.NextRunTime) { $scheduledAt = ([datetime]$info.NextRunTime).ToUniversalTime().ToString('o') } } catch {}
       [pscustomobject]@{ scheduled = $true; action = $scheduledAction; scheduledAt = $scheduledAt }
     }
+  } elseif ($mode -eq 'windowsRegistryValue') {
+    Read-AllowedRegistrySetting ([string]$req.setting)
+  } elseif ($mode -eq 'setWindowsRegistryValue') {
+    $setting = [string]$req.setting
+    $entry = Get-AllowedRegistrySetting $setting
+    if ($req.state.exists) {
+      $newValue = [int]$req.state.value
+      if ($newValue -ne 0 -and $newValue -ne 1) { throw 'El valor del Registro permitido debe ser 0 o 1' }
+      Set-ItemProperty -Path $entry.path -Name $entry.name -Value $newValue -Type DWord -ErrorAction Stop
+    } else {
+      Remove-ItemProperty -Path $entry.path -Name $entry.name -ErrorAction SilentlyContinue
+    }
+    Read-AllowedRegistrySetting $setting
   } elseif ($mode -eq 'windowsProcessState') {
     $pidValue = [int]$req.pid
     $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1263,8 +1304,8 @@ function asObject<T>(value: unknown, fallback: T): T {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
 }
 
-export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power"];
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector, WindowsRegistryConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry"];
 
   constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
 
@@ -1410,6 +1451,42 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     const state = this.normalizeScheduledPowerState(result);
     if (state.scheduled) throw new Error("Windows no confirmó la cancelación de la acción de energía");
     return state;
+  }
+
+  private validateRegistrySetting(setting: string): asserts setting is WindowsRegistrySetting {
+    if (setting !== "clear_pagefile_at_shutdown" && setting !== "limit_blank_password_use" && setting !== "restrict_null_session_access") {
+      throw new Error("La configuración del Registro no está permitida");
+    }
+  }
+
+  private normalizeRegistryState(result: Record<string, unknown>, setting: WindowsRegistrySetting): WindowsRegistryValueState {
+    const exists = result.exists === true || String(result.exists).toLowerCase() === "true";
+    const numeric = Number(result.value);
+    const value = exists && Number.isInteger(numeric) && (numeric === 0 || numeric === 1) ? numeric : null;
+    return { setting, exists, value };
+  }
+
+  async getWindowsRegistryValue(server: ServerRecord, credentials: ServerCredentials, setting: WindowsRegistrySetting): Promise<WindowsRegistryValueState> {
+    this.validateRegistrySetting(setting);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsRegistryValue", { setting }), {});
+    return this.normalizeRegistryState(result, setting);
+  }
+
+  async setWindowsRegistryValue(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    setting: WindowsRegistrySetting,
+    state: { exists: boolean; value: number | null },
+  ): Promise<WindowsRegistryValueState> {
+    this.validateRegistrySetting(setting);
+    if (state.exists && (state.value !== 0 && state.value !== 1)) {
+      throw new Error("El valor del Registro permitido debe ser 0 o 1");
+    }
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsRegistryValue", {
+      setting,
+      state: { exists: state.exists === true, value: state.exists ? state.value : null },
+    }), {});
+    return this.normalizeRegistryState(result, setting);
   }
 
   private validateWindowsServiceName(serviceName: string): void {
