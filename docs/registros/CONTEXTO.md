@@ -1,5 +1,30 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: cola persistente de operaciones y worker (bloque 2H)
+
+### Objetivo
+
+Mover la ejecución de operaciones aprobadas a una cola persistente en PostgreSQL con worker, reclamación segura ante múltiples peticiones, serialización por servidor, recuperación de leases, reintentos acotados y apagado ordenado.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/prisma/schema.prisma` y migraciones `20261227040000_operation_queue_enum` + `20261227050000_operation_queue`: estados `queued`/`running`, campos `attempts`, `max_attempts`, `available_at`, `locked_at`, `worker_id`, `last_error`; índice de cola, índice único parcial de una operación `running` por servidor y migración de `approved` históricos a `queued`.
+- `backend/src/models/prisma-infrastructure-repository.ts`: aprobación encola (`queued`), `claimOperation` con `FOR UPDATE SKIP LOCKED` + advisory lock por servidor + `NOT EXISTS running`, `recoverStaleOperations`, `requeueOperation` y `finishOperation` con verificación de `workerId` (evita escrituras de workers con lease perdido).
+- `backend/src/services/infrastructure-service.ts`: `approveOperation` solo encola; `processNextQueuedOperation` recupera leases, reclama, ejecuta, reintenta con backoff o finaliza con auditoría (`operation.retry.scheduled`, `operation.succeeded`, `operation.failed`); fallos confirmados con rollback no se reintentan automáticamente.
+- `backend/src/operations/worker.ts` (nuevo): `OperationWorker` con concurrencia configurable, poll sin solapamiento, backoff ante errores y parada limpia.
+- `backend/src/start.ts` y `backend/src/config.ts`: inicio/parada ordenada del worker y variables `OPERATION_WORKER_CONCURRENCY`, `OPERATION_WORKER_POLL_MS`, `OPERATION_LEASE_TIMEOUT_MS`, `OPERATION_RETRY_BACKOFF_MS`, `OPERATION_MAX_RETRY_BACKOFF_MS`.
+- `backend/src/operations/catalog.ts`: `maxAttempts` por operación y expuesto en el catálogo.
+- `contracts/src/index.ts`, GraphQL, frontend `Status`/`useApprovals`/`DashboardPages`: estados `queued`/`running` y campos `attempts`, `maxAttempts`, `availableAt`, `lastError`.
+- `backend/test/operations-queue.test.mjs` (nuevo): serialización FIFO por servidor, recuperación de lease con reintento y agotamiento, backoff ante error inesperado del worker y arranque/parada de `OperationWorker`.
+- `backend/test/operations.test.mjs` y `backend/test/operations-timeout.test.mjs`: adaptados al flujo encolado.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: pruebas de operaciones y cola aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: cancelación segura de solicitudes pendientes (bloque 2G)
 
 ### Objetivo

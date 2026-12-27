@@ -45,6 +45,7 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   const app = express();
   const authentication = new AuthenticationService(repository);
   const infrastructure = new InfrastructureService(repository, registry);
+  app.locals.infrastructure = infrastructure;
   const providers = createCloudProviders();
   const connectionStore = new CloudConnectionService(new PrismaCloudConnectionRepository(), providers);
   const cloud = cloudService ?? new CloudService(new PrismaCloudRepository(), repository, providers, connectionStore);

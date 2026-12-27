@@ -32,7 +32,7 @@ export type ServiceAction = "start" | "stop" | "restart";
 export type ActionStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed";
 export type FileChangeOperation = "create_folder" | "create_shared_folder" | "set_permissions";
 export type FileChangeStatus = ActionStatus;
-export type OperationStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed" | "cancelled";
+export type OperationStatus = "pending" | "approved" | "queued" | "running" | "rejected" | "succeeded" | "failed" | "cancelled";
 
 export interface OperationRequest {
   id: string;
@@ -50,6 +50,10 @@ export interface OperationRequest {
   result: string | null;
   justification: string | null;
   ticket: string | null;
+  attempts: number;
+  maxAttempts: number;
+  availableAt: string;
+  lastError: string | null;
 }
 
 export interface OperationParamsProperty {
@@ -79,6 +83,7 @@ export interface OperationCatalogEntry {
   requiresApproval: boolean;
   supportsDryRun: boolean;
   timeoutMs: number;
+  maxAttempts: number;
   allowed: boolean;
   paramsSchema: OperationParamsSchema;
 }

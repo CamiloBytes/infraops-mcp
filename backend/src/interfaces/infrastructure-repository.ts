@@ -75,9 +75,12 @@ export interface InfrastructureRepository {
   createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null }): Promise<OperationRequest>;
   listOperations(filter: ActionFilter): Promise<OperationRequest[]>;
   getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null>;
-  decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">): Promise<OperationRequest | null>;
+  decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">, options?: { maxAttempts?: number }): Promise<OperationRequest | null>;
   cancelOperation(id: string, actor: ActionActor, allowAnyRequester: boolean): Promise<OperationRequest | null>;
-  finishOperation(id: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string): Promise<void>;
+  claimOperation(workerId: string, now: Date): Promise<OperationRequest | null>;
+  recoverStaleOperations(now: Date, cutoff: Date): Promise<OperationRequest[]>;
+  requeueOperation(id: string, workerId: string, availableAt: Date, error: string): Promise<boolean>;
+  finishOperation(id: string, workerId: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string, lastError?: string | null): Promise<boolean>;
   createApiToken(userId: string, tokenHash: string, label: string): Promise<{ id: string; label: string; createdAt: string }>;
   findApiToken(tokenHash: string): Promise<ApiTokenOwner | null>;
   touchApiToken(id: string): Promise<boolean>;

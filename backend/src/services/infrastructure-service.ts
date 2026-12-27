@@ -59,6 +59,11 @@ export class ValidationError extends Error {}
 export class MissingEntityError extends Error {}
 export class ConnectorError extends Error {}
 
+type OperationAuditDetails = Record<string, string | number | boolean | null>;
+type OperationExecutionOutcome =
+  | { status: "succeeded"; result: string; audit: OperationAuditDetails }
+  | { status: "failed"; result: string; audit: OperationAuditDetails; retryable: boolean; errorSummary: string };
+
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   return new Promise<T>((resolve, reject) => {
@@ -430,6 +435,8 @@ function normalizeServerInput(input: ServerRegistrationInput): ServerRegistratio
 }
 
 export class InfrastructureService {
+  private lastStaleRecoveryAt = 0;
+
   constructor(
     private readonly repository: InfrastructureRepository,
     private readonly connectors: ConnectorRegistry,
@@ -1189,6 +1196,7 @@ export class InfrastructureService {
       requiresApproval: operation.requiresApproval,
       supportsDryRun: operation.supportsDryRun,
       timeoutMs: operation.timeoutMs,
+      maxAttempts: operation.maxAttempts,
       allowed: can(user, operation.permission),
       paramsSchema: z.toJSONSchema(operation.schema),
     }));
@@ -1473,18 +1481,20 @@ export class InfrastructureService {
     const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
     if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
     if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    const decided = await this.repository.decideOperation(id, { id: user.id, allowedServerIds: user.allowedServerIds }, "approved");
-    if (!decided) {
-      const latest = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
-      if (latest && latest.status === "pending") throw new ValidationError("El servidor ya tiene una operación en ejecución; espera a que termine.");
-      throw new MissingEntityError("La solicitud ya fue revisada");
-    }
+    const definition = getOperationDefinition(current.operationId);
+    const decided = await this.repository.decideOperation(
+      id,
+      { id: user.id, allowedServerIds: user.allowedServerIds },
+      "approved",
+      { maxAttempts: definition?.maxAttempts ?? 1 },
+    );
+    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
     await this.repository.addAudit(user.id, "operation.approved", "operation", id, {
       operationId: decided.operationId,
       serverId: decided.serverId,
+      maxAttempts: decided.maxAttempts,
     });
-    await this.executeApprovedOperation(decided);
-    return await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds }) ?? decided;
+    return decided;
   }
 
   async cancelOperation(user: User, id: string): Promise<OperationRequest> {
@@ -1524,23 +1534,97 @@ export class InfrastructureService {
     return decided;
   }
 
-  private async executeApprovedOperation(operation: OperationRequest): Promise<void> {
+  async processNextQueuedOperation(workerId: string, now = new Date()): Promise<boolean> {
+    if (now.getTime() - this.lastStaleRecoveryAt >= Math.min(config.operationLeaseTimeoutMs, 5_000)) {
+      this.lastStaleRecoveryAt = now.getTime();
+      const cutoff = new Date(now.getTime() - config.operationLeaseTimeoutMs);
+      const recovered = await this.repository.recoverStaleOperations(now, cutoff);
+      for (const operation of recovered) {
+        await this.repository.addAudit(operation.approvedBy ?? null, operation.status === "failed" ? "operation.failed" : "operation.retry.scheduled", "operation", operation.id, {
+          operationId: operation.operationId,
+          serverId: operation.serverId,
+          attempts: operation.attempts,
+          reason: "lease_expired",
+          ...(operation.status === "failed" ? { rollback: "unknown" } : {}),
+        });
+      }
+    }
+    const operation = await this.repository.claimOperation(workerId, now);
+    if (!operation) return false;
+    let outcome: OperationExecutionOutcome;
+    try {
+      outcome = await this.executeClaimedOperation(operation);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Fallo inesperado en operación (${operation.operationId}) [${operation.id.slice(0, 8)}]: ${detail.slice(0, 300)}`);
+      const errorSummary = "Fallo inesperado del worker";
+      if (operation.attempts < operation.maxAttempts) {
+        const nextAttemptAt = new Date(now.getTime() + config.operationRetryBackoffMs);
+        const requeued = await this.repository.requeueOperation(operation.id, workerId, nextAttemptAt, errorSummary);
+        if (requeued) {
+          await this.repository.addAudit(operation.approvedBy ?? null, "operation.retry.scheduled", "operation", operation.id, {
+            operationId: operation.operationId,
+            serverId: operation.serverId,
+            attempts: operation.attempts,
+            maxAttempts: operation.maxAttempts,
+            nextAttemptAt: nextAttemptAt.toISOString(),
+            reason: "worker_error",
+          });
+        }
+        return requeued;
+      }
+      const finished = await this.repository.finishOperation(operation.id, workerId, "failed", JSON.stringify({ operationId: operation.operationId, error: errorSummary }), errorSummary);
+      if (finished) {
+        await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
+          operationId: operation.operationId,
+          serverId: operation.serverId,
+          rollback: "not_attempted",
+        });
+      }
+      return finished;
+    }
+    if (outcome.status === "succeeded") {
+      const finished = await this.repository.finishOperation(operation.id, workerId, "succeeded", outcome.result, null);
+      if (finished) {
+        await this.repository.addAudit(operation.approvedBy ?? null, "operation.succeeded", "operation", operation.id, outcome.audit);
+      }
+      return finished;
+    }
+    if (outcome.retryable && operation.attempts < operation.maxAttempts) {
+      const delay = Math.min(config.operationRetryBackoffMs * 2 ** Math.max(0, operation.attempts - 1), config.operationMaxRetryBackoffMs);
+      const nextAttemptAt = new Date(now.getTime() + delay);
+      const requeued = await this.repository.requeueOperation(operation.id, workerId, nextAttemptAt, outcome.errorSummary);
+      if (requeued) {
+        await this.repository.addAudit(operation.approvedBy ?? null, "operation.retry.scheduled", "operation", operation.id, {
+          operationId: operation.operationId,
+          serverId: operation.serverId,
+          attempts: operation.attempts,
+          maxAttempts: operation.maxAttempts,
+          nextAttemptAt: nextAttemptAt.toISOString(),
+        });
+      }
+      return requeued;
+    }
+    const finished = await this.repository.finishOperation(operation.id, workerId, "failed", outcome.result, outcome.errorSummary);
+    if (finished) {
+      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, outcome.audit);
+    }
+    return finished;
+  }
+
+  private async executeClaimedOperation(operation: OperationRequest): Promise<OperationExecutionOutcome> {
+    const failed = (message: string, audit: OperationAuditDetails, retryable = false, errorSummary = message): OperationExecutionOutcome => ({
+      status: "failed",
+      result: JSON.stringify({ error: message }),
+      audit,
+      retryable,
+      errorSummary,
+    });
+    const baseAudit: OperationAuditDetails = { operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted" };
     const definition = getOperationDefinition(operation.operationId);
-    if (!definition) {
-      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "Operación no soportada" }));
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
-        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
-      });
-      return;
-    }
+    if (!definition) return failed("Operación no soportada", baseAudit);
     const server = await this.repository.getServer(operation.serverId);
-    if (!server) {
-      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "Servidor no encontrado" }));
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
-        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
-      });
-      return;
-    }
+    if (!server) return failed("Servidor no encontrado", baseAudit);
     let connector: ServerOperationConnector;
     let credentials: ServerCredentials;
     try {
@@ -1549,20 +1633,16 @@ export class InfrastructureService {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Fallo al preparar ejecución de operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
-      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "No se pudo preparar la ejecución" }));
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
-        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
-      });
-      return;
+      return failed("No se pudo preparar la ejecución", baseAudit, false, "No se pudo preparar la ejecución");
     }
-    const parsed = definition.schema.safeParse(JSON.parse(operation.paramsJson) as unknown);
-    if (!parsed.success) {
-      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({ error: "Parámetros inválidos" }));
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
-        operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted",
-      });
-      return;
+    let rawParams: unknown;
+    try {
+      rawParams = JSON.parse(operation.paramsJson) as unknown;
+    } catch {
+      return failed("Parámetros inválidos", baseAudit);
     }
+    const parsed = definition.schema.safeParse(rawParams);
+    if (!parsed.success) return failed("Parámetros inválidos", baseAudit);
     const params = parsed.data as Record<string, unknown>;
     const requestedValue = this.operationRequestedValue(definition.id, params);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
@@ -1598,13 +1678,11 @@ export class InfrastructureService {
         verified: true,
         ...(typeof after.value === "boolean" ? { enabled: after.value } : {}),
       };
-      await this.repository.finishOperation(operation.id, "succeeded", JSON.stringify(result));
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.succeeded", "operation", operation.id, {
-        operationId: definition.id,
-        serverId: operation.serverId,
-        target,
-        verified: true,
-      });
+      return {
+        status: "succeeded",
+        result: JSON.stringify(result),
+        audit: { operationId: definition.id, serverId: operation.serverId, target, verified: true },
+      };
     } catch (error) {
       if (previousValue !== undefined) {
         try {
@@ -1620,20 +1698,25 @@ export class InfrastructureService {
       }
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Fallo al ejecutar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
-      await this.repository.finishOperation(operation.id, "failed", JSON.stringify({
-        operationId: definition.id,
-        target,
-        before: previousValue ?? null,
-        requested: requestedValue,
-        error: "No se pudo completar la operación",
-        rollback,
-      }));
-      await this.repository.addAudit(operation.approvedBy ?? null, "operation.failed", "operation", operation.id, {
-        operationId: definition.id,
-        serverId: operation.serverId,
-        target: target || null,
-        rollback,
-      });
+      return {
+        status: "failed",
+        result: JSON.stringify({
+          operationId: definition.id,
+          target,
+          before: previousValue ?? null,
+          requested: requestedValue,
+          error: "No se pudo completar la operación",
+          rollback,
+        }),
+        audit: {
+          operationId: definition.id,
+          serverId: operation.serverId,
+          target: target || null,
+          rollback,
+        },
+        retryable: false,
+        errorSummary: `No se pudo completar la operación (rollback: ${rollback})`,
+      };
     }
   }
 

@@ -53,24 +53,66 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
         result: null,
         justification: input.justification ?? null,
         ticket: input.ticket ?? null,
+        attempts: 0,
+        maxAttempts: 1,
+        availableAt: new Date().toISOString(),
+        lastError: null,
+        lockedAt: null,
+        workerId: null,
       };
       operations.set(id, operation);
       return structuredClone(operation);
     },
     async getOperation(id) { const op = operations.get(id); return op ? structuredClone(op) : null; },
-    async decideOperation(id, actor, decision) {
+    async decideOperation(id, actor, decision, options = {}) {
       const op = operations.get(id);
       if (!op || op.status !== "pending") return null;
-      op.status = decision;
       op.approvedBy = actor.id;
+      if (decision === "rejected") {
+        op.status = "rejected";
+        op.finishedAt = new Date().toISOString();
+        op.result = "Rechazada";
+      } else {
+        op.status = "queued";
+        op.attempts = 0;
+        op.maxAttempts = options.maxAttempts ?? 1;
+        op.availableAt = new Date().toISOString();
+        op.lastError = null;
+        op.lockedAt = null;
+        op.workerId = null;
+      }
       return structuredClone(op);
     },
-    async finishOperation(id, status, result) {
+    async claimOperation(workerId, now) {
+      const op = [...operations.values()].find((item) => item.status === "queued" && new Date(item.availableAt).getTime() <= now.getTime());
+      if (!op) return null;
+      op.status = "running";
+      op.workerId = workerId;
+      op.lockedAt = now.toISOString();
+      op.attempts += 1;
+      op.lastError = null;
+      return structuredClone(op);
+    },
+    async recoverStaleOperations() { return []; },
+    async requeueOperation(id, workerId, availableAt, error) {
       const op = operations.get(id);
-      if (!op || op.status !== "approved") return;
+      if (!op || op.status !== "running" || op.workerId !== workerId) return false;
+      op.status = "queued";
+      op.availableAt = availableAt.toISOString();
+      op.lockedAt = null;
+      op.workerId = null;
+      op.lastError = error;
+      return true;
+    },
+    async finishOperation(id, workerId, status, result, lastError) {
+      const op = operations.get(id);
+      if (!op || op.status !== "running" || op.workerId !== workerId) return false;
       op.status = status;
       op.result = result;
       op.finishedAt = new Date().toISOString();
+      op.lockedAt = null;
+      if (lastError !== undefined) op.lastError = lastError;
+      return true;
     },
     async addAudit(actorId, eventType, targetType, targetId, details) {
       audits.push({ actorId, eventType, targetType, targetId, details });
@@ -97,7 +139,10 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
     ticket: "INC-3001",
   });
   assert.equal(pending.status, "pending");
-  const result = await service.approveOperation(approver, pending.id);
+  const approved = await service.approveOperation(approver, pending.id);
+  assert.equal(approved.status, "queued");
+  assert.equal(await service.processNextQueuedOperation("test-worker"), true);
+  const result = await service.getOperation(approver, pending.id);
   assert.equal(result.status, "failed");
   const payload = JSON.parse(result.result);
   assert.equal(payload.rollback, "succeeded");

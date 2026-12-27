@@ -54,7 +54,6 @@ const linuxServer = {
 const servers = [windowsServer, linuxServer];
 const audits = [];
 const operations = new Map();
-let conflictNextApproval = false;
 
 function publicServer(server) {
   const { credentialCiphertext: _ciphertext, ...record } = server;
@@ -101,6 +100,12 @@ const repository = {
       result: null,
       justification: input.justification ?? null,
       ticket: input.ticket ?? null,
+      attempts: 0,
+      maxAttempts: 1,
+      availableAt: new Date().toISOString(),
+      lastError: null,
+      lockedAt: null,
+      workerId: null,
     };
     operations.set(id, operation);
     return structuredClone(operation);
@@ -112,16 +117,23 @@ const repository = {
     const operation = operations.get(id);
     return operation && applyOperationFilter(operation, filter) ? structuredClone(operation) : null;
   },
-  async decideOperation(id, actor, decision) {
+  async decideOperation(id, actor, decision, options = {}) {
     const operation = operations.get(id);
     if (!operation || operation.status !== "pending" || operation.requestedBy === actor.id) return null;
     if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
-    if (conflictNextApproval && decision === "approved") return null;
-    operation.status = decision;
     operation.approvedBy = actor.id;
     if (decision === "rejected") {
+      operation.status = "rejected";
       operation.finishedAt = new Date().toISOString();
       operation.result = "Rechazada";
+    } else {
+      operation.status = "queued";
+      operation.attempts = 0;
+      operation.maxAttempts = options.maxAttempts ?? 1;
+      operation.availableAt = new Date().toISOString();
+      operation.lastError = null;
+      operation.lockedAt = null;
+      operation.workerId = null;
     }
     return structuredClone(operation);
   },
@@ -135,12 +147,62 @@ const repository = {
     operation.finishedAt = new Date().toISOString();
     return structuredClone(operation);
   },
-  async finishOperation(id, status, result) {
+  async claimOperation(workerId, now) {
+    const candidates = [...operations.values()]
+      .filter((operation) => operation.status === "queued" && new Date(operation.availableAt).getTime() <= now.getTime())
+      .sort((left, right) => new Date(left.availableAt).getTime() - new Date(right.availableAt).getTime() || new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
+    for (const operation of candidates) {
+      const running = [...operations.values()].some((item) => item.status === "running" && item.serverId === operation.serverId);
+      if (running) continue;
+      operation.status = "running";
+      operation.workerId = workerId;
+      operation.lockedAt = now.toISOString();
+      operation.attempts += 1;
+      operation.lastError = null;
+      return structuredClone(operation);
+    }
+    return null;
+  },
+  async recoverStaleOperations(now, cutoff) {
+    const recovered = [];
+    for (const operation of operations.values()) {
+      if (operation.status !== "running" || new Date(operation.lockedAt).getTime() >= cutoff.getTime()) continue;
+      if (operation.attempts >= operation.maxAttempts) {
+        operation.status = "failed";
+        operation.finishedAt = now.toISOString();
+        operation.lockedAt = null;
+        operation.lastError = "Ejecución interrumpida; reintentos agotados";
+        operation.result = JSON.stringify({ operationId: operation.operationId, error: "Ejecución interrumpida antes de confirmar", attempts: operation.attempts });
+      } else {
+        operation.status = "queued";
+        operation.availableAt = now.toISOString();
+        operation.lockedAt = null;
+        operation.workerId = null;
+        operation.lastError = "Ejecución interrumpida; se reintentará";
+      }
+      recovered.push(structuredClone(operation));
+    }
+    return recovered;
+  },
+  async requeueOperation(id, workerId, availableAt, error) {
     const operation = operations.get(id);
-    if (!operation || operation.status !== "approved") return;
+    if (!operation || operation.status !== "running" || operation.workerId !== workerId) return false;
+    operation.status = "queued";
+    operation.availableAt = availableAt.toISOString();
+    operation.lockedAt = null;
+    operation.workerId = null;
+    operation.lastError = error;
+    return true;
+  },
+  async finishOperation(id, workerId, status, result, lastError) {
+    const operation = operations.get(id);
+    if (!operation || operation.status !== "running" || operation.workerId !== workerId) return false;
     operation.status = status;
     operation.result = result;
     operation.finishedAt = new Date().toISOString();
+    operation.lockedAt = null;
+    if (lastError !== undefined) operation.lastError = lastError;
+    return true;
   },
 };
 
@@ -164,7 +226,6 @@ function makeConnector() {
     failNextSystemdSet(value) { failNextSystemdSet = value; },
     failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
-    conflictNextApproval(value) { conflictNextApproval = value; },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
@@ -290,7 +351,19 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
     const text = await response.text();
-    return { status: response.status, json: text ? JSON.parse(text) : null };
+    const initial = { status: response.status, json: text ? JSON.parse(text) : null };
+    if (response.ok && method === "POST" && /^\/api\/operations\/[^/]+\/approve$/.test(path)) {
+      for (let processed = 0; processed < 100; processed += 1) {
+        if (!(await app.locals.infrastructure.processNextQueuedOperation("test-worker"))) break;
+      }
+      const id = path.split("/")[3];
+      const refreshed = await fetch(`${base}/api/operations/${id}`, {
+        headers: { origin: "http://localhost:5173", ...(cookie ? { cookie } : {}) },
+      });
+      const refreshedText = await refreshed.text();
+      return { status: response.status, json: refreshedText ? JSON.parse(refreshedText) : null };
+    }
+    return initial;
   }
   async function login(email) {
     const result = await request("/api/auth/local", { method: "POST", body: { email, password } });
@@ -310,7 +383,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
     assert.equal(catalog.json.operations.length, 10);
-    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.paramsSchema?.type === "object"));
+    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.set_start_mode" && entry.connector === "winrm"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.create" && entry.os === "windows"));
@@ -507,19 +580,6 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedService.json.operation.status, "failed");
     assert.equal(JSON.parse(failedService.json.operation.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "setWindowsServiceState" && call[1] === "Spooler" && call[2] === "start"));
-
-    const concurrentRequest = await request("/api/operations", {
-      method: "POST", cookie: admin1Cookie,
-      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "automatic" } },
-    });
-    connector.conflictNextApproval(true);
-    const conflict = await request(`/api/operations/${concurrentRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
-    assert.equal(conflict.status, 400);
-    assert.match(conflict.json.error, /operación en ejecución/);
-    connector.conflictNextApproval(false);
-    const resolved = await request(`/api/operations/${concurrentRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
-    assert.equal(resolved.status, 200);
-    assert.equal(resolved.json.operation.status, "succeeded");
 
     const invalidFirewallCreate = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,

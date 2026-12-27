@@ -13,8 +13,8 @@ import { Chart } from "primereact/chart";
 import type { ReadinessStatus } from "../hooks";
 import { cx, table } from "../ui";
 
-const statusLabels: Record<string, string> = { pending: "Pendientes", approved: "Aprobadas", rejected: "Rechazadas", succeeded: "Completadas", failed: "Fallidas", cancelled: "Canceladas" };
-const statuses = ["pending", "approved", "rejected", "succeeded", "failed", "cancelled"];
+const statusLabels: Record<string, string> = { pending: "Pendientes", approved: "Aprobadas", queued: "En cola", running: "En ejecución", rejected: "Rechazadas", succeeded: "Completadas", failed: "Fallidas", cancelled: "Canceladas" };
+const statuses = ["pending", "approved", "queued", "running", "rejected", "succeeded", "failed", "cancelled"];
 const chartOptions = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { displayColors: false } }, scales: { x: { grid: { display: false }, ticks: { color: "#849394", font: { size: 10 } }, border: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0, color: "#849394", font: { size: 10 } }, grid: { color: "#edf2ef" }, border: { display: false } } } };
 const doughnutOptions = { responsive: true, maintainAspectRatio: false, cutout: "72%", plugins: { legend: { display: false }, tooltip: { displayColors: false } } };
 

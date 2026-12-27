@@ -69,6 +69,8 @@ enum FileChangeStatus {
 enum OperationStatus {
   pending
   approved
+  queued
+  running
   rejected
   succeeded
   failed
@@ -168,6 +170,12 @@ model OperationRequest {
   requestedBy  String          @map("requested_by") @db.Uuid
   approvedBy   String?         @map("approved_by") @db.Uuid
   status       OperationStatus @default(pending)
+  attempts     Int             @default(0)
+  maxAttempts  Int             @default(1) @map("max_attempts")
+  availableAt  DateTime        @default(now()) @map("available_at") @db.Timestamptz(6)
+  lockedAt     DateTime?       @map("locked_at") @db.Timestamptz(6)
+  workerId     String?         @map("worker_id") @db.VarChar(120)
+  lastError    String?         @map("last_error") @db.Text
   createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   finishedAt   DateTime?       @map("finished_at") @db.Timestamptz(6)
   result       String?         @db.Text
@@ -178,6 +186,7 @@ model OperationRequest {
   approver     User?           @relation("OperationApprover", fields: [approvedBy], references: [id])
 
   @@index([status, createdAt])
+  @@index([status, availableAt, createdAt])
   @@map("operation_requests")
 }
 

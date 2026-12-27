@@ -13,7 +13,7 @@ export interface ServerCredentials {
   hostFingerprint?: string;
 }
 
-export type OperationStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed" | "cancelled";
+export type OperationStatus = "pending" | "approved" | "queued" | "running" | "rejected" | "succeeded" | "failed" | "cancelled";
 
 export interface OperationRequest {
   id: string;
@@ -31,6 +31,10 @@ export interface OperationRequest {
   result: string | null;
   justification: string | null;
   ticket: string | null;
+  attempts: number;
+  maxAttempts: number;
+  availableAt: string;
+  lastError: string | null;
 }
 
 export interface ServerRegistrationInput extends Pick<PublicServer, "name" | "host" | "os" | "connector" | "port"> {

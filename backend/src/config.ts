@@ -4,6 +4,12 @@ import { workspaceRoot } from "./load-env.js";
 import { loadRuntimeConfig } from "./runtime/index.js";
 
 const runtimeConfig = loadRuntimeConfig();
+function integerEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
+}
 const publicUrl = process.env.PUBLIC_URL?.trim() || runtimeConfig.publicUrl || "http://localhost:5173";
 // Instalación guiada por el asistente: crea un administrador local con contraseña.
 // En ese caso se permite login local (y no se exige OIDC) aunque NODE_ENV sea production.
@@ -35,6 +41,11 @@ export const config = {
     .filter(Boolean),
   powershellBin: process.env.POWERSHELL_BIN?.trim() || (process.platform === "win32" ? "powershell.exe" : "pwsh"),
   operationTimeoutMs: Math.max(1, Number(process.env.OPERATION_TIMEOUT_MS ?? 30_000) || 30_000),
+  operationWorkerConcurrency: integerEnv("OPERATION_WORKER_CONCURRENCY", 2, 1, 16),
+  operationWorkerPollMs: integerEnv("OPERATION_WORKER_POLL_MS", 500, 25, 30_000),
+  operationLeaseTimeoutMs: integerEnv("OPERATION_LEASE_TIMEOUT_MS", 120_000, 1_000, 3_600_000),
+  operationRetryBackoffMs: integerEnv("OPERATION_RETRY_BACKOFF_MS", 5_000, 25, 600_000),
+  operationMaxRetryBackoffMs: integerEnv("OPERATION_MAX_RETRY_BACKOFF_MS", 60_000, 50, 3_600_000),
   tlsCertFile: process.env.TLS_CERT_FILE?.trim() || runtimeConfig.tls.certFile || "",
   tlsKeyFile: process.env.TLS_KEY_FILE?.trim() || runtimeConfig.tls.keyFile || "",
 };
