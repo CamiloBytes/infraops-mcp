@@ -8,8 +8,8 @@ const requestSchema = z.object({
   operationId: z.string().trim().min(1).max(120),
   serverId: z.string().uuid("Identificador de servidor no válido"),
   params: z.record(z.string(), z.unknown()).optional(),
-  justification: z.string().trim().max(500, "La justificación no puede superar 500 caracteres").optional(),
-  ticket: z.string().trim().max(100, "El ticket no puede superar 100 caracteres").regex(/^[A-Za-z0-9_.\/-]*$/, "El ticket contiene caracteres no permitidos").optional(),
+  justification: z.string().trim().min(1, "La justificación es obligatoria").max(500, "La justificación no puede superar 500 caracteres"),
+  ticket: z.string().trim().min(1, "El ticket es obligatorio").max(100, "El ticket no puede superar 100 caracteres").regex(/^[A-Za-z0-9_.\/-]+$/, "El ticket contiene caracteres no permitidos"),
 });
 
 const operationIdSchema = z.string().uuid("Identificador de solicitud no válido");

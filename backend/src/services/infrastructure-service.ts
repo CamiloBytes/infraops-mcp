@@ -1403,7 +1403,7 @@ export class InfrastructureService {
     throw new ConnectorError("Operación no soportada");
   }
 
-  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification?: string; ticket?: string }): Promise<OperationRequest> {
+  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string }): Promise<OperationRequest> {
     this.require(user, "actions:request");
     const definition = getOperationDefinition(input.operationId);
     if (!definition) throw new ValidationError("Operación no permitida");
@@ -1415,10 +1415,12 @@ export class InfrastructureService {
     if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Parámetros de operación no válidos");
     const params = parsed.data as Record<string, unknown>;
     const justification = typeof input.justification === "string" ? input.justification.trim() : "";
+    if (!justification) throw new ValidationError("La justificación es obligatoria");
     if (justification.length > 500) throw new ValidationError("La justificación no puede superar 500 caracteres");
     const ticket = typeof input.ticket === "string" ? input.ticket.trim() : "";
+    if (!ticket) throw new ValidationError("El ticket es obligatorio");
     if (ticket.length > 100) throw new ValidationError("El ticket no puede superar 100 caracteres");
-    if (ticket && !/^[A-Za-z0-9_.\/-]+$/.test(ticket)) throw new ValidationError("El ticket contiene caracteres no permitidos");
+    if (!/^[A-Za-z0-9_.\/-]+$/.test(ticket)) throw new ValidationError("El ticket contiene caracteres no permitidos");
     const connector = this.operationConnector(server, definition.id);
     const credentials = this.credentials(server.credentialCiphertext);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
@@ -1453,15 +1455,15 @@ export class InfrastructureService {
       params,
       plan,
       requestedBy: user,
-      justification: justification || null,
-      ticket: ticket || null,
+      justification,
+      ticket,
     });
     await this.repository.addAudit(user.id, "operation.requested", "operation", pending.id, {
       operationId: definition.id,
       serverId: server.id,
       risk: definition.risk,
       target: state.target,
-      ticket: ticket || null,
+      ticket,
     });
     return pending;
   }

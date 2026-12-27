@@ -266,7 +266,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
   const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${server.address().port}`;
-  async function request(path, { method = "GET", cookie, body } = {}) {
+  async function request(path, { method = "GET", cookie, body, skipMetadata = false } = {}) {
+    const payload = method === "POST" && path === "/api/operations" && body && !skipMetadata && body.justification === undefined && body.ticket === undefined
+      ? { justification: "Motivo de prueba documentado", ticket: "INC-TEST", ...body }
+      : body;
     const response = await fetch(base + path, {
       method,
       headers: {
@@ -274,7 +277,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
         origin: "http://localhost:5173",
         ...(cookie ? { cookie } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: payload === undefined ? undefined : JSON.stringify(payload),
     });
     const text = await response.text();
     return { status: response.status, json: text ? JSON.parse(text) : null };
@@ -317,9 +320,19 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.firewall.rule.set_enabled", serverId: linuxServer.id, params: { ruleName: "Regla", enabled: false } },
     });
     assert.equal(wrongOs.status, 400);
+    const missingMetadata = await request("/api/operations", {
+      method: "POST", skipMetadata: true, cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false } },
+    });
+    assert.equal(missingMetadata.status, 400);
+    const blankMetadata = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false }, justification: "   ", ticket: "INC-1" },
+    });
+    assert.equal(blankMetadata.status, 400);
     const invalidTicket = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
-      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false }, ticket: "INC 2048!" },
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false }, justification: "Motivo", ticket: "INC 2048!" },
     });
     assert.equal(invalidTicket.status, 400);
     const readerRequest = await request("/api/operations", {

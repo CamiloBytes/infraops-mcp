@@ -145,8 +145,8 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
           operationId: selected.id,
           serverId: server.id,
           params,
-          ...(justification.trim() ? { justification: justification.trim() } : {}),
-          ...(ticket.trim() ? { ticket: ticket.trim() } : {}),
+          justification: justification.trim(),
+          ticket: ticket.trim(),
         }),
       });
       setLastRequestId(response.operation.id);
@@ -189,15 +189,15 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
         })}
       </div>}
       {selected && <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
-        <Field label="Justificación (opcional)" hint="Motivo del cambio para quien debe aprobarlo.">
-          <TextArea maxLength={500} value={justification} onChange={(event) => setJustification(event.target.value)} placeholder="Describe el objetivo y el alcance del cambio" />
+        <Field label="Justificación" hint="Obligatoria. Motivo y alcance del cambio para quien debe aprobarlo.">
+          <TextArea required maxLength={500} value={justification} onChange={(event) => setJustification(event.target.value)} placeholder="Describe el objetivo y el alcance del cambio" />
         </Field>
-        <Field label="Ticket o referencia (opcional)" hint="Letras, números, guiones, puntos, barras o guion bajo.">
-          <Input maxLength={100} value={ticket} onChange={(event) => setTicket(event.target.value)} placeholder="INC-1234" />
+        <Field label="Ticket o referencia" hint="Obligatorio. Letras, números, guiones, puntos, barras o guion bajo.">
+          <Input required maxLength={100} value={ticket} onChange={(event) => setTicket(event.target.value)} placeholder="INC-1234" />
         </Field>
       </div>}
       {lastRequestId && <p role="status" className="m-0 rounded-lg bg-brand-soft px-3.5 py-3 text-[13px] text-ink">Solicitud creada y pendiente en <strong>Aprobaciones</strong> (referencia {lastRequestId.slice(0, 8)}).</p>}
-      <div><Button type="submit" disabled={submitting || !selected}>{submitting ? "Enviando…" : "Solicitar aprobación"}</Button></div>
+      <div><Button type="submit" disabled={submitting || !selected || !justification.trim() || !ticket.trim()}>{submitting ? "Enviando…" : "Solicitar aprobación"}</Button></div>
     </form>}
   </Panel>;
 }

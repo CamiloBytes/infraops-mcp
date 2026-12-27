@@ -455,8 +455,8 @@ export function registerMcpController(
         operationId: z.string().min(1).max(120),
         serverId: z.string().uuid(),
         params: z.record(z.string(), z.unknown()),
-        justification: z.string().trim().max(500).optional(),
-        ticket: z.string().trim().max(100).regex(/^[A-Za-z0-9_.\/-]*$/).optional(),
+        justification: z.string().trim().min(1).max(500),
+        ticket: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_.\/-]+$/),
       },
     }, async ({ operationId, serverId, params, justification, ticket }) => {
       try { return textResult(await infrastructure.requestOperation(user, { operationId, serverId, params, justification, ticket })); }

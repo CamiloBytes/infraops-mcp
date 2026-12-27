@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: justificación y ticket obligatorios (ajuste bloque 2F)
+
+### Objetivo
+
+Exigir justificación y ticket/referencia en toda solicitud de operación para que cualquier cambio —incluidos reinicios— quede atado a un motivo y una tarea o ticket trazable.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/services/infrastructure-service.ts`: validación obligatoria de `justification` y `ticket` antes de crear la solicitud.
+- `backend/src/controllers/operations-controller.ts` y `backend/src/controllers/mcp-controller.ts`: ambos campos obligatorios en REST y MCP.
+- `frontend/src/organisms/ServerOperations.tsx`: campos marcados como obligatorios y botón deshabilitado hasta completarlos.
+- `backend/test/operations.test.mjs` y `backend/test/operations-timeout.test.mjs`: pruebas de rechazo sin metadatos, justificación vacía y solicitudes válidas con metadatos.
+
+### Resultado y validación
+
+- `pnpm build`, `pnpm lint` y `pnpm test` ejecutados; sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: justificación y ticket en solicitudes de operación (bloque 2F)
 
 ### Objetivo

@@ -93,6 +93,8 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
     operationId: "windows.service.control",
     serverId: server.id,
     params: { serviceName: "Spooler", action: "restart" },
+    justification: "Reinicio controlado de prueba para mantenimiento",
+    ticket: "INC-3001",
   });
   assert.equal(pending.status, "pending");
   const result = await service.approveOperation(approver, pending.id);
