@@ -13,7 +13,6 @@ import {
   type FileOperationResult,
   type FilePermissionInfo,
   type FirewallRuleInfo,
-  type FirewallRuleSnapshot,
   type FolderUsage,
   type IisInventory,
   type ListeningPort,
@@ -36,9 +35,7 @@ import {
   type RemoteFileSearchResult,
   type RemoteFileSummary,
   type RemoteTextFile,
-  type ScheduledTaskDefinition,
   type ScheduledTaskInfo,
-  type ScheduledTaskSnapshot,
   type ServerAdminConnector,
   type ServerDiagnosticsConnector,
   type ServerFilesConnector,
@@ -57,7 +54,15 @@ import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionC
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
-import { getOperationDefinition, isProtectedWindowsProcess, operationCatalog, operationSupportsRollback, windowsLocalGroupSids, type OperationId } from "../operations/catalog.js";
+import {
+  getOperationDefinition,
+  OperationPreconditionError,
+  operationCatalog,
+  parseControlledOperationParams,
+  type OperationDefinition,
+  type OperationState,
+  type OperationStateValue,
+} from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
@@ -1220,7 +1225,7 @@ export class InfrastructureService {
       supportsDryRun: operation.supportsDryRun,
       timeoutMs: operation.timeoutMs,
       maxAttempts: operation.maxAttempts,
-      supportsRollback: operationSupportsRollback(operation.id),
+      supportsRollback: operation.supportsRollback,
       allowed: can(user, operation.permission),
       paramsSchema: z.toJSONSchema(operation.schema),
     }));
@@ -1304,522 +1309,12 @@ export class InfrastructureService {
     }
   }
 
-  private operationConnector(server: ServerRecord, operationId: OperationId): ServerOperationConnector {
+  private operationConnector(server: ServerRecord, definition: OperationDefinition): ServerOperationConnector {
     if (!this.connectors[server.connector]) throw new ConnectorError("La operación no está disponible para este servidor");
     const connector = this.connectors[server.connector] as unknown as Partial<ServerOperationConnector>;
-    let supported = false;
-    if (operationId.startsWith("windows.service.")) {
-      supported = typeof connector.getWindowsServiceState === "function"
-        && (operationId === "windows.service.control"
-          ? typeof connector.setWindowsServiceState === "function"
-          : typeof connector.setWindowsServiceStartupType === "function");
-    } else if (operationId === "windows.firewall.rule.delete") {
-      supported = typeof connector.firewallRuleExists === "function"
-        && typeof connector.getFirewallRuleSnapshot === "function"
-        && typeof connector.deleteFirewallRule === "function"
-        && typeof connector.restoreFirewallRule === "function";
-    } else if (operationId === "windows.firewall.rule.create") {
-      supported = typeof connector.firewallRuleExists === "function"
-        && typeof connector.createFirewallRule === "function"
-        && typeof connector.deleteFirewallRule === "function";
-    } else if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
-      supported = typeof connector.getLocalGroupMemberState === "function" && typeof connector.setLocalGroupMember === "function";
-    } else if (operationId === "windows.local_user.set_enabled") {
-      supported = typeof connector.getLocalUserEnabledState === "function" && typeof connector.setLocalUserEnabled === "function";
-    } else if (operationId === "windows.rdp.set_enabled") {
-      supported = typeof connector.getRdpEnabledState === "function" && typeof connector.setRdpEnabled === "function";
-    } else if (operationId === "windows.iis.site.set_state") {
-      supported = typeof connector.getIisSiteState === "function" && typeof connector.setIisSiteState === "function";
-    } else if (operationId === "windows.iis.app_pool.set_state") {
-      supported = typeof connector.getIisAppPoolState === "function" && typeof connector.setIisAppPoolState === "function";
-    } else if (operationId === "windows.iis.app_pool.recycle") {
-      supported = typeof connector.getIisAppPoolState === "function" && typeof connector.recycleIisAppPool === "function";
-    } else if (operationId === "windows.firewall.rule.update") {
-      supported = typeof connector.firewallRuleExists === "function"
-        && typeof connector.getFirewallRuleSnapshot === "function"
-        && typeof connector.updateFirewallRule === "function"
-        && typeof connector.restoreFirewallRule === "function";
-    } else if (operationId === "windows.firewall.rule.set_enabled") {
-      supported = typeof connector.getFirewallRuleState === "function"
-        && typeof connector.setFirewallRuleEnabled === "function"
-        && typeof connector.getFirewallRuleSnapshot === "function";
-    } else if (operationId === "windows.scheduled_task.run") {
-      supported = typeof connector.getScheduledTaskRunState === "function" && typeof connector.runScheduledTask === "function";
-    } else if (operationId === "windows.process.terminate") {
-      supported = typeof connector.getWindowsProcessState === "function" && typeof connector.terminateWindowsProcess === "function";
-    } else if (operationId === "windows.update.install") {
-      supported = typeof connector.getWindowsUpdateStatus === "function" && typeof connector.installWindowsUpdates === "function";
-    } else if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update" || operationId === "windows.scheduled_task.delete") {
-      supported = typeof connector.getScheduledTaskSnapshot === "function"
-        && typeof connector.registerScheduledTask === "function"
-        && typeof connector.unregisterScheduledTask === "function"
-        && typeof connector.restoreScheduledTask === "function";
-    } else if (operationId === "windows.scheduled_task.set_enabled") {
-      supported = typeof connector.getScheduledTaskState === "function" && typeof connector.setScheduledTaskEnabled === "function";
-    } else if (operationId === "linux.sysctl.set") {
-      supported = typeof connector.getSysctlValue === "function" && typeof connector.setSysctlValue === "function";
-    } else if (operationId === "linux.systemd.unit.set_enabled") {
-      supported = typeof connector.getSystemdUnitEnabledState === "function" && typeof connector.setSystemdUnitEnabled === "function";
-    } else if (operationId === "linux.systemd.unit.set_active") {
-      supported = typeof connector.getSystemdUnitActiveState === "function" && typeof connector.setSystemdUnitActive === "function";
-    }
+    const supported = definition.connectorMethods.every((method) => typeof connector[method] === "function");
     if (!supported) throw new ConnectorError("El conector no admite operaciones controladas");
     return connector as ServerOperationConnector;
-  }
-
-  private operationRequestedValue(operationId: OperationId, params: Record<string, unknown>, currentValue?: string | boolean): string | boolean {
-    if (operationId === "linux.sysctl.set") return String(params.value);
-    if (operationId === "linux.systemd.unit.set_active") return String(params.action) !== "stop";
-    if (operationId === "windows.service.control") return String(params.action) === "stop" ? "stopped" : "running";
-    if (operationId === "windows.service.set_start_mode") return String(params.startupType);
-    if (operationId === "windows.firewall.rule.update") {
-      const [currentAction, currentProfile] = String(currentValue ?? "").split("|");
-      const nextAction = params.action !== undefined ? String(params.action) : currentAction;
-      const nextProfile = params.profile !== undefined ? String(params.profile) : currentProfile;
-      return `${nextAction}|${nextProfile}`;
-    }
-    if (operationId === "windows.firewall.rule.create") return "present";
-    if (operationId === "windows.firewall.rule.delete") return "absent";
-    if (operationId === "windows.local_group.member.add") return true;
-    if (operationId === "windows.local_group.member.remove") return false;
-    if (operationId === "windows.scheduled_task.run") return "available";
-    if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update") return "present";
-    if (operationId === "windows.scheduled_task.delete") return "absent";
-    if (operationId === "windows.process.terminate") return "absent";
-    if (operationId === "windows.update.install") return "installed";
-    if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
-    if (operationId === "windows.iis.app_pool.recycle") return "started";
-    return Boolean(params.enabled);
-  }
-
-  private criticalFirewallPorts(serverPort: number): number[] {
-    return [...new Set([serverPort, 3389, 5985, 5986])];
-  }
-
-  private portSpecCoversCritical(spec: string | null | undefined, criticalPorts: number[]): boolean {
-    const value = (spec ?? "").trim();
-    if (!value || value === "*" || value.toLowerCase() === "any") return true;
-    return value.split(",").some((part) => {
-      const trimmed = part.trim();
-      if (/^\d+$/.test(trimmed)) return criticalPorts.includes(Number(trimmed));
-      const range = trimmed.match(/^(\d+)-(\d+)$/);
-      if (!range) return false;
-      const start = Number(range[1]);
-      const end = Number(range[2]);
-      return criticalPorts.some((port) => port >= start && port <= end);
-    });
-  }
-
-  private firewallRuleCoversCriticalInbound(snapshot: FirewallRuleSnapshot, serverPort: number): boolean {
-    const direction = (snapshot.direction ?? "").toLowerCase();
-    const protocol = (snapshot.protocol ?? "").toLowerCase();
-    if (!direction.includes("inbound")) return false;
-    if (protocol && !protocol.includes("tcp") && !protocol.includes("any")) return false;
-    return this.portSpecCoversCritical(snapshot.localPort, this.criticalFirewallPorts(serverPort));
-  }
-
-  private isCriticalFirewallAllowRule(snapshot: FirewallRuleSnapshot, serverPort: number): boolean {
-    const action = (snapshot.action ?? "").toLowerCase();
-    return action === "allow" && this.firewallRuleCoversCriticalInbound(snapshot, serverPort);
-  }
-
-  private assertSafeFirewallContext(operationId: OperationId, params: Record<string, unknown>, state: { snapshot?: unknown }, serverPort: number): void {
-    if (operationId === "windows.firewall.rule.create") {
-      const direction = String(params.direction);
-      const action = String(params.action);
-      const protocol = String(params.protocol);
-      if (direction === "inbound" && action === "block" && (protocol === "tcp" || protocol === "udp")) {
-        const localPort = params.localPort === undefined ? undefined : String(params.localPort);
-        if (!localPort) throw new ValidationError("Una regla de bloqueo entrante debe indicar un puerto local concreto");
-        if (this.portSpecCoversCritical(localPort, this.criticalFirewallPorts(serverPort))) {
-          throw new ValidationError("No se puede crear una regla de bloqueo entrante que cubra un puerto de acceso crítico (WinRM/RDP)");
-        }
-      }
-      return;
-    }
-    if (operationId === "windows.firewall.rule.update") {
-      const snapshot = state.snapshot as FirewallRuleSnapshot | undefined;
-      if (snapshot && params.action === "block" && this.firewallRuleCoversCriticalInbound(snapshot, serverPort)) {
-        throw new ValidationError("No se puede cambiar a bloqueo una regla que cubre un puerto de acceso crítico (WinRM/RDP)");
-      }
-      return;
-    }
-    if (operationId === "windows.firewall.rule.set_enabled" && params.enabled === false) {
-      const snapshot = state.snapshot as FirewallRuleSnapshot | undefined;
-      if (snapshot && this.isCriticalFirewallAllowRule(snapshot, serverPort)) {
-        throw new ValidationError("No se puede deshabilitar una regla que permite un puerto de acceso crítico (WinRM/RDP)");
-      }
-      return;
-    }
-    if (operationId === "windows.firewall.rule.delete") {
-      const snapshot = state.snapshot as FirewallRuleSnapshot | undefined;
-      if (snapshot && this.isCriticalFirewallAllowRule(snapshot, serverPort)) {
-        throw new ValidationError("No se puede eliminar una regla que permite un puerto de acceso crítico (WinRM/RDP)");
-      }
-    }
-  }
-
-  private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
-    if (operationId === "windows.firewall.rule.delete") {
-      const ruleName = String(params.ruleName);
-      if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
-      const state = await connector.firewallRuleExists(server, credentials, ruleName);
-      if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
-      if (!state.exists) return { value: "absent", target: `firewall:${ruleName}` };
-      if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
-      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
-      return { value: "present", target: `firewall:${ruleName}`, snapshot };
-    }
-    if (operationId === "windows.update.install") {
-      const kbArticleIds = Array.isArray(params.kbArticleIds) ? params.kbArticleIds.map((value) => String(value).toUpperCase()) : [];
-      if (typeof connector.getWindowsUpdateStatus !== "function") throw new ConnectorError("El conector no admite Windows Update");
-      const status = await connector.getWindowsUpdateStatus(server, credentials, kbArticleIds);
-      const allPending = kbArticleIds.every((kb) => {
-        const entry = status.updates.find((item) => item.kb.toUpperCase() === kb.toUpperCase());
-        return entry?.pending === true && entry.installed !== true;
-      });
-      const allInstalled = kbArticleIds.every((kb) => {
-        const entry = status.updates.find((item) => item.kb.toUpperCase() === kb.toUpperCase());
-        return entry?.installed === true && entry.pending !== true;
-      });
-      const value = allPending ? "pending" : allInstalled ? "installed" : "mixed";
-      return { value, target: `windows_update:${kbArticleIds.join(",")}`, snapshot: { updates: status.updates } };
-    }
-    if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update" || operationId === "windows.scheduled_task.delete") {
-      const taskName = String(params.taskName);
-      const taskPath = String(params.taskPath);
-      if (typeof connector.getScheduledTaskSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de tareas programadas");
-      const snapshot = await connector.getScheduledTaskSnapshot(server, credentials, taskName, taskPath);
-      return { value: snapshot.exists ? "present" : "absent", target: `scheduled_task:${taskPath}${taskName}`, snapshot };
-    }
-    if (operationId === "windows.process.terminate") {
-      const pid = Number(params.pid);
-      if (typeof connector.getWindowsProcessState !== "function") throw new ConnectorError("El conector no admite procesos de Windows");
-      const state = await connector.getWindowsProcessState(server, credentials, pid);
-      return { value: state.exists ? "present" : "absent", target: `process:${pid}`, snapshot: { name: state.name } };
-    }
-    if (operationId === "windows.scheduled_task.run") {
-      const taskName = String(params.taskName);
-      const taskPath = String(params.taskPath);
-      if (typeof connector.getScheduledTaskRunState !== "function") throw new ConnectorError("El conector no admite ejecución de tareas programadas");
-      const state = await connector.getScheduledTaskRunState(server, credentials, taskName, taskPath);
-      const available = state.enabled && state.state !== "Disabled";
-      return { value: available ? "available" : "disabled", target: `scheduled_task:${taskPath}${taskName}` };
-    }
-    if (operationId === "windows.iis.site.set_state") {
-      const siteName = String(params.siteName);
-      if (typeof connector.getIisSiteState !== "function") throw new ConnectorError("El conector no admite sitios IIS");
-      const state = await connector.getIisSiteState(server, credentials, siteName);
-      if (!["started", "stopped"].includes(state.state)) throw new Error(`El sitio IIS ${siteName} está en estado ${state.state} y no se puede operar de forma reversible`);
-      return { value: state.state as string | boolean, target: `iis_site:${siteName}` };
-    }
-    if (operationId === "windows.iis.app_pool.set_state" || operationId === "windows.iis.app_pool.recycle") {
-      const appPoolName = String(params.appPoolName);
-      if (typeof connector.getIisAppPoolState !== "function") throw new ConnectorError("El conector no admite pools IIS");
-      const state = await connector.getIisAppPoolState(server, credentials, appPoolName);
-      if (!["started", "stopped"].includes(state.state)) throw new Error(`El pool IIS ${appPoolName} está en estado ${state.state} y no se puede operar de forma reversible`);
-      return { value: state.state as string | boolean, target: `iis_app_pool:${appPoolName}` };
-    }
-    if (operationId === "windows.local_user.set_enabled") {
-      const userName = String(params.userName);
-      if (typeof connector.getLocalUserEnabledState !== "function") throw new ConnectorError("El conector no admite usuarios locales de Windows");
-      const state = await connector.getLocalUserEnabledState(server, credentials, userName);
-      return { value: state.enabled as string | boolean, target: `local_user:${userName}` };
-    }
-    if (operationId === "windows.rdp.set_enabled") {
-      if (typeof connector.getRdpEnabledState !== "function") throw new ConnectorError("El conector no admite configuración RDP");
-      const state = await connector.getRdpEnabledState(server, credentials);
-      return { value: state.enabled as string | boolean, target: "rdp" };
-    }
-    if (operationId === "windows.firewall.rule.create") {
-      const ruleName = String(params.ruleName);
-      if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite creación de reglas de firewall");
-      const state = await connector.firewallRuleExists(server, credentials, ruleName);
-      if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
-      return { value: state.exists ? "present" : "absent", target: `firewall:${ruleName}` };
-    }
-    if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
-      const groupKey = String(params.group) as keyof typeof windowsLocalGroupSids;
-      const groupSid = windowsLocalGroupSids[groupKey];
-      if (!groupSid) throw new ConnectorError("Grupo local no permitido");
-      const member = String(params.member);
-      if (typeof connector.getLocalGroupMemberState !== "function") throw new ConnectorError("El conector no admite grupos locales de Windows");
-      const state = await connector.getLocalGroupMemberState(server, credentials, groupSid, member);
-      return { value: state.present as string | boolean, target: `local_group:${groupKey}:${member}` };
-    }
-    if (operationId === "windows.service.control" || operationId === "windows.service.set_start_mode") {
-      const serviceName = String(params.serviceName);
-      if (typeof connector.getWindowsServiceState !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
-      const state = await connector.getWindowsServiceState(server, credentials, serviceName);
-      if (operationId === "windows.service.control") {
-        if (!["running", "stopped"].includes(state.status)) {
-          throw new Error(`El servicio ${serviceName} está en estado ${state.status} y no se puede operar de forma reversible`);
-        }
-        if (params.action === "restart" && state.status !== "running") {
-          throw new Error(`No se puede reiniciar el servicio ${serviceName} porque no está en ejecución`);
-        }
-        return { value: state.status as string | boolean, target: `service:${serviceName}` };
-      }
-      if (!["automatic", "manual", "disabled"].includes(state.startMode)) {
-        throw new Error(`El servicio ${serviceName} tiene un modo de inicio no reversible`);
-      }
-      return { value: state.startMode as string | boolean, target: `service:${serviceName}` };
-    }
-    if (operationId === "windows.firewall.rule.update") {
-      const ruleName = String(params.ruleName);
-      if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite actualización de reglas de firewall");
-      const state = await connector.firewallRuleExists(server, credentials, ruleName);
-      if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
-      if (!state.exists) return { value: "absent", target: `firewall:${ruleName}` };
-      if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
-      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
-      const action = (snapshot.action ?? "").toLowerCase();
-      const profile = (snapshot.profile ?? "").toLowerCase();
-      return { value: `${action}|${profile}`, target: `firewall:${ruleName}`, snapshot };
-    }
-    if (operationId === "windows.firewall.rule.set_enabled") {
-      const ruleName = String(params.ruleName);
-      if (typeof connector.getFirewallRuleState !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
-      if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
-      const state = await connector.getFirewallRuleState(server, credentials, ruleName);
-      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
-      return { value: state.enabled as string | boolean, target: `firewall:${ruleName}`, snapshot };
-    }
-    if (operationId === "windows.scheduled_task.set_enabled") {
-      const taskName = String(params.taskName);
-      const taskPath = String(params.taskPath);
-      if (typeof connector.getScheduledTaskState !== "function") throw new ConnectorError("El conector no admite tareas programadas de Windows");
-      const state = await connector.getScheduledTaskState(server, credentials, taskName, taskPath);
-      return { value: state.enabled as string | boolean, target: `scheduled_task:${taskPath}${taskName}` };
-    }
-    if (operationId === "linux.sysctl.set") {
-      const key = String(params.key);
-      if (typeof connector.getSysctlValue !== "function") throw new ConnectorError("El conector no admite sysctl");
-      const state = await connector.getSysctlValue(server, credentials, key);
-      return { value: state.value, target: `sysctl:${key}` };
-    }
-    if (operationId === "linux.systemd.unit.set_enabled") {
-      const unitName = String(params.unitName);
-      if (typeof connector.getSystemdUnitEnabledState !== "function") throw new ConnectorError("El conector no admite systemd");
-      const state = await connector.getSystemdUnitEnabledState(server, credentials, unitName);
-      if (!["enabled", "disabled"].includes(state.state)) {
-        throw new Error(`La unidad ${unitName} está en estado ${state.state} y no se puede activar/desactivar de forma reversible`);
-      }
-      return { value: state.enabled as string | boolean, target: `systemd:${unitName}` };
-    }
-    if (operationId === "linux.systemd.unit.set_active") {
-      const unitName = String(params.unitName);
-      if (typeof connector.getSystemdUnitActiveState !== "function") throw new ConnectorError("El conector no admite systemd");
-      const state = await connector.getSystemdUnitActiveState(server, credentials, unitName);
-      if (!["active", "inactive"].includes(state.state)) {
-        throw new Error(`La unidad ${unitName} está en estado ${state.state} y no se puede operar de forma reversible`);
-      }
-      if (params.action === "reload" && !state.active) {
-        throw new Error(`No se puede recargar la unidad ${unitName} porque no está activa`);
-      }
-      return { value: state.active as string | boolean, target: `systemd:${unitName}` };
-    }
-    throw new ConnectorError("Operación no soportada");
-  }
-
-  private scheduledTaskDefinitionFromParams(params: Record<string, unknown>): ScheduledTaskDefinition {
-    return {
-      taskName: String(params.taskName),
-      taskPath: String(params.taskPath),
-      program: String(params.program),
-      arguments: typeof params.arguments === "string" && params.arguments.trim() ? params.arguments.trim() : null,
-      triggerType: params.triggerType === "daily" ? "daily" : "startup",
-      startTime: typeof params.startTime === "string" && params.startTime.trim() ? params.startTime.trim() : null,
-    };
-  }
-
-  private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false, stateSnapshot?: unknown) {
-    if (operationId === "windows.firewall.rule.delete") {
-      const ruleName = String(params.ruleName);
-      if (revert) {
-        if (!stateSnapshot || typeof stateSnapshot !== "object") throw new ConnectorError("No hay snapshot para revertir la regla de firewall");
-        if (typeof connector.restoreFirewallRule !== "function") throw new ConnectorError("El conector no admite restauración de reglas de firewall");
-        await connector.restoreFirewallRule(server, credentials, stateSnapshot as FirewallRuleSnapshot);
-        return;
-      }
-      if (typeof connector.deleteFirewallRule !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
-      await connector.deleteFirewallRule(server, credentials, ruleName);
-      return;
-    }
-    if (operationId === "windows.process.terminate") {
-      if (revert) return;
-      if (typeof connector.terminateWindowsProcess !== "function") throw new ConnectorError("El conector no admite procesos de Windows");
-      await connector.terminateWindowsProcess(server, credentials, Number(params.pid), String(params.processName));
-      return;
-    }
-    if (operationId === "windows.update.install") {
-      if (revert) return;
-      const kbArticleIds = Array.isArray(params.kbArticleIds) ? params.kbArticleIds.map((value) => String(value).toUpperCase()) : [];
-      if (typeof connector.installWindowsUpdates !== "function") throw new ConnectorError("El conector no admite Windows Update");
-      await connector.installWindowsUpdates(server, credentials, kbArticleIds);
-      return;
-    }
-    if (operationId === "windows.scheduled_task.create") {
-      const taskName = String(params.taskName);
-      const taskPath = String(params.taskPath);
-      if (revert) {
-        if (value === "present") return;
-        if (typeof connector.unregisterScheduledTask !== "function") throw new ConnectorError("El conector no admite eliminación de tareas programadas");
-        await connector.unregisterScheduledTask(server, credentials, taskName, taskPath);
-        return;
-      }
-      if (typeof connector.registerScheduledTask !== "function") throw new ConnectorError("El conector no admite registro de tareas programadas");
-      await connector.registerScheduledTask(server, credentials, this.scheduledTaskDefinitionFromParams(params), false);
-      return;
-    }
-    if (operationId === "windows.scheduled_task.update") {
-      const taskName = String(params.taskName);
-      const taskPath = String(params.taskPath);
-      if (revert) {
-        const snapshot = stateSnapshot as ScheduledTaskSnapshot | undefined;
-        if (!snapshot?.xml) throw new ConnectorError("No hay snapshot XML para revertir la tarea programada");
-        if (typeof connector.restoreScheduledTask !== "function") throw new ConnectorError("El conector no admite restauración de tareas programadas");
-        await connector.restoreScheduledTask(server, credentials, taskName, taskPath, snapshot.xml);
-        return;
-      }
-      if (typeof connector.registerScheduledTask !== "function") throw new ConnectorError("El conector no admite registro de tareas programadas");
-      await connector.registerScheduledTask(server, credentials, this.scheduledTaskDefinitionFromParams(params), true);
-      return;
-    }
-    if (operationId === "windows.scheduled_task.delete") {
-      const taskName = String(params.taskName);
-      const taskPath = String(params.taskPath);
-      if (revert) {
-        const snapshot = stateSnapshot as ScheduledTaskSnapshot | undefined;
-        if (!snapshot?.xml) throw new ConnectorError("No hay snapshot XML para revertir la tarea programada");
-        if (typeof connector.restoreScheduledTask !== "function") throw new ConnectorError("El conector no admite restauración de tareas programadas");
-        await connector.restoreScheduledTask(server, credentials, taskName, taskPath, snapshot.xml);
-        return;
-      }
-      if (typeof connector.unregisterScheduledTask !== "function") throw new ConnectorError("El conector no admite eliminación de tareas programadas");
-      await connector.unregisterScheduledTask(server, credentials, taskName, taskPath);
-      return;
-    }
-    if (operationId === "windows.scheduled_task.run") {
-      if (revert) return;
-      if (typeof connector.runScheduledTask !== "function") throw new ConnectorError("El conector no admite ejecución de tareas programadas");
-      await connector.runScheduledTask(server, credentials, String(params.taskName), String(params.taskPath));
-      return;
-    }
-    if (operationId === "windows.iis.site.set_state") {
-      if (typeof connector.setIisSiteState !== "function") throw new ConnectorError("El conector no admite sitios IIS");
-      const state = String(value);
-      if (state !== "started" && state !== "stopped") throw new ConnectorError("Estado de sitio IIS no válido");
-      await connector.setIisSiteState(server, credentials, String(params.siteName), state);
-      return;
-    }
-    if (operationId === "windows.iis.app_pool.recycle") {
-      if (revert) return;
-      if (typeof connector.recycleIisAppPool !== "function") throw new ConnectorError("El conector no admite reciclaje de pools IIS");
-      await connector.recycleIisAppPool(server, credentials, String(params.appPoolName));
-      return;
-    }
-    if (operationId === "windows.iis.app_pool.set_state") {
-      if (typeof connector.setIisAppPoolState !== "function") throw new ConnectorError("El conector no admite pools IIS");
-      const state = String(value);
-      if (state !== "started" && state !== "stopped") throw new ConnectorError("Estado de pool IIS no válido");
-      await connector.setIisAppPoolState(server, credentials, String(params.appPoolName), state);
-      return;
-    }
-    if (operationId === "windows.local_user.set_enabled") {
-      if (typeof connector.setLocalUserEnabled !== "function") throw new ConnectorError("El conector no admite usuarios locales de Windows");
-      await connector.setLocalUserEnabled(server, credentials, String(params.userName), value === true);
-      return;
-    }
-    if (operationId === "windows.rdp.set_enabled") {
-      if (typeof connector.setRdpEnabled !== "function") throw new ConnectorError("El conector no admite configuración RDP");
-      await connector.setRdpEnabled(server, credentials, value === true);
-      return;
-    }
-    if (operationId === "windows.firewall.rule.create") {
-      const ruleName = String(params.ruleName);
-      if (revert) {
-        if (value === "present") return;
-        if (typeof connector.deleteFirewallRule !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
-        await connector.deleteFirewallRule(server, credentials, ruleName);
-        return;
-      }
-      if (typeof connector.createFirewallRule !== "function") throw new ConnectorError("El conector no admite creación de reglas de firewall");
-      await connector.createFirewallRule(server, credentials, {
-        ruleName,
-        direction: String(params.direction) as "inbound" | "outbound",
-        action: String(params.action) as "allow" | "block",
-        protocol: String(params.protocol) as "tcp" | "udp" | "icmpv4",
-        ...(params.localPort !== undefined ? { localPort: String(params.localPort) } : {}),
-        profile: String(params.profile) as "any" | "domain" | "private" | "public",
-      });
-      return;
-    }
-    if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
-      const groupKey = String(params.group) as keyof typeof windowsLocalGroupSids;
-      const groupSid = windowsLocalGroupSids[groupKey];
-      if (!groupSid) throw new ConnectorError("Grupo local no permitido");
-      if (typeof connector.setLocalGroupMember !== "function") throw new ConnectorError("El conector no admite grupos locales de Windows");
-      await connector.setLocalGroupMember(server, credentials, groupSid, String(params.member), value === true);
-      return;
-    }
-    if (operationId === "windows.service.control") {
-      if (typeof connector.setWindowsServiceState !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
-      const action = revert ? (value === "running" ? "start" : "stop") : String(params.action);
-      if (action !== "start" && action !== "stop" && action !== "restart") throw new ConnectorError("Acción de servicio no válida");
-      await connector.setWindowsServiceState(server, credentials, String(params.serviceName), action);
-      return;
-    }
-    if (operationId === "windows.service.set_start_mode") {
-      if (typeof connector.setWindowsServiceStartupType !== "function") throw new ConnectorError("El conector no admite servicios de Windows");
-      const startupType = String(value);
-      if (startupType !== "automatic" && startupType !== "manual" && startupType !== "disabled") throw new ConnectorError("Tipo de inicio del servicio no válido");
-      await connector.setWindowsServiceStartupType(server, credentials, String(params.serviceName), startupType);
-      return;
-    }
-    if (operationId === "windows.firewall.rule.update") {
-      const ruleName = String(params.ruleName);
-      if (revert) {
-        if (!stateSnapshot || typeof stateSnapshot !== "object") throw new ConnectorError("No hay snapshot para revertir la regla de firewall");
-        if (typeof connector.restoreFirewallRule !== "function") throw new ConnectorError("El conector no admite restauración de reglas de firewall");
-        await connector.restoreFirewallRule(server, credentials, stateSnapshot as FirewallRuleSnapshot);
-        return;
-      }
-      if (typeof connector.updateFirewallRule !== "function") throw new ConnectorError("El conector no admite actualización de reglas de firewall");
-      await connector.updateFirewallRule(server, credentials, ruleName, {
-        ...(params.action !== undefined ? { action: params.action as "allow" | "block" } : {}),
-        ...(params.profile !== undefined ? { profile: params.profile as "any" | "domain" | "private" | "public" } : {}),
-      });
-      return;
-    }
-    if (operationId === "windows.firewall.rule.set_enabled") {
-      if (typeof connector.setFirewallRuleEnabled !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
-      await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), value === true);
-      return;
-    }
-    if (operationId === "windows.scheduled_task.set_enabled") {
-      if (typeof connector.setScheduledTaskEnabled !== "function") throw new ConnectorError("El conector no admite tareas programadas de Windows");
-      await connector.setScheduledTaskEnabled(server, credentials, String(params.taskName), String(params.taskPath), value === true);
-      return;
-    }
-    if (operationId === "linux.sysctl.set") {
-      if (typeof connector.setSysctlValue !== "function") throw new ConnectorError("El conector no admite sysctl");
-      await connector.setSysctlValue(server, credentials, String(params.key), String(value));
-      return;
-    }
-    if (operationId === "linux.systemd.unit.set_enabled") {
-      if (typeof connector.setSystemdUnitEnabled !== "function") throw new ConnectorError("El conector no admite systemd");
-      await connector.setSystemdUnitEnabled(server, credentials, String(params.unitName), value === true);
-      return;
-    }
-    if (operationId === "linux.systemd.unit.set_active") {
-      if (typeof connector.setSystemdUnitActive !== "function") throw new ConnectorError("El conector no admite systemd");
-      const action = revert ? (value === true ? "start" : "stop") : String(params.action);
-      if (action !== "start" && action !== "stop" && action !== "restart" && action !== "reload") throw new ConnectorError("Acción systemd no válida");
-      await connector.setSystemdUnitActive(server, credentials, String(params.unitName), action);
-      return;
-    }
-    throw new ConnectorError("Operación no soportada");
   }
 
   async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
@@ -1830,12 +1325,9 @@ export class InfrastructureService {
     if (server.os !== definition.os || server.connector !== definition.connector) {
       throw new ValidationError("La operación no aplica al servidor seleccionado");
     }
-    const parsed = definition.schema.safeParse(input.params ?? {});
-    if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Parámetros de operación no válidos");
-    const params = parsed.data as Record<string, unknown>;
-    if (definition.id === "windows.update.install" && Array.isArray(params.kbArticleIds)) {
-      params.kbArticleIds = params.kbArticleIds.map((value) => String(value).toUpperCase());
-    }
+    const parsed = parseControlledOperationParams(definition, input.params ?? {});
+    if (!parsed.success) throw new ValidationError(parsed.message);
+    const params = parsed.params;
     const justification = typeof input.justification === "string" ? input.justification.trim() : "";
     if (!justification) throw new ValidationError("La justificación es obligatoria");
     if (justification.length > 500) throw new ValidationError("La justificación no puede superar 500 caracteres");
@@ -1846,13 +1338,14 @@ export class InfrastructureService {
     const breakGlass = input.breakGlass === true;
     if (breakGlass && user.role !== "root") throw new AccessError("Solo el rol Root puede usar break-glass");
     await this.ensureOperationAllowed(server.id, new Date(), breakGlass);
-    const connector = this.operationConnector(server, definition.id);
+    const connector = this.operationConnector(server, definition);
     const credentials = this.credentials(server.credentialCiphertext);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
-    let state: { value: string | boolean; target: string; snapshot?: unknown };
+    const context = { connector, server, credentials, params };
+    let state: OperationState;
     try {
       state = await withTimeout(
-        this.readOperationState(connector, server, credentials, definition.id, params),
+        definition.readState(context),
         timeoutMs,
         "Tiempo de preparación de la operación agotado",
       );
@@ -1861,39 +1354,13 @@ export class InfrastructureService {
       console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
       throw new ConnectorError("No se pudo preparar la operación en el servidor");
     }
-    if (definition.id === "windows.firewall.rule.create" && state.value === "present") {
-      throw new ValidationError("Ya existe una regla de firewall con ese nombre");
+    try {
+      definition.validateState?.(state, context);
+    } catch (error) {
+      if (error instanceof OperationPreconditionError) throw new ValidationError(error.message);
+      throw error;
     }
-    if (definition.id === "windows.firewall.rule.delete" && state.value !== "present") {
-      throw new ValidationError("La regla de firewall no existe");
-    }
-    if (definition.id === "windows.firewall.rule.update" && state.value === "absent") {
-      throw new ValidationError("La regla de firewall no existe");
-    }
-    if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
-      throw new ValidationError("La tarea programada no está habilitada");
-    }
-    if (definition.id === "windows.scheduled_task.create" && state.value === "present") {
-      throw new ValidationError("La tarea programada ya existe");
-    }
-    if ((definition.id === "windows.scheduled_task.update" || definition.id === "windows.scheduled_task.delete") && state.value !== "present") {
-      throw new ValidationError("La tarea programada no existe");
-    }
-    if (definition.id === "windows.update.install" && state.value !== "pending") {
-      throw new ValidationError("Todas las actualizaciones indicadas deben estar pendientes antes de instalar");
-    }
-    if (definition.id === "windows.process.terminate") {
-      const snapshot = state.snapshot as { name?: string } | undefined;
-      const actualName = String(snapshot?.name ?? "");
-      if (state.value !== "present" || !actualName) throw new ValidationError("El proceso no existe");
-      if (actualName.toLowerCase() !== String(params.processName).toLowerCase()) throw new ValidationError("El PID no corresponde al proceso indicado");
-      if (isProtectedWindowsProcess(actualName)) throw new ValidationError("No se puede terminar un proceso crítico del sistema.");
-    }
-    if (definition.id === "windows.iis.app_pool.recycle" && state.value !== "started") {
-      throw new ValidationError("El pool IIS debe estar iniciado para reciclarse");
-    }
-    this.assertSafeFirewallContext(definition.id, params, state, server.port);
-    const requestedValue = this.operationRequestedValue(definition.id, params, state.value);
+    const requestedValue = definition.requestedValue(params, state.value);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
     const plan = {
       operationId: definition.id,
@@ -2127,7 +1594,7 @@ export class InfrastructureService {
     let connector: ServerOperationConnector;
     let credentials: ServerCredentials;
     try {
-      connector = this.operationConnector(server, definition.id);
+      connector = this.operationConnector(server, definition);
       credentials = this.credentials(server.credentialCiphertext);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -2140,44 +1607,36 @@ export class InfrastructureService {
     } catch {
       return failed("Parámetros inválidos", baseAudit);
     }
-    const parsed = definition.schema.safeParse(rawParams);
+    const parsed = parseControlledOperationParams(definition, rawParams);
     if (!parsed.success) return failed("Parámetros inválidos", baseAudit);
-    const params = parsed.data as Record<string, unknown>;
-    let requestedValue = definition.id === "windows.firewall.rule.update"
-      ? ("" as string | boolean)
-      : this.operationRequestedValue(definition.id, params);
+    const params = parsed.params;
+    const context = { connector, server, credentials, params };
+    let requestedValue: OperationStateValue = definition.id === "windows.firewall.rule.update"
+      ? ""
+      : definition.requestedValue(params);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
-    let previousValue: string | boolean | undefined;
+    let previousValue: OperationStateValue | undefined;
     let previousSnapshot: unknown;
     let target = "";
     let rollback: "not_needed" | "not_supported" | "succeeded" | "failed" = "not_needed";
     try {
       const before = await withTimeout(
-        this.readOperationState(connector, server, credentials, definition.id, params),
+        definition.readState(context),
         timeoutMs,
         "Tiempo de lectura del estado inicial agotado",
       );
-      this.assertSafeFirewallContext(definition.id, params, before, server.port);
-      if (definition.id === "windows.process.terminate") {
-        const snapshot = before.snapshot as { name?: string } | undefined;
-        const actualName = String(snapshot?.name ?? "");
-        if (before.value !== "present" || actualName.toLowerCase() !== String(params.processName).toLowerCase()) throw new Error("El proceso cambió antes de terminar");
-        if (isProtectedWindowsProcess(actualName)) throw new Error("No se puede terminar un proceso crítico del sistema");
-      }
-      if (definition.id === "windows.scheduled_task.create" && before.value !== "absent") throw new Error("La tarea programada ya existe");
-      if ((definition.id === "windows.scheduled_task.update" || definition.id === "windows.scheduled_task.delete") && before.value !== "present") throw new Error("La tarea programada ya no existe");
-      if (definition.id === "windows.update.install" && before.value !== "pending") throw new Error("Las actualizaciones ya no están pendientes");
-      if (definition.id === "windows.firewall.rule.update") requestedValue = this.operationRequestedValue(definition.id, params, before.value);
+      definition.validateState?.(before, context);
+      requestedValue = definition.requestedValue(params, before.value);
       previousValue = before.value;
       previousSnapshot = before.snapshot;
       target = before.target;
       await withTimeout(
-        this.applyOperationState(connector, server, credentials, definition.id, params, requestedValue),
+        definition.apply(context, requestedValue, { revert: false }),
         timeoutMs,
         "Tiempo de ejecución de la operación agotado",
       );
       const after = await withTimeout(
-        this.readOperationState(connector, server, credentials, definition.id, params),
+        definition.readState(context),
         timeoutMs,
         "Tiempo de verificación de la operación agotado",
       );
@@ -2191,9 +1650,7 @@ export class InfrastructureService {
         observed: after.value,
         verified: true,
         ...(typeof after.value === "boolean" ? { enabled: after.value } : {}),
-        ...(definition.id === "windows.update.install" && after.snapshot && typeof after.snapshot === "object" && "updates" in after.snapshot
-          ? { updates: (after.snapshot as { updates?: unknown }).updates }
-          : {}),
+        ...(definition.resultExtras ? definition.resultExtras(after) : {}),
       };
       return {
         status: "succeeded",
@@ -2202,10 +1659,10 @@ export class InfrastructureService {
       };
     } catch (error) {
       if (previousValue !== undefined) {
-        if (operationSupportsRollback(definition.id)) {
+        if (definition.supportsRollback) {
           try {
             await withTimeout(
-              this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true, previousSnapshot),
+              definition.apply(context, previousValue, { revert: true, snapshot: previousSnapshot }),
               timeoutMs,
               "Tiempo de rollback de la operación agotado",
             );

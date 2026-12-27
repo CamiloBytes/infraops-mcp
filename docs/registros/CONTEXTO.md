@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: lifecycle de operaciones controladas en módulos por operación (refactor de arquitectura, candidato 1)
+
+### Objetivo
+
+Consolidar el conocimiento completo de cada operación controlada (conector requerido, lectura de estado, valor solicitado, precondiciones, aplicación, rollback y extras de resultado) en módulos de operación, dejando `InfrastructureService` como orquestador genérico de plan/aprobación/cola/verificación/rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- Nuevo contrato profundo: `backend/src/operations/controlled-operation.ts` (`ControlledOperation`, `OperationContext`, `OperationState`, `OperationApplyOptions`, `OperationPreconditionError`, `parseControlledOperationParams`).
+- Módulos de operación por dominio: `backend/src/operations/windows/firewall.ts`, `backend/src/operations/windows/services.ts`, `backend/src/operations/windows/scheduled-tasks.ts`, `backend/src/operations/windows/iis.ts`, `backend/src/operations/windows/identity.ts`, `backend/src/operations/windows/host.ts` y `backend/src/operations/linux.ts`.
+- `backend/src/operations/catalog.ts`: agrega las definiciones de los módulos, conserva metadatos/JSON Schema para REST/GraphQL/MCP y reexporta helpers, guards y contratos.
+- `backend/src/services/infrastructure-service.ts`: elimina ramas por operación (`operationConnector`, `readOperationState`, `applyOperationState`, `operationRequestedValue`, guards de firewall, precondiciones de solicitud/ejecución y armado de resultado); valida los métodos declarados en `connectorMethods`, ejecuta `readState → validateState → apply → readState` y decide rollback según `supportsRollback`.
+- `backend/test/operations-lifecycle.test.mjs`: catálogo/lifecycle uniforme (23 operaciones), normalización KB, valores compuestos y precondiciones de firewall.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 98 pruebas totales, 94 aprobadas, 0 fallidas y 4 omitidas por plataforma.
+- `node --test backend/test/operations-lifecycle.test.mjs`: 3 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: instalación controlada de parches Windows Update/WSUS (bloque 2X)
 
 ### Objetivo
