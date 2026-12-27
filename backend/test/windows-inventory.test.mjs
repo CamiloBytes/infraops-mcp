@@ -68,6 +68,31 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         hotfixes: [{ hotfixId: "KB5031234", description: "Security Update", caption: "http://support.microsoft.com/?kbid=5031234", installedBy: "NT AUTHORITY\\SYSTEM", installedOn: "2026-12-01T10:00:00.000Z" }],
       };
     }
+    if (mode === "windowsFirewallPolicy") {
+      return {
+        supported: true,
+        profiles: [{
+          name: "Domain",
+          enabled: true,
+          defaultInboundAction: "Block",
+          defaultOutboundAction: "Allow",
+          logBlocked: true,
+          logAllowed: false,
+          logFileName: "%systemroot%\\system32\\LogFiles\\Firewall\\pfirewall.log",
+          logMaxSizeKilobytes: 4096,
+        }],
+        rules: [{
+          name: "{guid}",
+          displayName: "WinRM HTTPS",
+          enabled: true,
+          direction: "Inbound",
+          action: "Allow",
+          profile: "Any",
+          description: "Permite WinRM",
+        }],
+        truncated: false,
+      };
+    }
     throw new Error(`modo no esperado: ${mode}`);
   });
   const repository = {
@@ -105,7 +130,29 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
     supported: true,
     hotfixes: [{ hotfixId: "KB5031234", description: "Security Update", caption: "http://support.microsoft.com/?kbid=5031234", installedBy: "NT AUTHORITY\\SYSTEM", installedOn: "2026-12-01T10:00:00.000Z" }],
   });
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes"]);
+  const policy = await service.windowsFirewallPolicy(admin, windows.id);
+  assert.equal(policy.supported, true);
+  assert.equal(policy.truncated, false);
+  assert.deepEqual(policy.profiles, [{
+    name: "Domain",
+    enabled: true,
+    defaultInboundAction: "Block",
+    defaultOutboundAction: "Allow",
+    logBlocked: true,
+    logAllowed: false,
+    logFileName: "%systemroot%\\system32\\LogFiles\\Firewall\\pfirewall.log",
+    logMaxSizeKilobytes: 4096,
+  }]);
+  assert.deepEqual(policy.rules, [{
+    name: "{guid}",
+    displayName: "WinRM HTTPS",
+    enabled: true,
+    direction: "Inbound",
+    action: "Allow",
+    profile: "Any",
+    description: "Permite WinRM",
+  }]);
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -117,11 +164,16 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const hotfixAudit = audits.find((event) => event.details.operation === "windows.hotfixes");
   assert.equal(hotfixAudit.eventType, "server.inventory.operation");
   assert.equal(hotfixAudit.details.connector, "winrm");
+  const policyAudit = audits.find((event) => event.details.operation === "windows.firewall_policy");
+  assert.equal(policyAudit.eventType, "server.inventory.operation");
+  assert.equal(policyAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
   assert.deepEqual(await service.windowsHotfixes(admin, linux.id), { supported: false, hotfixes: [] });
+  assert.deepEqual(await service.windowsFirewallPolicy(admin, linux.id), { supported: false, profiles: [], rules: [], truncated: false });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.firewall_policy" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });

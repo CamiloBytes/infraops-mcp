@@ -426,6 +426,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsHotfixes(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_firewall_policy",
+    description: "Exporta la política de Windows Firewall: perfiles (Domain/Private/Public con acciones por defecto y logging) y hasta 500 reglas con dirección, acción, perfil y estado; indica truncated si hay más reglas. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo exportar la política de firewall de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsFirewallPolicy(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",

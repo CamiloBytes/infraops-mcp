@@ -44,6 +44,7 @@ import {
   type TimeSyncStatus,
   type WindowsDetails,
   type WindowsFeaturesInventory,
+  type WindowsFirewallPolicy,
   type WindowsHotfixesInventory,
   type WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
@@ -958,6 +959,13 @@ export class InfrastructureService {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.hotfixes", {}, async (connector, server, credentials) => {
       if (typeof connector.getWindowsHotfixes !== "function") return { supported: false, hotfixes: [] };
       return connector.getWindowsHotfixes(server, credentials);
+    });
+  }
+
+  async windowsFirewallPolicy(user: User, serverId: string): Promise<WindowsFirewallPolicy> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.firewall_policy", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsFirewallPolicy !== "function") return { supported: false, profiles: [], rules: [], truncated: false };
+      return connector.getWindowsFirewallPolicy(server, credentials);
     });
   }
 

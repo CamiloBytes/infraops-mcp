@@ -497,6 +497,34 @@ export interface WindowsHotfixesInventory {
   hotfixes: WindowsHotfixInfo[];
 }
 
+export interface WindowsFirewallProfile {
+  name: string;
+  enabled: boolean;
+  defaultInboundAction: string | null;
+  defaultOutboundAction: string | null;
+  logBlocked: boolean | null;
+  logAllowed: boolean | null;
+  logFileName: string | null;
+  logMaxSizeKilobytes: number | null;
+}
+
+export interface WindowsFirewallPolicyRule {
+  name: string;
+  displayName: string;
+  enabled: boolean;
+  direction: string | null;
+  action: string | null;
+  profile: string | null;
+  description: string | null;
+}
+
+export interface WindowsFirewallPolicy {
+  supported: boolean;
+  profiles: WindowsFirewallProfile[];
+  rules: WindowsFirewallPolicyRule[];
+  truncated: boolean;
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -511,6 +539,7 @@ export interface ServerInventoryConnector {
   getWindowsFeatures?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory>;
   getWindowsVolumes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory>;
   getWindowsHotfixes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory>;
+  getWindowsFirewallPolicy?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy>;
 }
 
 export interface FirewallRuleUpdateRequest {

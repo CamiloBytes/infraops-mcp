@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: exportación estructurada de política de firewall Windows (bloque 2AC)
+
+### Objetivo
+
+Agregar `servers.windows_firewall_policy` para exportar perfiles de Windows Firewall y reglas base de forma acotada, estructurada y auditable.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `WindowsFirewallProfile`, `WindowsFirewallPolicyRule`, `WindowsFirewallPolicy` y método opcional `getWindowsFirewallPolicy` en `ServerInventoryConnector`.
+- `backend/src/connectors/winrm-connector.ts`: modo `windowsFirewallPolicy` con `Get-NetFirewallProfile` (acciones por defecto y logging) y `Get-NetFirewallRule` (máximo 500 reglas, indicador `truncated` si hay más), normalización de booleanos y campos.
+- `backend/src/services/infrastructure-service.ts` y `backend/src/capabilities/registry.ts`: método `windowsFirewallPolicy` vía `ConnectorInvocation.invoke` con preset `inventory`; tool `servers.windows_firewall_policy` con permiso `servers:inventory:read` y `supported=false` en conectores sin soporte.
+- `backend/test/windows-inventory.test.mjs` y `backend/test/capabilities.test.mjs`: exportación de perfiles/reglas, auditoría `server.inventory.operation` con operación `windows.firewall_policy`, fallback SSH y registro de la tool.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 121 pruebas totales, 116 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario de hotfixes instalados en Windows (bloque 2AB)
 
 ### Objetivo

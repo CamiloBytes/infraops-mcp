@@ -23,7 +23,7 @@ Los tokens no otorgan permisos propios: para autorizar una operación se necesit
 | `servers:files:read` | `servers.list_directory`, `servers.read_text`, `servers.search_files`, `servers.get_permissions`, `servers.list_shares` y `servers.disk_usage` con `path`. |
 | `servers:files:write` | `servers.create_folder` (solicitud + aprobación). |
 | `servers:shares:manage` | `servers.create_shared_folder` y `servers.set_permissions` (solicitud + aprobación). |
-| `servers:inventory:read` | `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.iis_inventory`, `servers.windows_details`, `servers.windows_features`, `servers.windows_volumes`, `servers.windows_hotfixes`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`. |
+| `servers:inventory:read` | `servers.list_certificates`, `servers.list_packages`, `servers.pending_updates`, `servers.list_firewall_rules`, `servers.list_scheduled_tasks`, `servers.iis_inventory`, `servers.windows_details`, `servers.windows_features`, `servers.windows_volumes`, `servers.windows_hotfixes`, `servers.windows_firewall_policy`, `servers.reboot_required`, `servers.time_sync` y `servers.list_connections`. |
 | `services:read` | `services.list`. |
 | `actions:request` / `actions:approve` | `services.request_action` / `actions.list` y seguimiento de aprobaciones. |
 | `cloud:read` / `cloud:request` | `cloud.instances`, `cloud.refresh`, `cloud.actions` / `cloud.request_action`. |
@@ -128,6 +128,7 @@ Los eventos encadenados incluyen `chainIndex`, `previousHash` y `hash` SHA-256; 
 | `servers.windows_features` | Roles y características de Windows con estado y origen de consulta. | `servers:inventory:read`; `supported=false` en servidores no Windows. |
 | `servers.windows_volumes` | Volúmenes lógicos de Windows con tamaño, espacio libre, uso, salud y estado BitLocker. | `servers:inventory:read`; `supported=false` en servidores no Windows. |
 | `servers.windows_hotfixes` | Hotfixes instalados en Windows con KB, descripción, fecha e instalador (máximo 100, más recientes primero). | `servers:inventory:read`; `supported=false` en servidores no Windows. |
+| `servers.windows_firewall_policy` | Perfiles de Windows Firewall (acciones por defecto y logging) y hasta 500 reglas con estado/dirección/acción/perfil. | `servers:inventory:read`; `truncated=true` si hay más de 500 reglas; `supported=false` en no Windows. |
 | `servers.iis_inventory` | Sitios IIS con ruta física y bindings, y pools de aplicaciones con estado. | `servers:inventory:read`; `supported=false` si el servidor no tiene IIS/Windows. |
 | `servers.list_scheduled_tasks` | Tareas programadas (cron y systemd timers en Linux; Task Scheduler en Windows). | `servers:inventory:read`; `limit` máximo 200. |
 | `servers.reboot_required` | Indica si el servidor requiere reinicio y los motivos detectados. | `servers:inventory:read`. |

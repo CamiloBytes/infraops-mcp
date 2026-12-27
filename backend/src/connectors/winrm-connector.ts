@@ -57,6 +57,7 @@ import type {
   WindowsDetails,
   WindowsFeaturesInventory,
   WindowsFirewallConnector,
+  WindowsFirewallPolicy,
   WindowsHardwareDetails,
   WindowsHotfixesInventory,
   WindowsIdentityConnector,
@@ -139,7 +140,7 @@ export type WinRmMode =
   | "windowsUpdateStatus" | "installWindowsUpdates"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
-  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes"
+  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -1140,6 +1141,33 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       }
     }
     [pscustomobject]@{ supported = $true; hotfixes = @($hotfixes) }
+  } elseif ($mode -eq 'windowsFirewallPolicy') {
+    $profiles = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
+      [pscustomobject]@{
+        name = [string]$_.Name
+        enabled = [bool]$_.Enabled
+        defaultInboundAction = [string]$_.DefaultInboundAction
+        defaultOutboundAction = [string]$_.DefaultOutboundAction
+        logBlocked = [bool]$_.LogBlocked
+        logAllowed = [bool]$_.LogAllowed
+        logFileName = if ($_.LogFileName) { [string]$_.LogFileName } else { $null }
+        logMaxSizeKilobytes = if ($null -ne $_.LogMaxSizeKilobytes) { [int]$_.LogMaxSizeKilobytes } else { $null }
+      }
+    })
+    $ruleRows = @(Get-NetFirewallRule -ErrorAction Stop | Select-Object -First 501)
+    $truncated = $ruleRows.Count -gt 500
+    $rules = @($ruleRows | Select-Object -First 500 | ForEach-Object {
+      [pscustomobject]@{
+        name = [string]$_.Name
+        displayName = [string]$_.DisplayName
+        enabled = [bool]$_.Enabled
+        direction = [string]$_.Direction
+        action = [string]$_.Action
+        profile = [string]$_.Profile
+        description = if ($_.Description) { [string]$_.Description } else { $null }
+      }
+    })
+    [pscustomobject]@{ supported = $true; profiles = @($profiles); rules = @($rules); truncated = $truncated }
   } elseif ($mode -eq 'windowsRegistryValue') {
     Read-AllowedRegistrySetting ([string]$req.setting)
   } elseif ($mode -eq 'setWindowsRegistryValue') {
@@ -1900,6 +1928,48 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     return {
       supported: result.supported === true || String(result.supported).toLowerCase() === "true",
       hotfixes,
+    };
+  }
+
+  async getWindowsFirewallPolicy(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsFirewallPolicy"), {});
+    const toText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, 200);
+    const toBool = (value: unknown): boolean | null => value === true || String(value).toLowerCase() === "true"
+      ? true
+      : value === false || String(value).toLowerCase() === "false"
+        ? false
+        : null;
+    const profiles = (Array.isArray(result.profiles) ? result.profiles : []).slice(0, 10).map((item) => {
+      const profile = asObject<Record<string, unknown>>(item, {});
+      const logMaxSize = Number(profile.logMaxSizeKilobytes);
+      return {
+        name: String(profile.name ?? "").slice(0, 64),
+        enabled: profile.enabled === true || String(profile.enabled).toLowerCase() === "true",
+        defaultInboundAction: toText(profile.defaultInboundAction),
+        defaultOutboundAction: toText(profile.defaultOutboundAction),
+        logBlocked: toBool(profile.logBlocked),
+        logAllowed: toBool(profile.logAllowed),
+        logFileName: toText(profile.logFileName),
+        logMaxSizeKilobytes: Number.isFinite(logMaxSize) && logMaxSize >= 0 ? Math.round(logMaxSize) : null,
+      };
+    }).filter((profile) => profile.name.length > 0);
+    const rules = (Array.isArray(result.rules) ? result.rules : []).slice(0, 500).map((item) => {
+      const rule = asObject<Record<string, unknown>>(item, {});
+      return {
+        name: String(rule.name ?? "").slice(0, 200),
+        displayName: String(rule.displayName ?? rule.name ?? "").slice(0, 200),
+        enabled: rule.enabled === true || String(rule.enabled).toLowerCase() === "true",
+        direction: toText(rule.direction),
+        action: toText(rule.action),
+        profile: toText(rule.profile),
+        description: toText(rule.description),
+      };
+    }).filter((rule) => rule.name.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      profiles,
+      rules,
+      truncated: result.truncated === true || String(result.truncated).toLowerCase() === "true",
     };
   }
 
