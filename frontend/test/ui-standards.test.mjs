@@ -68,3 +68,14 @@ test("la configuración permite administrar ventanas de mantenimiento y congelam
   assert.match(settings, /Ventanas de operación/);
   assert.match(router, /OperationWindowsRoute/);
 });
+
+test("el panel incluye historial de trabajos con intentos y detalle de cola", () => {
+  const page = readFileSync(join(sourceRoot, "pages", "OperationsHistoryPage.tsx"), "utf8");
+  const router = readFileSync(join(sourceRoot, "routes", "Router.tsx"), "utf8");
+  assert.match(page, /\/api\/operations/);
+  assert.match(page, /attempts/);
+  assert.match(page, /lastError/);
+  assert.match(page, /Ver detalle/);
+  assert.match(router, /OperationsHistoryPage/);
+  assert.match(router, /\/trabajos/);
+});

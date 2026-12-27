@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: historial de trabajos en el panel (bloque 2U)
+
+### Objetivo
+
+Ofrecer una vista dedicada de historial de trabajos de operaciones controladas con estado de cola, intentos, errores y detalle del plan/resultado.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `frontend/src/pages/OperationsHistoryPage.tsx` (nuevo): consulta `GET /api/operations`, filtro por estado, contador de intentos/maxAttempts, creado/finalizado, último error, badge break-glass y `<details>` con objetivo/antes/solicitado/ticket/justificación/resultado.
+- `frontend/src/pages/index.ts`, `frontend/src/routes/Router.tsx`: ruta `/trabajos`, entrada **Trabajos** en navegación con permiso `servers:read`.
+- `backend/src/app.ts`: ruta SPA `/trabajos`.
+- `frontend/test/ui-standards.test.mjs`: comprobación de la vista y sus datos de cola.
+- Documentación actualizada en README, guía MCP y reglas de desarrollo.
+
+### Resultado y validación
+
+- `pnpm build`: correcto (contracts, backend y frontend).
+- `pnpm lint`: correcto.
+- `pnpm test`: suite completa en verde.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario ampliado de Windows (bloque 2T)
 
 ### Objetivo

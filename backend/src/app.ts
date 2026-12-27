@@ -84,7 +84,7 @@ export function createApp({ repository, registry, sessionStore, cloudService, re
   registerSettingsController(router, repository, authentication, infrastructure);
   app.use(router);
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
-  app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {
+  app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/trabajos", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {
     if (!request.accepts("html") || (typeof request.params.id === "string" && path.extname(request.params.id))) { next(); return; }
     // dotfiles: "allow" es necesario porque en Linux/las rutas por usuario pueden
     // incluir segmentos con punto (p. ej. ~/.local/opt/infraops). La ruta es fija y

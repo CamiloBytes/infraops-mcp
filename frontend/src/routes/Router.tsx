@@ -1,5 +1,5 @@
 import { Route, Routes } from "react-router-dom";
-import { CloudPage, Dashboard, type NavigationItem } from "../pages";
+import { CloudPage, Dashboard, OperationsHistoryPage, type NavigationItem } from "../pages";
 import { AccessRoute, ApprovalsRoute, AuditRoute, InventoryLayout, InventoryRoute, NotFoundRoute, OverviewRoute, ServerRoute, UsersRoute } from "./panel";
 import { CertificatesRoute, FileRootsRoute, OperationWindowsRoute, PermissionsRoute, RolePermissionsRoute, SettingsRoute } from "./settings";
 import { LoginRoute, RequireSession, SessionGate } from "./session";
@@ -7,6 +7,7 @@ import { LoginRoute, RequireSession, SessionGate } from "./session";
 const navigation: NavigationItem[] = [
   { name: "Resumen", icon: "◫", to: "/" },
   { name: "Servidores", icon: "▤", to: "/servidores", permission: "servers:read" },
+  { name: "Trabajos", icon: "▤", to: "/trabajos", permission: "servers:read" },
   { name: "Aprobaciones", icon: "⟳", to: "/aprobaciones" },
   { name: "AWS y Azure", icon: "☁", to: "/nube", permission: "cloud:read" },
   { name: "Usuarios y roles", icon: "♙", to: "/usuarios", permission: "users:read" },
@@ -27,6 +28,7 @@ export function AppRouter() {
             <Route path=":id" element={<ServerRoute />} />
           </Route>
           <Route path="aprobaciones" element={<ApprovalsRoute />} />
+          <Route path="trabajos" element={<OperationsHistoryPage />} />
           <Route path="nube" element={<CloudPage />} />
           <Route path="usuarios" element={<UsersRoute />} />
           <Route path="auditoria" element={<AuditRoute />} />
