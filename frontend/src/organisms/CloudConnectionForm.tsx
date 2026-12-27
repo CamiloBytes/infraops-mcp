@@ -29,7 +29,8 @@ export function CloudConnectionForm({ form, saving, error, onFieldChange, onProv
         <button type="button" className="grid size-9 place-items-center rounded-full bg-bg text-xl text-muted transition hover:bg-brand-soft hover:text-brand" disabled={saving} aria-label="Cerrar formulario" onClick={onClose}>×</button>
       </div>
 
-      <fieldset disabled={saving} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-7 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-7 py-4 [scrollbar-gutter:stable]">
+        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <TextField label="Nombre de la conexión" value={form.name} required maxLength={100} autoFocus onChange={(event) => onFieldChange("name", event.target.value)} placeholder="Producción" />
           <Field label="Proveedor">
@@ -63,7 +64,8 @@ export function CloudConnectionForm({ form, saving, error, onFieldChange, onProv
             {form.authMode === "secret" && <TextField label="Valor del secreto de aplicación" type="password" required value={form.clientSecret ?? ""} maxLength={4096} autoComplete="new-password" onChange={(event) => onFieldChange("clientSecret", event.target.value)} hint="Introduce el valor del secreto, no su identificador." />}
           </>}
         </div>
-      </fieldset>
+        </fieldset>
+      </div>
 
       <p className="mx-7 mt-4 rounded-lg border-l-2 border-brand bg-brand-soft px-3 py-2.5 text-[12px] leading-relaxed text-muted">Las credenciales se guardan cifradas. Al guardar se valida el formato; Descubrir comprobará el acceso real al proveedor. Las identidades de backend deben estar disponibles donde corre InfraOps.</p>
       {error && <p className="mx-7 mt-3 text-[12px] text-[#a34435]" role="alert">{error}</p>}

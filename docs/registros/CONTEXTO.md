@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Indicadores deslizantes por medición y scroll estable del modal
+
+### Objetivo
+
+Corregir el salto de las pestañas de Configuración y del menú lateral reemplazando `layoutId` por un indicador único medido que se desplaza y estira suavemente; normalizar la duración sin importar la distancia; y hacer que el cuerpo del modal de servidor tenga scroll interno real con el pie fijo.
+
+### Archivos involucrados
+
+- `frontend/src/hooks/useSlidingIndicator.ts` (nuevo): mide pestaña/ítem activo y contenedor con `ResizeObserver`, devuelve posición y tamaño del indicador.
+- `frontend/src/atoms/SlidingIndicator.tsx` (nuevo): indicador absoluto animado con `motion` (`x`, `y`, `width`, `height`, opacidad).
+- `frontend/src/motion.ts`: `slidingTransition` con duración fija de `0.34 s`.
+- `frontend/src/routes/settings.tsx`: pestañas de Configuración con indicador medido que se estira y sigue la pestaña activa.
+- `frontend/src/templates/DashboardLayout.tsx`: `SidebarNav` con indicador medido para el menú lateral; transición de contenido mantenida.
+- `frontend/src/organisms/ServerFormModal.tsx` y `CloudConnectionForm.tsx`: contenedor de scroll separado del `fieldset`, `scrollbar-gutter:stable`, pie/encabezado fijos y cuerpo desplazable.
+- `frontend/test/ui-standards.test.mjs`: comprueba indicadores medidos y scroll del modal.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: ajuste posterior registrado.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Ajuste de modal SSH, indicadores deslizantes y transiciones de página
 
 ### Objetivo

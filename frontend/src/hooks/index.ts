@@ -9,6 +9,7 @@ export { useMcpAccess } from "./useMcpAccess";
 export { useQuery } from "./useQuery";
 export { useReadiness, type ReadinessStatus } from "./useReadiness";
 export { useRevision, type SessionFeedback } from "./useRevision";
+export { useSlidingIndicator, type SlidingIndicatorRect } from "./useSlidingIndicator";
 export { useServerDetails } from "./useServerDetails";
 export { useSession } from "./useSession";
 export { useUserPolicies } from "./useUserPolicies";

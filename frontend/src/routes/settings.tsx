@@ -1,13 +1,15 @@
 import { useMemo } from "react";
-import { NavLink, Outlet, useOutletContext } from "react-router-dom";
-import { motion } from "motion/react";
+import { NavLink, Outlet, useLocation, useOutletContext } from "react-router-dom";
 import { CertificatesPage } from "../pages/CertificatesPage";
 import { FileRootsPage } from "../pages/FileRootsPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
 import { RolePermissionsPage } from "../pages/RolePermissionsPage";
 import { ApiError } from "../api";
+import { SlidingIndicator } from "../atoms";
 import { can } from "../permissions";
 import { useFeedback } from "../providers/FeedbackProvider";
+import { useSlidingIndicator } from "../hooks/useSlidingIndicator";
+import { slidingTransition } from "../motion";
 import type { PublicUser } from "@infraops/contracts";
 import type { SessionFeedback } from "../hooks";
 import { usePanelSession } from "./session";
@@ -17,13 +19,14 @@ type SettingsContext = { user: PublicUser; feedback: SessionFeedback };
 
 function tabClass({ isActive }: { isActive: boolean }) {
   return cx(
-    "relative rounded-lg px-3 py-2 text-[12px] font-semibold transition",
+    "relative z-10 rounded-lg px-3 py-2 text-[12px] font-semibold transition",
     isActive ? "text-white" : "text-muted hover:bg-brand-soft hover:text-brand",
   );
 }
 
 export function SettingsRoute() {
   const session = usePanelSession();
+  const { pathname } = useLocation();
   const { toast } = useFeedback();
   const user = session.user;
   const expire = session.expire;
@@ -41,23 +44,19 @@ export function SettingsRoute() {
     { to: "/configuracion/roles", label: "Roles y permisos", end: false, allowed: can(user, "permissions:manage") },
     { to: "/configuracion/permisos", label: "Permisos por usuario", end: false, allowed: can(user, "permissions:manage") },
   ].filter((tab) => tab.allowed);
+  const activeTab = tabs.find((tab) => (tab.end ? pathname === tab.to : pathname === tab.to || pathname.startsWith(`${tab.to}/`))) ?? null;
+  const { containerRef, setItemRef, indicator } = useSlidingIndicator(activeTab?.to ?? null, tabs.map((tab) => tab.to).join("|"));
   return (
     <div className="space-y-5">
-      <nav aria-label="Secciones de configuración" className="relative flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2 shadow-[0_5px_18px_rgba(17,52,53,0.03)]">
+      <nav ref={containerRef} aria-label="Secciones de configuración" className="relative flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2 shadow-[0_5px_18px_rgba(17,52,53,0.03)]">
+        <SlidingIndicator
+          indicator={indicator}
+          className="rounded-lg bg-brand shadow-[0_4px_12px_rgba(8,118,108,0.2)]"
+          transition={slidingTransition}
+        />
         {tabs.map((tab) => (
-          <NavLink key={tab.to} to={tab.to} end={tab.end} className={tabClass}>
-            {({ isActive }) => (
-              <>
-                {isActive && (
-                  <motion.span
-                    layoutId="settings-active-tab"
-                    className="absolute inset-0 rounded-lg bg-brand shadow-[0_4px_12px_rgba(8,118,108,0.2)]"
-                    transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
-                  />
-                )}
-                <span className="relative z-10">{tab.label}</span>
-              </>
-            )}
+          <NavLink key={tab.to} ref={setItemRef(tab.to)} to={tab.to} end={tab.end} className={tabClass}>
+            <span className="relative z-10">{tab.label}</span>
           </NavLink>
         ))}
       </nav>

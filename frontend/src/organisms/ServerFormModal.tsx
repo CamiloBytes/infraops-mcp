@@ -28,7 +28,8 @@ export function ServerFormModal({ form, setForm, onSubmit, onClose, saving = fal
         <button type="button" className="grid size-9 place-items-center rounded-full bg-bg text-xl text-muted transition hover:bg-brand-soft hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" aria-label="Cerrar formulario" disabled={saving} onClick={onClose}>×</button>
       </div>
 
-      <fieldset disabled={saving} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-7 py-4 [scrollbar-gutter:stable]">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-7 py-4 [scrollbar-gutter:stable]">
+        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Field label="¿Dónde está el servidor?" className="md:col-span-2">
             <Select className="min-h-[44px] w-full" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value as ServerLocation })}>
@@ -69,7 +70,8 @@ export function ServerFormModal({ form, setForm, onSubmit, onClose, saving = fal
           )}
         </div>
         <p className="mt-3 rounded-lg border-l-2 border-brand bg-brand-soft px-3 py-2 text-[11px] leading-relaxed text-muted">Usa una IP o DNS accesible desde InfraOps y las credenciales del sistema operativo. Para administrar el encendido o apagado de la instancia, impórtala desde AWS y Azure.</p>
-      </fieldset>
+        </fieldset>
+      </div>
 
       {error && <p className="mx-7 mt-2 text-[12px] text-[#a34435]" role="alert">{error}</p>}
       <div className="flex shrink-0 justify-end gap-2 border-t border-line bg-paper px-7 py-3 shadow-[0_-10px_24px_rgba(17,52,53,0.04)]">

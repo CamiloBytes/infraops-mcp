@@ -2,8 +2,41 @@ import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import type { PublicUser } from "@infraops/contracts";
 import { NavLink, useLocation } from "react-router-dom";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
+import { SlidingIndicator } from "../atoms";
 import { labels } from "../format";
+import { useSlidingIndicator } from "../hooks/useSlidingIndicator";
+import { slidingTransition } from "../motion";
 import type { NavigationItem } from "../pages/Dashboard";
+
+function SidebarNav({ nav, scope, onNavigate }: { nav: NavigationItem[]; scope: string; onNavigate: () => void }) {
+  const { pathname } = useLocation();
+  const activeItem = nav.find((item) => item.to === "/"
+    ? pathname === "/"
+    : pathname === item.to || pathname.startsWith(`${item.to}/`));
+  const { containerRef, setItemRef, indicator } = useSlidingIndicator(activeItem?.to ?? null, `${scope}:${nav.map((item) => item.to).join("|")}`);
+  return (
+    <nav ref={containerRef} className="relative grid gap-1.5" aria-label="Navegación principal">
+      <SlidingIndicator
+        indicator={indicator}
+        className="rounded-[10px] bg-[#28505a] shadow-[inset_3px_0_#8fd9c1]"
+        transition={slidingTransition}
+      />
+      {nav.map((item) => (
+        <NavLink
+          end={item.to === "/"}
+          key={item.to}
+          ref={setItemRef(item.to)}
+          to={item.to}
+          onClick={onNavigate}
+          className={({ isActive }) => `relative z-10 flex min-h-[46px] items-center gap-3 rounded-[10px] px-3 text-[13px] transition ${isActive ? "text-white" : "text-[#b2c7c4] hover:bg-white/5 hover:text-white"}`}
+        >
+          <span className="relative z-10 w-4 text-center text-[17px] text-[#93bbb0]" aria-hidden="true">{item.icon}</span>
+          <span className="relative z-10">{item.name}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
 
 export function DashboardLayout({ user, nav, title, today, logout, children }: { user: PublicUser; nav: NavigationItem[]; title: string; today: string; logout: () => Promise<void>; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -36,31 +69,7 @@ export function DashboardLayout({ user, nav, title, today, logout, children }: {
         <div className="mx-2.5 mb-3 mt-14 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-[#9db5b4]">
           <span className="size-1.5 rounded-full bg-accent" /> Entorno de empresa
         </div>
-        <nav className="grid gap-1.5" aria-label="Navegación principal">
-          {nav.map((item) => (
-            <NavLink
-              end={item.to === "/"}
-              key={item.to}
-              to={item.to}
-              onClick={() => setMenuOpen(false)}
-              className={({ isActive }) => `relative flex min-h-[46px] items-center gap-3 rounded-[10px] px-3 text-[13px] transition ${isActive ? "text-white" : "text-[#b2c7c4] hover:bg-white/5 hover:text-white"}`}
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId={`${layoutScope}-active-nav`}
-                      className="absolute inset-0 rounded-[10px] bg-[#28505a] shadow-[inset_3px_0_#8fd9c1]"
-                      transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
-                    />
-                  )}
-                  <span className="relative z-10 w-4 text-center text-[17px] text-[#93bbb0]" aria-hidden="true">{item.icon}</span>
-                  <span className="relative z-10">{item.name}</span>
-                </>
-              )}
-            </NavLink>
-          ))}
-        </nav>
+        <SidebarNav nav={nav} scope={layoutScope} onNavigate={() => setMenuOpen(false)} />
         <div className="mt-auto">
           <div className="mb-3.5 flex items-center gap-2.5 border-t border-white/10 px-1.5 pt-4">
             <span className="size-2 rounded-full bg-[#86d7b2] shadow-[0_0_0_4px_rgba(134,215,178,0.12)]" />
