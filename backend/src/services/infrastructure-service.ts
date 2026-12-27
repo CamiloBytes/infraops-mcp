@@ -48,6 +48,7 @@ import {
   type SystemInfo,
   type TerminalHandle,
   type TimeSyncStatus,
+  type WindowsDetails,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
 import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, OperationRequest, OperationWindow, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
@@ -1109,6 +1110,15 @@ export class InfrastructureService {
     return this.runInventoryOperation(user, serverId, "iis.inventory", {}, async (connector, server, credentials) => {
       if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [] };
       return connector.getIisInventory(server, credentials);
+    });
+  }
+
+  async windowsDetails(user: User, serverId: string): Promise<WindowsDetails> {
+    return this.runInventoryOperation(user, serverId, "windows.details", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsDetails !== "function") {
+        return { supported: false, os: null, hardware: null, bios: null, licensing: [], physicalDisks: [] };
+      }
+      return connector.getWindowsDetails(server, credentials);
     });
   }
 

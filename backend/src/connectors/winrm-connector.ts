@@ -50,6 +50,12 @@ import type {
   ServerFilesConnector,
   ServerInventoryConnector,
   ServerOperationConnector,
+  WindowsBiosDetails,
+  WindowsDetails,
+  WindowsHardwareDetails,
+  WindowsLicenseInfo,
+  WindowsOsDetails,
+  WindowsPhysicalDiskInfo,
   FirewallRuleState,
   ScheduledTaskState,
   SetPermissionsRequest,
@@ -102,7 +108,7 @@ export type WinRmMode =
   | "connection" | "health" | "services" | "service-action"
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network" | "networkProbe"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
-  | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
+  | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections" | "windowsDetails"
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "updateFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
@@ -555,6 +561,50 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       })
     }
     @($certificates | Select-Object -First 200)
+  } elseif ($mode -eq 'windowsDetails') {
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+    $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+    $bios = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue
+    $cpus = @(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_.Name).Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $osInfo = [pscustomobject]@{
+      caption = [string]$os.Caption
+      version = [string]$os.Version
+      build = [string]$os.BuildNumber
+      architecture = [string]$os.OSArchitecture
+      installedAt = $(if ($os.InstallDate) { $os.InstallDate.ToUniversalTime().ToString('o') } else { $null })
+      lastBootAt = $(if ($os.LastBootUpTime) { $os.LastBootUpTime.ToUniversalTime().ToString('o') } else { $null })
+    }
+    $hardwareInfo = if ($cs) {
+      [pscustomobject]@{
+        manufacturer = [string]$cs.Manufacturer
+        model = [string]$cs.Model
+        totalMemoryBytes = $(if ($cs.TotalPhysicalMemory) { [int64]$cs.TotalPhysicalMemory } else { $null })
+        processorNames = @($cpus)
+      }
+    } else { $null }
+    $biosInfo = if ($bios) {
+      [pscustomobject]@{
+        manufacturer = [string]$bios.Manufacturer
+        version = [string]$bios.SMBIOSBIOSVersion
+        releaseDate = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToUniversalTime().ToString('o') } else { $null })
+      }
+    } else { $null }
+    $disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | Select-Object -First 50 | ForEach-Object {
+      [pscustomobject]@{
+        index = [int]$_.Index
+        friendlyName = [string]$_.Model
+        mediaType = $(if ($_.MediaType) { [string]$_.MediaType } else { $null })
+        sizeBytes = $(if ($_.Size) { [int64]$_.Size } else { $null })
+        healthStatus = $(if ($_.Status) { [string]$_.Status } else { $null })
+      }
+    })
+    $licensing = @()
+    try {
+      $licensing = @(Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND ApplicationId='55c92734-d682-4d71-983e-d6ec3f16059f'" -ErrorAction Stop | Select-Object -First 20 | ForEach-Object {
+        [pscustomobject]@{ name = [string]$_.Name; description = [string]$_.Description; licenseStatus = [string]$_.LicenseStatus }
+      })
+    } catch {}
+    [pscustomobject]@{ supported = $true; os = $osInfo; hardware = $hardwareInfo; bios = $biosInfo; licensing = @($licensing); physicalDisks = @($disks) }
   } elseif ($mode -eq 'listPackages') {
     $keys = @(
       'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -1237,6 +1287,48 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "recycleIisAppPool", { appPoolName }), {});
     return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
+  }
+
+  async getWindowsDetails(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails> {
+    const raw = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsDetails"), {});
+    const textOrNull = (value: unknown) => value === null || value === undefined || value === "" ? null : String(value);
+    const osRaw = raw.os === null || raw.os === undefined ? null : asObject<Record<string, unknown>>(raw.os, {});
+    const os: WindowsOsDetails | null = osRaw ? {
+      caption: String(osRaw.caption ?? ""),
+      version: String(osRaw.version ?? ""),
+      build: String(osRaw.build ?? ""),
+      architecture: String(osRaw.architecture ?? ""),
+      installedAt: textOrNull(osRaw.installedAt),
+      lastBootAt: textOrNull(osRaw.lastBootAt),
+    } : null;
+    const hardwareRaw = raw.hardware === null || raw.hardware === undefined ? null : asObject<Record<string, unknown>>(raw.hardware, {});
+    const hardware: WindowsHardwareDetails | null = hardwareRaw ? {
+      manufacturer: textOrNull(hardwareRaw.manufacturer),
+      model: textOrNull(hardwareRaw.model),
+      totalMemoryBytes: typeof hardwareRaw.totalMemoryBytes === "number" ? hardwareRaw.totalMemoryBytes : null,
+      processorNames: Array.isArray(hardwareRaw.processorNames) ? hardwareRaw.processorNames.map(String).slice(0, 20) : [],
+    } : null;
+    const biosRaw = raw.bios === null || raw.bios === undefined ? null : asObject<Record<string, unknown>>(raw.bios, {});
+    const bios: WindowsBiosDetails | null = biosRaw ? {
+      manufacturer: textOrNull(biosRaw.manufacturer),
+      version: textOrNull(biosRaw.version),
+      releaseDate: textOrNull(biosRaw.releaseDate),
+    } : null;
+    const licensing: WindowsLicenseInfo[] = (Array.isArray(raw.licensing) ? raw.licensing : []).slice(0, 20).map((item) => {
+      const entry = asObject<Record<string, unknown>>(item, {});
+      return { name: String(entry.name ?? ""), description: textOrNull(entry.description), licenseStatus: textOrNull(entry.licenseStatus) };
+    }).filter((entry) => entry.name.length > 0);
+    const physicalDisks: WindowsPhysicalDiskInfo[] = (Array.isArray(raw.physicalDisks) ? raw.physicalDisks : []).slice(0, 50).map((item) => {
+      const entry = asObject<Record<string, unknown>>(item, {});
+      return {
+        index: Number.isFinite(Number(entry.index)) ? Number(entry.index) : 0,
+        friendlyName: String(entry.friendlyName ?? ""),
+        mediaType: textOrNull(entry.mediaType),
+        sizeBytes: typeof entry.sizeBytes === "number" ? entry.sizeBytes : null,
+        healthStatus: textOrNull(entry.healthStatus),
+      };
+    });
+    return { supported: raw.supported !== false, os, hardware, bios, licensing, physicalDisks };
   }
 
   async getIisInventory(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory> {

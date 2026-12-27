@@ -1373,6 +1373,31 @@ test("WinRM: inventario IIS normaliza sitios, bindings y pools", async () => {
   assert.deepEqual(inventory.appPools, [{ name: "DefaultAppPool", state: "started", managedRuntimeVersion: "v4.0" }]);
 });
 
+test("WinRM: detalles de Windows normalizan sistema, hardware, BIOS, licencias y discos", async () => {
+  const connector = new WinRmConnector(async (_server, _credentials, mode) => {
+    if (mode !== "windowsDetails") return null;
+    return {
+      supported: true,
+      os: { caption: "Windows Server 2022 Datacenter", version: "10.0.20348", build: "20348", architecture: "64-bit", installedAt: "2026-01-01T00:00:00.000Z", lastBootAt: "2026-12-01T00:00:00.000Z" },
+      hardware: { manufacturer: "Microsoft Corporation", model: "Virtual Machine", totalMemoryBytes: 17179869184, processorNames: ["Intel Xeon"] },
+      bios: { manufacturer: "Microsoft Corporation", version: "Hyper-V UEFI Release v4.1", releaseDate: "2025-01-01T00:00:00.000Z" },
+      licensing: [{ name: "Windows Server 2022", description: "Datacenter", licenseStatus: "1" }],
+      physicalDisks: [{ index: 0, friendlyName: "Virtual Disk", mediaType: "Fixed hard disk media", sizeBytes: 137438953472, healthStatus: "OK" }],
+    };
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const details = await connector.getWindowsDetails(serverRecord, credentials);
+  assert.equal(details.supported, true);
+  assert.equal(details.os?.caption, "Windows Server 2022 Datacenter");
+  assert.equal(details.os?.build, "20348");
+  assert.equal(details.hardware?.totalMemoryBytes, 17179869184);
+  assert.deepEqual(details.hardware?.processorNames, ["Intel Xeon"]);
+  assert.equal(details.bios?.version, "Hyper-V UEFI Release v4.1");
+  assert.equal(details.licensing[0]?.licenseStatus, "1");
+  assert.equal(details.physicalDisks[0]?.sizeBytes, 137438953472);
+});
+
 test("WinRM: ejecución de tarea programada normaliza estado y valida ruta", async () => {
   const modes = [];
   const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {

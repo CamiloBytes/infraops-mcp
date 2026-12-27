@@ -401,6 +401,14 @@ export function registerMcpController(
       catch (error) { return toolError(error, "No se pudo consultar el inventario IIS"); }
     });
 
+    server.registerTool("servers.windows_details", {
+      description: "Consulta detalles ampliados de Windows: edición, versión, build, arquitectura, hardware, BIOS/UEFI, licenciamiento y discos físicos. En servidores no Windows devuelve supported=false.",
+      inputSchema: { serverId: z.string().uuid() },
+    }, async ({ serverId }) => {
+      try { return textResult(await infrastructure.windowsDetails(user, serverId)); }
+      catch (error) { return toolError(error, "No se pudieron consultar los detalles de Windows"); }
+    });
+
     server.registerTool("servers.reboot_required", {
       description: "Indica si el servidor requiere reinicio y los motivos detectados.",
       inputSchema: { serverId: z.string().uuid() },

@@ -386,6 +386,51 @@ export interface IisInventory {
   appPools: IisAppPoolInfo[];
 }
 
+export interface WindowsOsDetails {
+  caption: string;
+  version: string;
+  build: string;
+  architecture: string;
+  installedAt: string | null;
+  lastBootAt: string | null;
+}
+
+export interface WindowsHardwareDetails {
+  manufacturer: string | null;
+  model: string | null;
+  totalMemoryBytes: number | null;
+  processorNames: string[];
+}
+
+export interface WindowsBiosDetails {
+  manufacturer: string | null;
+  version: string | null;
+  releaseDate: string | null;
+}
+
+export interface WindowsLicenseInfo {
+  name: string;
+  description: string | null;
+  licenseStatus: string | null;
+}
+
+export interface WindowsPhysicalDiskInfo {
+  index: number;
+  friendlyName: string;
+  mediaType: string | null;
+  sizeBytes: number | null;
+  healthStatus: string | null;
+}
+
+export interface WindowsDetails {
+  supported: boolean;
+  os: WindowsOsDetails | null;
+  hardware: WindowsHardwareDetails | null;
+  bios: WindowsBiosDetails | null;
+  licensing: WindowsLicenseInfo[];
+  physicalDisks: WindowsPhysicalDiskInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -396,6 +441,7 @@ export interface ServerInventoryConnector {
   timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus>;
   listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]>;
   getIisInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory>;
+  getWindowsDetails?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails>;
 }
 
 export interface FirewallRuleUpdateRequest {

@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario ampliado de Windows (bloque 2T)
+
+### Objetivo
+
+Ampliar el inventario de solo lectura de Windows con datos de sistema operativo, hardware, BIOS/UEFI, licenciamiento y discos físicos.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: tipos `WindowsDetails`, `WindowsOsDetails`, `WindowsHardwareDetails`, `WindowsBiosDetails`, `WindowsLicenseInfo`, `WindowsPhysicalDiskInfo` y método opcional `getWindowsDetails`.
+- `backend/src/connectors/winrm-connector.ts`: modo `windowsDetails` con CIM/WMI estructurado (`Win32_OperatingSystem`, `Win32_ComputerSystem`, `Win32_BIOS`, `Win32_Processor`, `Win32_DiskDrive`, `SoftwareLicensingProduct`), límites de 20 licencias/50 discos y normalización.
+- `backend/src/services/infrastructure-service.ts`: `windowsDetails` con permiso `servers:inventory:read`, alcance, auditoría `windows.details` y respuesta `supported=false` para no Windows.
+- `backend/src/controllers/mcp-controller.ts`: herramienta `servers.windows_details`.
+- `backend/test/operations.test.mjs`: prueba de normalización de detalles de Windows.
+- Documentación actualizada en README, guía MCP y reglas de desarrollo.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 11 pruebas aprobadas en el archivo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: cancelación en cola y reintento manual seguro (bloque 2S)
 
 ### Objetivo
