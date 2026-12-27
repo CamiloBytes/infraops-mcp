@@ -1,5 +1,30 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Plan maestro / Subplan 01: auditoría tamper-evident y exportación
+
+### Objetivo
+
+Iniciar la ejecución del plan maestro por la Fase 1 (Subplan 01) con el primer bloque de plataforma confiable: cadena de hashes en la auditoría, verificación de integridad y exportación de evidencia en JSONL/CSV para analistas/exportadores, con permiso `audit:read` y auditoría de la propia exportación.
+
+### Archivos involucrados
+
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261227000000_audit_chain/migration.sql`: campos `chain_index` (único), `previous_hash` y `hash` en `audit_events` para la cadena tamper-evident.
+- `backend/src/audit-integrity.ts` (nuevo): canonicalización JSON estable, cálculo SHA-256 del eslabón, hash génesis y verificación de cadena (detecta alteración, enlace roto y salto de secuencia).
+- `backend/src/models/prisma-infrastructure-repository.ts`: `addAudit` escribe la cadena bajo transacción con bloqueo de auditoría (`pg_advisory_xact_lock`); `listAudit` expone metadatos de cadena y `listAuditForExport` devuelve eventos ordenados para exportar.
+- `backend/src/interfaces/infrastructure-repository.ts`: `AuditEntry` ampliado con metadatos de cadena y método opcional `listAuditForExport`.
+- `backend/src/services/infrastructure-service.ts`: `exportAudit` (filtros, límite, auditoría `audit.exported`) y `verifyAudit` (verificación y `audit.chain.verified`).
+- `backend/src/controllers/audit-controller.ts` (nuevo), `backend/src/controllers/index.ts` y `backend/src/app.ts`: `GET /api/audit/export` (JSONL/CSV) y `GET /api/audit/verify`, autenticados con permiso `audit:read`, rate limit y `no-store`.
+- `backend/test/audit-chain.test.mjs` (nuevo): pruebas de cadena válida, alteración de detalles, enlace roto, salto de secuencia, exportación JSONL/CSV, verificación, validación y permisos.
+- `docs/planes/PLAN_SUB_01_PLATAFORMA_SEGURIDAD_ESCALA.md` y `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`: estado inicial de ejecución de la Fase 1.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md` y `docs/registros/CONTEXTO.md`: documentación de la cadena y endpoints.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: sin errores.
+- `node --test backend/test/audit-chain.test.mjs`: 2 aprobadas, 0 fallidas.
+- Los eventos previos a la migración quedan sin cadena (legado) y la cadena nueva comienza en el índice 1; la verificación cubre los eventos encadenados. Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Evitar salto por cambio de altura de contenido y suavizar indicadores
 
 ### Objetivo
