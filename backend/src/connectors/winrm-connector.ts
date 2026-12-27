@@ -44,7 +44,9 @@ import type {
   RemoteFileSearchResult,
   RemotePathRequest,
   RemoteTextFile,
+  ScheduledTaskDefinition,
   ScheduledTaskInfo,
+  ScheduledTaskSnapshot,
   ServerConnector,
   ServerDiagnosticsConnector,
   ServerFilesConnector,
@@ -70,7 +72,7 @@ import type {
 } from "../interfaces/server-connector.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { config } from "../config.js";
-import { isProtectedWindowsLocalUser, isProtectedWindowsProcess, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
+import { isProtectedWindowsLocalUser, isProtectedWindowsProcess, isProtectedWindowsProgram, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
 import {
   applyProcessQuery,
   normalizeDiskUsage,
@@ -112,6 +114,7 @@ export type WinRmMode =
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections" | "windowsDetails"
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "updateFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
+  | "scheduledTaskSnapshot" | "registerScheduledTask" | "unregisterScheduledTask" | "restoreScheduledTask"
   | "windowsProcessState" | "terminateWindowsProcess"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
@@ -969,6 +972,60 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       state = [string]$verify.State
       enabled = ([string]$verify.State -ne 'Disabled')
     }
+  } elseif ($mode -eq 'scheduledTaskSnapshot') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue)
+    if ($tasks.Count -gt 1) { throw 'La tarea programada es ambigua' }
+    if ($tasks.Count -eq 0) {
+      [pscustomobject]@{ exists = $false; xml = $null }
+    } else {
+      $xml = Export-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop
+      [pscustomobject]@{ exists = $true; xml = [string]$xml }
+    }
+  } elseif ($mode -eq 'registerScheduledTask') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $force = [bool]$req.force
+    $existing = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 1) { throw 'La tarea programada es ambigua' }
+    if (-not $force -and $existing.Count -gt 0) { throw 'La tarea programada ya existe' }
+    $actionParams = @{ Execute = [string]$req.program }
+    if ($req.arguments) { $actionParams['Argument'] = [string]$req.arguments }
+    $action = New-ScheduledTaskAction @actionParams -ErrorAction Stop
+    $triggerType = [string]$req.triggerType
+    if ($triggerType -eq 'startup') {
+      $trigger = New-ScheduledTaskTrigger -AtStartup
+    } elseif ($triggerType -eq 'daily') {
+      $time = [string]$req.startTime
+      $parts = $time.Split(':')
+      $next = (Get-Date).Date.AddHours([int]$parts[0]).AddMinutes([int]$parts[1])
+      if ($next -le (Get-Date)) { $next = $next.AddDays(1) }
+      $trigger = New-ScheduledTaskTrigger -Daily -At $next
+    } else { throw 'Trigger de tarea no vǭlido' }
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $params = @{ TaskName = $taskName; TaskPath = $taskPath; Action = $action; Trigger = $trigger; Principal = $principal; ErrorAction = 'Stop' }
+    if ($force) { $params['Force'] = $true }
+    Register-ScheduledTask @params | Out-Null
+    $verify = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
+    if ($verify.Count -ne 1) { throw 'No se pudo verificar la tarea programada registrada' }
+    [pscustomobject]@{ taskName = [string]$verify[0].TaskName; taskPath = [string]$verify[0].TaskPath; state = [string]$verify[0].State; enabled = ([string]$verify[0].State -ne 'Disabled') }
+  } elseif ($mode -eq 'unregisterScheduledTask') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $tasks = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
+    if ($tasks.Count -eq 0) { throw 'Tarea programada no encontrada' }
+    if ($tasks.Count -gt 1) { throw 'La tarea programada es ambigua' }
+    Unregister-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Confirm:$false -ErrorAction Stop
+  } elseif ($mode -eq 'restoreScheduledTask') {
+    $taskName = [string]$req.taskName
+    $taskPath = [string]$req.taskPath
+    $xml = [string]$req.xml
+    if (-not $xml) { throw 'XML de tarea programada no vǭlido' }
+    Register-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Xml $xml -Force -ErrorAction Stop | Out-Null
+    $verify = @(Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop)
+    if ($verify.Count -ne 1) { throw 'No se pudo verificar la tarea programada restaurada' }
+    [pscustomobject]@{ taskName = [string]$verify[0].TaskName; taskPath = [string]$verify[0].TaskPath; state = [string]$verify[0].State; enabled = ([string]$verify[0].State -ne 'Disabled') }
   } elseif ($mode -eq 'runScheduledTask') {
     $taskName = [string]$req.taskName
     $taskPath = [string]$req.taskPath
@@ -1532,6 +1589,72 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       state: String(result.state ?? "Unknown"),
       enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
     };
+  }
+
+  async getScheduledTaskSnapshot(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskSnapshot> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "scheduledTaskSnapshot", { taskName, taskPath }), {});
+    const exists = result.exists === true || String(result.exists).toLowerCase() === "true";
+    const xml = exists && typeof result.xml === "string" && result.xml.length > 0 ? result.xml : null;
+    if (exists && !xml) throw new Error("No se pudo exportar el XML de la tarea programada");
+    if (xml && xml.length > 512 * 1024) throw new Error("El XML de la tarea programada excede el tamaño permitido");
+    return { exists, xml };
+  }
+
+  private validateScheduledTaskDefinition(definition: ScheduledTaskDefinition): void {
+    this.validateOperationName(definition.taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(definition.taskPath);
+    if (!/^[A-Za-z]:\\(?:[A-Za-z0-9_.@#$&+()\- ]+\\)*[A-Za-z0-9_.@#$&+()\- ]+\.exe$/.test(definition.program) || definition.program.split("\\").some((part) => part === "." || part === ".." || part.trim() !== part) || isProtectedWindowsProgram(definition.program)) {
+      throw new Error("El ejecutable de la tarea programada no es válido");
+    }
+    if (definition.arguments !== null && (definition.arguments.length > 500 || !/^[\x20-\x7E]*$/.test(definition.arguments))) {
+      throw new Error("Los argumentos de la tarea programada no son válidos");
+    }
+    if (definition.triggerType === "daily") {
+      if (!definition.startTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(definition.startTime)) throw new Error("La hora diaria de la tarea programada no es válida");
+    } else if (definition.triggerType === "startup") {
+      if (definition.startTime !== null) throw new Error("La tarea startup no acepta hora");
+    } else {
+      throw new Error("El trigger de la tarea programada no es válido");
+    }
+  }
+
+  private normalizeScheduledTaskState(result: Record<string, unknown>, taskName: string, taskPath: string): ScheduledTaskState {
+    return {
+      taskName: String(result.taskName ?? taskName),
+      taskPath: String(result.taskPath ?? taskPath),
+      state: String(result.state ?? "Unknown"),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+    };
+  }
+
+  async registerScheduledTask(server: ServerRecord, credentials: ServerCredentials, definition: ScheduledTaskDefinition, force: boolean): Promise<ScheduledTaskState> {
+    this.validateScheduledTaskDefinition(definition);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "registerScheduledTask", {
+      taskName: definition.taskName,
+      taskPath: definition.taskPath,
+      program: definition.program,
+      arguments: definition.arguments,
+      triggerType: definition.triggerType,
+      startTime: definition.startTime,
+      force: force === true,
+    }), {});
+    return this.normalizeScheduledTaskState(result, definition.taskName, definition.taskPath);
+  }
+
+  async unregisterScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<void> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    await this.run(server, credentials, "unregisterScheduledTask", { taskName, taskPath });
+  }
+
+  async restoreScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, xml: string): Promise<ScheduledTaskState> {
+    this.validateOperationName(taskName, "El nombre de la tarea programada");
+    this.validateTaskPath(taskPath);
+    if (!xml || xml.length > 512 * 1024) throw new Error("El XML de la tarea programada no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "restoreScheduledTask", { taskName, taskPath, xml }), {});
+    return this.normalizeScheduledTaskState(result, taskName, taskPath);
   }
 
   async runScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState> {

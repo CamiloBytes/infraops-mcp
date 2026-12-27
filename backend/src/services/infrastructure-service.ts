@@ -36,7 +36,9 @@ import {
   type RemoteFileSearchResult,
   type RemoteFileSummary,
   type RemoteTextFile,
+  type ScheduledTaskDefinition,
   type ScheduledTaskInfo,
+  type ScheduledTaskSnapshot,
   type ServerAdminConnector,
   type ServerDiagnosticsConnector,
   type ServerFilesConnector,
@@ -1345,6 +1347,11 @@ export class InfrastructureService {
       supported = typeof connector.getScheduledTaskRunState === "function" && typeof connector.runScheduledTask === "function";
     } else if (operationId === "windows.process.terminate") {
       supported = typeof connector.getWindowsProcessState === "function" && typeof connector.terminateWindowsProcess === "function";
+    } else if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update" || operationId === "windows.scheduled_task.delete") {
+      supported = typeof connector.getScheduledTaskSnapshot === "function"
+        && typeof connector.registerScheduledTask === "function"
+        && typeof connector.unregisterScheduledTask === "function"
+        && typeof connector.restoreScheduledTask === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
       supported = typeof connector.getScheduledTaskState === "function" && typeof connector.setScheduledTaskEnabled === "function";
     } else if (operationId === "linux.sysctl.set") {
@@ -1374,6 +1381,8 @@ export class InfrastructureService {
     if (operationId === "windows.local_group.member.add") return true;
     if (operationId === "windows.local_group.member.remove") return false;
     if (operationId === "windows.scheduled_task.run") return "available";
+    if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update") return "present";
+    if (operationId === "windows.scheduled_task.delete") return "absent";
     if (operationId === "windows.process.terminate") return "absent";
     if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
     if (operationId === "windows.iis.app_pool.recycle") return "started";
@@ -1457,6 +1466,13 @@ export class InfrastructureService {
       if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
       const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
       return { value: "present", target: `firewall:${ruleName}`, snapshot };
+    }
+    if (operationId === "windows.scheduled_task.create" || operationId === "windows.scheduled_task.update" || operationId === "windows.scheduled_task.delete") {
+      const taskName = String(params.taskName);
+      const taskPath = String(params.taskPath);
+      if (typeof connector.getScheduledTaskSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de tareas programadas");
+      const snapshot = await connector.getScheduledTaskSnapshot(server, credentials, taskName, taskPath);
+      return { value: snapshot.exists ? "present" : "absent", target: `scheduled_task:${taskPath}${taskName}`, snapshot };
     }
     if (operationId === "windows.process.terminate") {
       const pid = Number(params.pid);
@@ -1588,6 +1604,17 @@ export class InfrastructureService {
     throw new ConnectorError("Operación no soportada");
   }
 
+  private scheduledTaskDefinitionFromParams(params: Record<string, unknown>): ScheduledTaskDefinition {
+    return {
+      taskName: String(params.taskName),
+      taskPath: String(params.taskPath),
+      program: String(params.program),
+      arguments: typeof params.arguments === "string" && params.arguments.trim() ? params.arguments.trim() : null,
+      triggerType: params.triggerType === "daily" ? "daily" : "startup",
+      startTime: typeof params.startTime === "string" && params.startTime.trim() ? params.startTime.trim() : null,
+    };
+  }
+
   private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false, stateSnapshot?: unknown) {
     if (operationId === "windows.firewall.rule.delete") {
       const ruleName = String(params.ruleName);
@@ -1605,6 +1632,47 @@ export class InfrastructureService {
       if (revert) return;
       if (typeof connector.terminateWindowsProcess !== "function") throw new ConnectorError("El conector no admite procesos de Windows");
       await connector.terminateWindowsProcess(server, credentials, Number(params.pid), String(params.processName));
+      return;
+    }
+    if (operationId === "windows.scheduled_task.create") {
+      const taskName = String(params.taskName);
+      const taskPath = String(params.taskPath);
+      if (revert) {
+        if (value === "present") return;
+        if (typeof connector.unregisterScheduledTask !== "function") throw new ConnectorError("El conector no admite eliminación de tareas programadas");
+        await connector.unregisterScheduledTask(server, credentials, taskName, taskPath);
+        return;
+      }
+      if (typeof connector.registerScheduledTask !== "function") throw new ConnectorError("El conector no admite registro de tareas programadas");
+      await connector.registerScheduledTask(server, credentials, this.scheduledTaskDefinitionFromParams(params), false);
+      return;
+    }
+    if (operationId === "windows.scheduled_task.update") {
+      const taskName = String(params.taskName);
+      const taskPath = String(params.taskPath);
+      if (revert) {
+        const snapshot = stateSnapshot as ScheduledTaskSnapshot | undefined;
+        if (!snapshot?.xml) throw new ConnectorError("No hay snapshot XML para revertir la tarea programada");
+        if (typeof connector.restoreScheduledTask !== "function") throw new ConnectorError("El conector no admite restauración de tareas programadas");
+        await connector.restoreScheduledTask(server, credentials, taskName, taskPath, snapshot.xml);
+        return;
+      }
+      if (typeof connector.registerScheduledTask !== "function") throw new ConnectorError("El conector no admite registro de tareas programadas");
+      await connector.registerScheduledTask(server, credentials, this.scheduledTaskDefinitionFromParams(params), true);
+      return;
+    }
+    if (operationId === "windows.scheduled_task.delete") {
+      const taskName = String(params.taskName);
+      const taskPath = String(params.taskPath);
+      if (revert) {
+        const snapshot = stateSnapshot as ScheduledTaskSnapshot | undefined;
+        if (!snapshot?.xml) throw new ConnectorError("No hay snapshot XML para revertir la tarea programada");
+        if (typeof connector.restoreScheduledTask !== "function") throw new ConnectorError("El conector no admite restauración de tareas programadas");
+        await connector.restoreScheduledTask(server, credentials, taskName, taskPath, snapshot.xml);
+        return;
+      }
+      if (typeof connector.unregisterScheduledTask !== "function") throw new ConnectorError("El conector no admite eliminación de tareas programadas");
+      await connector.unregisterScheduledTask(server, credentials, taskName, taskPath);
       return;
     }
     if (operationId === "windows.scheduled_task.run") {
@@ -1776,6 +1844,12 @@ export class InfrastructureService {
     }
     if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
       throw new ValidationError("La tarea programada no está habilitada");
+    }
+    if (definition.id === "windows.scheduled_task.create" && state.value === "present") {
+      throw new ValidationError("La tarea programada ya existe");
+    }
+    if ((definition.id === "windows.scheduled_task.update" || definition.id === "windows.scheduled_task.delete") && state.value !== "present") {
+      throw new ValidationError("La tarea programada no existe");
     }
     if (definition.id === "windows.process.terminate") {
       const snapshot = state.snapshot as { name?: string } | undefined;
@@ -2051,6 +2125,8 @@ export class InfrastructureService {
         if (before.value !== "present" || actualName.toLowerCase() !== String(params.processName).toLowerCase()) throw new Error("El proceso cambió antes de terminar");
         if (isProtectedWindowsProcess(actualName)) throw new Error("No se puede terminar un proceso crítico del sistema");
       }
+      if (definition.id === "windows.scheduled_task.create" && before.value !== "absent") throw new Error("La tarea programada ya existe");
+      if ((definition.id === "windows.scheduled_task.update" || definition.id === "windows.scheduled_task.delete") && before.value !== "present") throw new Error("La tarea programada ya no existe");
       if (definition.id === "windows.firewall.rule.update") requestedValue = this.operationRequestedValue(definition.id, params, before.value);
       previousValue = before.value;
       previousSnapshot = before.snapshot;

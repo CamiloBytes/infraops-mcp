@@ -457,6 +457,20 @@ export interface FirewallRuleState {
   action: string | null;
 }
 
+export interface ScheduledTaskDefinition {
+  taskName: string;
+  taskPath: string;
+  program: string;
+  arguments: string | null;
+  triggerType: "startup" | "daily";
+  startTime: string | null;
+}
+
+export interface ScheduledTaskSnapshot {
+  exists: boolean;
+  xml: string | null;
+}
+
 export interface ScheduledTaskState {
   taskName: string;
   taskPath: string;
@@ -556,6 +570,10 @@ export interface ServerOperationConnector {
   recycleIisAppPool?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
   getScheduledTaskRunState?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
   runScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  getScheduledTaskSnapshot?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskSnapshot>;
+  registerScheduledTask?(server: ServerRecord, credentials: ServerCredentials, definition: ScheduledTaskDefinition, force: boolean): Promise<ScheduledTaskState>;
+  unregisterScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<void>;
+  restoreScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, xml: string): Promise<ScheduledTaskState>;
   getWindowsProcessState?(server: ServerRecord, credentials: ServerCredentials, pid: number): Promise<WindowsProcessState>;
   terminateWindowsProcess?(server: ServerRecord, credentials: ServerCredentials, pid: number, expectedName: string): Promise<WindowsProcessState>;
   getLocalUserEnabledState?(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;

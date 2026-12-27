@@ -246,7 +246,9 @@ function makeConnector() {
   let windowsServiceStartMode = "automatic";
   let failNextFirewallDelete = false;
   let failNextFirewallUpdate = false;
+  let failNextScheduledRegister = false;
   const firewallRuleSnapshots = new Map();
+  const scheduledTaskSnapshots = new Map();
   let localGroupMemberPresent = false;
   let localUserEnabled = true;
   let rdpEnabled = true;
@@ -262,6 +264,7 @@ function makeConnector() {
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
+    failNextScheduledRegister(value) { failNextScheduledRegister = value; },
     setScheduledTaskEnabledState(value) { scheduledTaskEnabled = value; },
     setWindowsProcessState(value) { windowsProcess = value ? { ...value } : null; },
     async checkConnection() {},
@@ -431,6 +434,34 @@ function makeConnector() {
       calls.push(["runScheduledTask", taskName, taskPath]);
       return { taskName, taskPath, state: "Ready", enabled: true };
     },
+    async getScheduledTaskSnapshot(_server, _credentials, taskName, taskPath) {
+      calls.push(["getScheduledTaskSnapshot", taskName, taskPath]);
+      const key = `${taskPath}${taskName}`;
+      return { exists: scheduledTaskSnapshots.has(key), xml: scheduledTaskSnapshots.get(key) ?? null };
+    },
+    async registerScheduledTask(_server, _credentials, definition, force) {
+      calls.push(["registerScheduledTask", definition.taskName, definition.program, definition.triggerType, force]);
+      const key = `${definition.taskPath}${definition.taskName}`;
+      if (scheduledTaskSnapshots.has(key) && !force) throw new Error("La tarea programada ya existe");
+      if (failNextScheduledRegister) {
+        failNextScheduledRegister = false;
+        throw new Error("fallo al registrar tarea de prueba");
+      }
+      const xml = `<Task><Actions><Exec><Command>${definition.program}</Command><Arguments>${definition.arguments ?? ""}</Arguments></Exec></Actions><Triggers>${definition.triggerType}${definition.startTime ? ` ${definition.startTime}` : ""}</Triggers></Task>`;
+      scheduledTaskSnapshots.set(key, xml);
+      return { taskName: definition.taskName, taskPath: definition.taskPath, state: "Ready", enabled: true };
+    },
+    async unregisterScheduledTask(_server, _credentials, taskName, taskPath) {
+      calls.push(["unregisterScheduledTask", taskName, taskPath]);
+      const key = `${taskPath}${taskName}`;
+      if (!scheduledTaskSnapshots.has(key)) throw new Error("Tarea programada no encontrada");
+      scheduledTaskSnapshots.delete(key);
+    },
+    async restoreScheduledTask(_server, _credentials, taskName, taskPath, xml) {
+      calls.push(["restoreScheduledTask", taskName, taskPath]);
+      scheduledTaskSnapshots.set(`${taskPath}${taskName}`, xml);
+      return { taskName, taskPath, state: "Ready", enabled: true };
+    },
     async getWindowsProcessState(_server, _credentials, pid) {
       calls.push(["getWindowsProcessState", pid]);
       if (!windowsProcess || windowsProcess.pid !== pid || !windowsProcess.exists) return { pid, name: null, exists: false };
@@ -535,13 +566,16 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 19);
+    assert.equal(catalog.json.operations.length, 22);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.update" && entry.supportsRollback === true && entry.maxAttempts === 2));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.app_pool.recycle" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.process.terminate" && entry.supportsRollback === false && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.create" && entry.supportsRollback === true && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.update" && entry.supportsRollback === true && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.delete" && entry.supportsRollback === true && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -1026,6 +1060,71 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(terminatedProcess.json.operation.status, "succeeded");
     assert.equal(JSON.parse(terminatedProcess.json.operation.result).observed, "absent");
     assert.ok(connector.calls.some((call) => call[0] === "terminateWindowsProcess" && call[1] === 4321 && call[2] === "notepad.exe"));
+
+    const invalidTaskProgram = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.create", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\", program: "C:\\Windows\\System32\\powershell.exe", triggerType: "startup" } },
+    });
+    assert.equal(invalidTaskProgram.status, 400);
+    const invalidTaskTrigger = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.create", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\", program: "C:\\Windows\\System32\\notepad.exe", triggerType: "daily" } },
+    });
+    assert.equal(invalidTaskTrigger.status, 400);
+    const createTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.create", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\", program: "C:\\Windows\\System32\\notepad.exe", arguments: "--demo", triggerType: "daily", startTime: "03:30" } },
+    });
+    assert.equal(createTask.status, 201);
+    assert.equal(JSON.parse(createTask.json.operation.planJson).before, "absent");
+    assert.equal(JSON.parse(createTask.json.operation.planJson).requested, "present");
+    const createdTask = await request(`/api/operations/${createTask.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(createdTask.status, 200);
+    assert.equal(createdTask.json.operation.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "registerScheduledTask" && call[1] === "Tarea Nueva" && call[4] === false));
+    const duplicateTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.create", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\", program: "C:\\Windows\\System32\\notepad.exe", triggerType: "startup" } },
+    });
+    assert.equal(duplicateTask.status, 400);
+    assert.match(duplicateTask.json.error, /ya existe/);
+    const updateTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.update", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\", program: "C:\\Windows\\System32\\calc.exe", triggerType: "startup" } },
+    });
+    assert.equal(updateTask.status, 201);
+    assert.equal(JSON.parse(updateTask.json.operation.planJson).before, "present");
+    const updatedTask = await request(`/api/operations/${updateTask.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(updatedTask.status, 200);
+    assert.equal(updatedTask.json.operation.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "registerScheduledTask" && call[1] === "Tarea Nueva" && call[2] === "C:\\Windows\\System32\\calc.exe" && call[4] === true));
+    const rollbackUpdate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.update", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\", program: "C:\\Windows\\System32\\mspaint.exe", triggerType: "startup" } },
+    });
+    connector.failNextScheduledRegister(true);
+    const failedUpdate = await request(`/api/operations/${rollbackUpdate.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(failedUpdate.status, 200);
+    assert.equal(failedUpdate.json.operation.status, "failed");
+    assert.equal(JSON.parse(failedUpdate.json.operation.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "restoreScheduledTask" && call[1] === "Tarea Nueva"));
+    const deleteTask = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.delete", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\" } },
+    });
+    assert.equal(deleteTask.status, 201);
+    assert.equal(JSON.parse(deleteTask.json.operation.planJson).before, "present");
+    assert.equal(JSON.parse(deleteTask.json.operation.planJson).requested, "absent");
+    const deletedTask = await request(`/api/operations/${deleteTask.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(deletedTask.status, 200);
+    assert.equal(deletedTask.json.operation.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "unregisterScheduledTask" && call[1] === "Tarea Nueva"));
+    const missingTaskDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.scheduled_task.delete", serverId: windowsServer.id, params: { taskName: "Tarea Nueva", taskPath: "\\" } },
+    });
+    assert.equal(missingTaskDelete.status, 400);
+    assert.match(missingTaskDelete.json.error, /no existe/);
 
     const retryNonFailed = await request(`/api/operations/${firewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
     assert.equal(retryNonFailed.status, 400);
@@ -1540,6 +1639,50 @@ test("WinRM: terminación de proceso valida PID, nombre y existencia", async () 
   const terminated = await connector.terminateWindowsProcess(serverRecord, credentials, 4321, "notepad.exe");
   assert.equal(terminated.exists, false);
   assert.deepEqual(modes.map((entry) => entry.mode), ["windowsProcessState", "windowsProcessState", "windowsProcessState", "terminateWindowsProcess"]);
+});
+
+test("WinRM: crear, actualizar, restaurar y eliminar tareas programadas valida definición", async () => {
+  let storedXml = null;
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "scheduledTaskSnapshot") return storedXml ? { exists: true, xml: storedXml } : { exists: false, xml: null };
+    if (mode === "registerScheduledTask") {
+      storedXml = `<Task><Command>${extra.program}</Command></Task>`;
+      return { taskName: extra.taskName, taskPath: extra.taskPath, state: "Ready", enabled: true };
+    }
+    if (mode === "restoreScheduledTask") {
+      storedXml = extra.xml;
+      return { taskName: extra.taskName, taskPath: extra.taskPath, state: "Ready", enabled: true };
+    }
+    if (mode === "unregisterScheduledTask") {
+      if (!storedXml) throw new Error("Tarea no encontrada");
+      storedXml = null;
+      return true;
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const definition = {
+    taskName: "Tarea WinRM", taskPath: "\\", program: "C:\\Windows\\System32\\notepad.exe",
+    arguments: "--demo", triggerType: "daily", startTime: "03:30",
+  };
+  const empty = await connector.getScheduledTaskSnapshot(serverRecord, credentials, "Tarea WinRM", "\\");
+  assert.deepEqual(empty, { exists: false, xml: null });
+  const created = await connector.registerScheduledTask(serverRecord, credentials, definition, false);
+  assert.equal(created.enabled, true);
+  const snapshot = await connector.getScheduledTaskSnapshot(serverRecord, credentials, "Tarea WinRM", "\\");
+  assert.equal(snapshot.exists, true);
+  assert.match(snapshot.xml, /Command/);
+  await connector.restoreScheduledTask(serverRecord, credentials, "Tarea WinRM", "\\", "<Task><Restored /></Task>");
+  await connector.unregisterScheduledTask(serverRecord, credentials, "Tarea WinRM", "\\");
+  const afterDelete = await connector.getScheduledTaskSnapshot(serverRecord, credentials, "Tarea WinRM", "\\");
+  assert.equal(afterDelete.exists, false);
+  await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, program: "C:\\Windows\\System32\\powershell.exe" }, false), /no es válido/);
+  await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, triggerType: "daily", startTime: null }, false), /hora diaria/);
+  await assert.rejects(() => connector.registerScheduledTask(serverRecord, credentials, { ...definition, program: "notepad.exe" }, false), /no es válido/);
+  assert.ok(modes.some((entry) => entry.mode === "registerScheduledTask" && entry.extra.force === false));
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

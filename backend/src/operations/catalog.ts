@@ -71,6 +71,34 @@ const scheduledTaskRunSchema = z.object({
   taskName: z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200).refine(noWildcards, "El nombre de la tarea no puede contener comodines ni caracteres de control."),
   taskPath: z.string().trim().min(1).max(260).refine((value) => value.startsWith("\\") && value.endsWith("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f*?]/.test(value), "La ruta de la tarea debe ser absoluta y terminar en \\."),
 }).strict();
+const scheduledTaskRefSchema = scheduledTaskRunSchema;
+const protectedWindowsPrograms = new Set([
+  "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe",
+  "rundll32.exe", "regsvr32.exe", "bitsadmin.exe", "certutil.exe", "wmic.exe", "schtasks.exe",
+]);
+export function isProtectedWindowsProgram(program: string): boolean {
+  const basename = program.split("\\").pop()?.trim().toLowerCase() ?? "";
+  return protectedWindowsPrograms.has(basename);
+}
+const scheduledTaskProgramSchema = z.string().trim().min(4, "Indica la ruta absoluta del ejecutable .exe.").max(260, "La ruta del ejecutable no puede superar 260 caracteres.")
+  .regex(/^[A-Za-z]:\\(?:[A-Za-z0-9_.@#$&+()\- ]+\\)*[A-Za-z0-9_.@#$&+()\- ]+\.exe$/, "Usa una ruta absoluta .exe válida sin comodines, comillas ni variables.")
+  .refine((value) => !value.split("\\").some((part) => part === "." || part === ".." || part.trim() !== part), "La ruta no puede contener segmentos relativos ni espacios al borde.")
+  .refine((value) => !isProtectedWindowsProgram(value), "No se permite ejecutar shells o utilidades de scripting no aprobadas.");
+const scheduledTaskDefinitionSchema = z.object({
+  taskName: z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200).refine(noWildcards, "El nombre de la tarea no puede contener comodines ni caracteres de control."),
+  taskPath: z.string().trim().min(1).max(260).refine((value) => value.startsWith("\\") && value.endsWith("\\") && !value.includes("..") && !/[\u0000-\u001f\u007f*?]/.test(value), "La ruta de la tarea debe ser absoluta y terminar en \\."),
+  program: scheduledTaskProgramSchema,
+  arguments: z.string().trim().max(500, "Los argumentos no pueden superar 500 caracteres.").regex(/^[\x20-\x7E]*$/, "Los argumentos solo pueden contener caracteres imprimibles ASCII.").optional(),
+  triggerType: z.enum(["startup", "daily"], { message: "El trigger debe ser startup o daily." }),
+  startTime: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "La hora debe tener formato HH:MM (24 h).").optional(),
+}).strict().superRefine((input, context) => {
+  if (input.triggerType === "daily" && !input.startTime) {
+    context.addIssue({ code: "custom", path: ["startTime"], message: "Indica la hora diaria en formato HH:MM." });
+  }
+  if (input.triggerType === "startup" && input.startTime) {
+    context.addIssue({ code: "custom", path: ["startTime"], message: "La hora solo aplica al trigger daily." });
+  }
+});
 
 const windowsServiceControlSchema = z.object({
   serviceName: windowsServiceNameSchema,
@@ -240,6 +268,57 @@ export const operationCatalog = [
     maxAttempts: 1,
     schema: scheduledTaskRunSchema,
     summarize: (params: { taskName: string; taskPath: string }) => `Ejecutar ahora tarea "${params.taskPath}${params.taskName}"`,
+  },
+  {
+    id: "windows.scheduled_task.create",
+    version: 1,
+    title: "Crear tarea programada",
+    description: "Crea una tarea programada en Windows ejecutada como SYSTEM con trigger startup o daily y ejecutable .exe validado (sin shells ni scripting). Requiere aprobación crítica de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    schema: scheduledTaskDefinitionSchema,
+    summarize: (params: { taskPath: string; taskName: string; program: string; triggerType: string; startTime?: string }) => `Crear tarea "${params.taskPath}${params.taskName}" (${params.triggerType}${params.startTime ? ` ${params.startTime}` : ""}) con ${params.program}`,
+  },
+  {
+    id: "windows.scheduled_task.update",
+    version: 1,
+    title: "Actualizar tarea programada",
+    description: "Actualiza acción y trigger de una tarea programada existente usando SYSTEM, guardando snapshot XML para rollback. Ejecutable .exe validado sin shells ni scripting. Requiere aprobación crítica.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    schema: scheduledTaskDefinitionSchema,
+    summarize: (params: { taskPath: string; taskName: string; program: string; triggerType: string; startTime?: string }) => `Actualizar tarea "${params.taskPath}${params.taskName}" (${params.triggerType}${params.startTime ? ` ${params.startTime}` : ""}) con ${params.program}`,
+  },
+  {
+    id: "windows.scheduled_task.delete",
+    version: 1,
+    title: "Eliminar tarea programada",
+    description: "Elimina una tarea programada existente guardando snapshot XML y restaurándola si falla la eliminación/verificación. Requiere aprobación crítica de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    schema: scheduledTaskRefSchema,
+    summarize: (params: { taskPath: string; taskName: string }) => `Eliminar tarea "${params.taskPath}${params.taskName}"`,
   },
   {
     id: "windows.service.control",

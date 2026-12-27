@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: crear, actualizar y eliminar tareas programadas (bloque 2W)
+
+### Objetivo
+
+Completar el ciclo de vida de tareas programadas Windows con definiciones validadas, ejecución como SYSTEM, snapshot XML y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operaciones `windows.scheduled_task.create`, `windows.scheduled_task.update`, `windows.scheduled_task.delete` (`change_critical`, `maxAttempts: 1`, catálogo con 22 operaciones), validación de `.exe` absoluto, bloqueo de shells/LOLBins, argumentos ASCII imprimibles y triggers `startup`/`daily` con `HH:MM`.
+- `backend/src/interfaces/server-connector.ts`: tipos `ScheduledTaskDefinition`/`ScheduledTaskSnapshot` y métodos `getScheduledTaskSnapshot`, `registerScheduledTask`, `unregisterScheduledTask`, `restoreScheduledTask`.
+- `backend/src/connectors/winrm-connector.ts`: modos `scheduledTaskSnapshot`, `registerScheduledTask`, `unregisterScheduledTask`, `restoreScheduledTask`; `Export-ScheduledTask`, `New-ScheduledTaskAction/Trigger/Principal`, `Register-ScheduledTask`, `Unregister-ScheduledTask`, validación de definición y XML.
+- `backend/src/services/infrastructure-service.ts`: preflight de existencia/ausencia, snapshot XML, rollback (unregister/restore), verificación de revalidación antes de aplicar y operación de eliminación.
+- `backend/test/operations.test.mjs`: catálogo de 22 operaciones, programa protegido, trigger diario sin hora, creación, duplicado, actualización, rollback con snapshot, eliminación, inexistente y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 13 pruebas aprobadas en el archivo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: terminación crítica de procesos Windows (bloque 2V)
 
 ### Objetivo
