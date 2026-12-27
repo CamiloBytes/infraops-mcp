@@ -85,8 +85,13 @@ import type {
   WindowsProcessState,
   WindowsScheduledTaskConnector,
   WindowsServiceConnector,
+  WindowsUpdateCategoryKey,
+  WindowsUpdateCompliance,
+  WindowsUpdateComplianceUpdate,
   WindowsUpdateConnector,
+  WindowsUpdateHistoryEntry,
   WindowsUpdateInstallResult,
+  WindowsUpdateSeverity,
   WindowsUpdateStatus,
   WindowsUpdateStatusEntry,
   FirewallRuleState,
@@ -151,7 +156,7 @@ export type WinRmMode =
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
   | "scheduledTaskSnapshot" | "registerScheduledTask" | "unregisterScheduledTask" | "restoreScheduledTask"
   | "windowsProcessState" | "terminateWindowsProcess"
-  | "windowsUpdateStatus" | "installWindowsUpdates"
+  | "windowsUpdateStatus" | "installWindowsUpdates" | "windowsUpdateCompliance" | "installWindowsUpdatesByCategory"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
   | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes" | "windowsFirewallPolicy" | "windowsVss" | "windowsSessions"
@@ -1195,6 +1200,126 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $installResult = $installer.Install()
     if ($installResult.ResultCode -notin @(2, 3)) { throw ('La instalación de actualizaciones falló con código ' + $installResult.ResultCode) }
     [pscustomobject]@{ installed = @($found | Select-Object -Unique); rebootRequired = [bool]$installResult.RebootRequired }
+  } elseif ($mode -eq 'windowsUpdateCompliance') {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $pendingRows = @()
+    $historyRows = @()
+    $truncated = $false
+    $lastSearchAt = $null
+    try { if ($session.LastSearchTime) { $lastSearchAt = ([datetime]$session.LastSearchTime).ToUniversalTime().ToString('o') } } catch {}
+    $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+    $updates = @($result.Updates)
+    if ($updates.Count -gt 100) { $truncated = $true }
+    foreach ($update in ($updates | Select-Object -First 100)) {
+      $categories = @()
+      $categoryIds = @()
+      try {
+        foreach ($cat in @($update.Categories)) {
+          if ($cat.Name) { $categories += [string]$cat.Name }
+          if ($cat.CategoryID) { $categoryIds += [string]$cat.CategoryID }
+        }
+      } catch {}
+      $severity = $null
+      try { if ($update.MsrcSeverity) { $severity = [string]$update.MsrcSeverity } } catch {}
+      $severityKey = 'unspecified'
+      $severityText = if ($severity) { $severity.ToLower() } else { '' }
+      if ($severityText -match 'critical') { $severityKey = 'critical' }
+      elseif ($severityText -match 'important') { $severityKey = 'important' }
+      elseif ($severityText -match 'moderate') { $severityKey = 'moderate' }
+      elseif ($severityText -match 'low') { $severityKey = 'low' }
+      $requiresReboot = $false
+      try { $requiresReboot = ([int]$update.InstallationBehavior.RebootBehavior -ne 0) } catch {}
+      $sizeBytes = $null
+      try { if ($update.MaxDownloadSize) { $sizeBytes = [int64]$update.MaxDownloadSize } } catch {}
+      $kbs = @($update.KBArticleIDs | ForEach-Object { 'KB' + [string]$_ })
+      if ($kbs.Count -eq 0) { $kbs = @($null) }
+      foreach ($kb in $kbs) {
+        $pendingRows += [pscustomobject]@{
+          kb = if ($kb) { [string]$kb } else { $null }
+          title = if ($update.Title) { [string]$update.Title } else { '' }
+          categories = @($categories | Select-Object -Unique)
+          categoryIds = @($categoryIds | Select-Object -Unique)
+          severity = $severity
+          severityKey = $severityKey
+          requiresReboot = $requiresReboot
+          isDownloaded = [bool]$update.IsDownloaded
+          eulaAccepted = [bool]$update.EulaAccepted
+          sizeBytes = $sizeBytes
+        }
+      }
+    }
+    try {
+      $historyCount = [int]$searcher.GetTotalHistoryCount()
+      if ($historyCount -gt 20) { $truncated = $true }
+      $history = $searcher.QueryHistory(0, [Math]::Min($historyCount, 20))
+      foreach ($entry in @($history)) {
+        $entryDate = $null
+        try { if ($entry.Date) { $entryDate = ([datetime]$entry.Date).ToUniversalTime().ToString('o') } } catch {}
+        $entryKb = $null
+        try {
+          $entryKbs = @($entry.KBArticleIDs)
+          if ($entryKbs.Count -gt 0 -and $entryKbs[0]) { $entryKb = 'KB' + [string]$entryKbs[0] }
+        } catch {}
+        $historyRows += [pscustomobject]@{
+          title = if ($entry.Title) { [string]$entry.Title } else { '' }
+          date = $entryDate
+          operation = if ($null -ne $entry.Operation) { [string]$entry.Operation } else { $null }
+          resultCode = if ($null -ne $entry.ResultCode) { [string]$entry.ResultCode } else { $null }
+          kb = $entryKb
+        }
+      }
+    } catch {}
+    $rebootRequired = $false
+    try {
+      $systemInfo = New-Object -ComObject Microsoft.Update.SystemInfo
+      $rebootRequired = [bool]$systemInfo.RebootRequired
+    } catch {}
+    [pscustomobject]@{
+      supported = $true
+      pending = @($pendingRows | Select-Object -First 100)
+      history = @($historyRows | Select-Object -First 20)
+      rebootRequired = $rebootRequired
+      truncated = $truncated
+      lastSearchAt = $lastSearchAt
+    }
+  } elseif ($mode -eq 'installWindowsUpdatesByCategory') {
+    $categoryName = [string]$req.category
+    $maxUpdates = [int]$req.maxUpdates
+    if ($maxUpdates -lt 1 -or $maxUpdates -gt 20) { throw 'El máximo de actualizaciones debe estar entre 1 y 20' }
+    $categoryIds = @{
+      security = '0fa1201d-4330-4fa8-8ae9-b877473b6441'
+      critical = 'e6cf1350-c01b-414d-a61f-263d14d133b4'
+      definition = 'e0789628-ce08-4437-be74-2495b842f43b'
+    }
+    if (-not $categoryIds.ContainsKey($categoryName)) { throw 'Categoría de actualizaciones no válida' }
+    $targetCategoryId = [string]$categoryIds[$categoryName]
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+    $selected = New-Object -ComObject Microsoft.Update.UpdateColl
+    $installed = @()
+    foreach ($update in @($result.Updates)) {
+      if ($selected.Count -ge $maxUpdates) { break }
+      $updateCategoryIds = @()
+      try { $updateCategoryIds = @($update.Categories | ForEach-Object { [string]$_.CategoryID }) } catch {}
+      if ($updateCategoryIds -notcontains $targetCategoryId) { continue }
+      if (-not $update.EulaAccepted) { try { $update.AcceptEula() } catch {} }
+      [void]$selected.Add($update)
+      $updateKbs = @($update.KBArticleIDs | ForEach-Object { 'KB' + [string]$_ })
+      if ($updateKbs.Count -gt 0) { foreach ($kb in $updateKbs) { $installed += [string]$kb } }
+      elseif ($update.Title) { $installed += [string]$update.Title }
+    }
+    if ($selected.Count -eq 0) { throw 'No hay actualizaciones pendientes para la categoría indicada' }
+    $downloader = $session.CreateUpdateDownloader()
+    $downloader.Updates = $selected
+    $downloadResult = $downloader.Download()
+    if ($downloadResult.ResultCode -notin @(2, 3)) { throw ('La descarga de actualizaciones falló con código ' + $downloadResult.ResultCode) }
+    $installer = $session.CreateUpdateInstaller()
+    $installer.Updates = $selected
+    $installResult = $installer.Install()
+    if ($installResult.ResultCode -notin @(2, 3)) { throw ('La instalación de actualizaciones falló con código ' + $installResult.ResultCode) }
+    [pscustomobject]@{ installed = @($installed | Select-Object -Unique); rebootRequired = [bool]$installResult.RebootRequired }
   } elseif ($mode -eq 'scheduledPowerAction' -or $mode -eq 'schedulePowerAction' -or $mode -eq 'cancelScheduledPowerAction') {
     $taskPath = '\InfraOps\'
     $taskName = 'PowerAction'
@@ -1830,6 +1955,77 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "installWindowsUpdates", { kbArticleIds: kbs }), {});
     return {
       installed: Array.isArray(result.installed) ? result.installed.map(String).slice(0, 10) : [],
+      rebootRequired: result.rebootRequired === true || String(result.rebootRequired).toLowerCase() === "true",
+    };
+  }
+
+  private normalizeWindowsUpdateSeverity(value: unknown): WindowsUpdateSeverity {
+    const text = String(value ?? "").toLowerCase();
+    if (text === "critical" || text === "important" || text === "moderate" || text === "low") return text;
+    return "unspecified";
+  }
+
+  async getWindowsUpdateCompliance(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsUpdateCompliance> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsUpdateCompliance"), {});
+    const toText = (value: unknown, maxLength = 300): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, maxLength);
+    const toBool = (value: unknown): boolean => value === true || String(value).toLowerCase() === "true";
+    const toSize = (value: unknown): number | null => {
+      if (value === null || value === undefined || value === "") return null;
+      const numeric = Number(value);
+      return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric) : null;
+    };
+    const pending: WindowsUpdateComplianceUpdate[] = (Array.isArray(result.pending) ? result.pending : []).slice(0, 100).map((item) => {
+      const update = asObject<Record<string, unknown>>(item, {});
+      return {
+        kb: toText(update.kb, 32),
+        title: String(update.title ?? "").slice(0, 300),
+        categories: (Array.isArray(update.categories) ? update.categories : []).slice(0, 20).map((entry) => String(entry).slice(0, 200)).filter((entry) => entry.length > 0),
+        categoryIds: (Array.isArray(update.categoryIds) ? update.categoryIds : []).slice(0, 20).map((entry) => String(entry).slice(0, 80)).filter((entry) => entry.length > 0),
+        severity: toText(update.severity, 64),
+        severityKey: this.normalizeWindowsUpdateSeverity(update.severityKey),
+        requiresReboot: toBool(update.requiresReboot),
+        isDownloaded: toBool(update.isDownloaded),
+        eulaAccepted: toBool(update.eulaAccepted),
+        sizeBytes: toSize(update.sizeBytes),
+      };
+    }).filter((update) => update.title.length > 0 || update.kb !== null);
+    const history: WindowsUpdateHistoryEntry[] = (Array.isArray(result.history) ? result.history : []).slice(0, 20).map((item) => {
+      const entry = asObject<Record<string, unknown>>(item, {});
+      return {
+        title: String(entry.title ?? "").slice(0, 300),
+        date: toText(entry.date, 64),
+        operation: toText(entry.operation, 32),
+        resultCode: toText(entry.resultCode, 32),
+        kb: toText(entry.kb, 32),
+      };
+    });
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      pending,
+      history,
+      rebootRequired: toBool(result.rebootRequired),
+      truncated: toBool(result.truncated),
+      lastSearchAt: toText(result.lastSearchAt, 64),
+    };
+  }
+
+  async installWindowsUpdatesByCategory(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { category: WindowsUpdateCategoryKey; maxUpdates: number },
+  ): Promise<WindowsUpdateInstallResult> {
+    if (input.category !== "security" && input.category !== "critical" && input.category !== "definition") {
+      throw new Error("La categoría de actualizaciones no es válida");
+    }
+    if (!Number.isInteger(input.maxUpdates) || input.maxUpdates < 1 || input.maxUpdates > 20) {
+      throw new Error("El máximo de actualizaciones debe estar entre 1 y 20");
+    }
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "installWindowsUpdatesByCategory", {
+      category: input.category,
+      maxUpdates: input.maxUpdates,
+    }), {});
+    return {
+      installed: Array.isArray(result.installed) ? result.installed.map(String).slice(0, 100) : [],
       rebootRequired: result.rebootRequired === true || String(result.rebootRequired).toLowerCase() === "true",
     };
   }

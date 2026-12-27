@@ -112,6 +112,27 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         }],
       };
     }
+    if (mode === "windowsUpdateCompliance") {
+      return {
+        supported: true,
+        pending: [{
+          kb: "KB5031234",
+          title: "Actualización de seguridad",
+          categories: ["Security Updates"],
+          categoryIds: ["0fa1201d-4330-4fa8-8ae9-b877473b6441"],
+          severity: "Critical",
+          severityKey: "critical",
+          requiresReboot: true,
+          isDownloaded: false,
+          eulaAccepted: true,
+          sizeBytes: 1024,
+        }],
+        history: [{ title: "Actualización previa", date: "2026-12-20T10:00:00.000Z", operation: "1", resultCode: "2", kb: "KB5030000" }],
+        rebootRequired: true,
+        truncated: false,
+        lastSearchAt: "2026-12-27T10:00:00.000Z",
+      };
+    }
     if (mode === "windowsLocalUsers") {
       return {
         supported: true,
@@ -276,7 +297,27 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
       members: ["SERVER\\Administrator"],
     }],
   });
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles", "windowsLocalUsers"]);
+  const updateCompliance = await service.windowsUpdateCompliance(admin, windows.id);
+  assert.deepEqual(updateCompliance, {
+    supported: true,
+    pending: [{
+      kb: "KB5031234",
+      title: "Actualización de seguridad",
+      categories: ["Security Updates"],
+      categoryIds: ["0fa1201d-4330-4fa8-8ae9-b877473b6441"],
+      severity: "Critical",
+      severityKey: "critical",
+      requiresReboot: true,
+      isDownloaded: false,
+      eulaAccepted: true,
+      sizeBytes: 1024,
+    }],
+    history: [{ title: "Actualización previa", date: "2026-12-20T10:00:00.000Z", operation: "1", resultCode: "2", kb: "KB5030000" }],
+    rebootRequired: true,
+    truncated: false,
+    lastSearchAt: "2026-12-27T10:00:00.000Z",
+  });
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles", "windowsLocalUsers", "windowsUpdateCompliance"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -303,6 +344,9 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const localUsersAudit = audits.find((event) => event.details.operation === "windows.local_users");
   assert.equal(localUsersAudit.eventType, "server.inventory.operation");
   assert.equal(localUsersAudit.details.connector, "winrm");
+  const updateComplianceAudit = audits.find((event) => event.details.operation === "windows.update_compliance");
+  assert.equal(updateComplianceAudit.eventType, "server.inventory.operation");
+  assert.equal(updateComplianceAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
@@ -312,6 +356,7 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   assert.deepEqual(await service.windowsSessions(admin, linux.id), { supported: false, sessions: [] });
   assert.deepEqual(await service.windowsNetworkProfiles(admin, linux.id), { supported: false, profiles: [] });
   assert.deepEqual(await service.windowsLocalUsers(admin, linux.id), { supported: false, users: [], groups: [] });
+  assert.deepEqual(await service.windowsUpdateCompliance(admin, linux.id), { supported: false, pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.firewall_policy" && event.details.connector === "ssh"));
@@ -319,5 +364,6 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   assert.ok(audits.some((event) => event.details.operation === "windows.sessions" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.network_profiles" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.local_users" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.update_compliance" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });

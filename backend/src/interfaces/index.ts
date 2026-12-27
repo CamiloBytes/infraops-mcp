@@ -91,6 +91,11 @@ export type {
   WindowsRegistryValueState,
   WindowsSessionInfo,
   WindowsSessionsInventory,
+  WindowsUpdateCategoryKey,
+  WindowsUpdateCompliance,
+  WindowsUpdateComplianceUpdate,
+  WindowsUpdateHistoryEntry,
+  WindowsUpdateSeverity,
   WindowsVssInventory,
   WindowsVolumesInventory,
 } from "./server-connector.js";

@@ -648,6 +648,7 @@ export interface ServerInventoryConnector {
   getWindowsSessions?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory>;
   getWindowsNetworkProfiles?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory>;
   getWindowsLocalUsers?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory>;
+  getWindowsUpdateCompliance?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsUpdateCompliance>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -775,6 +776,40 @@ export interface WindowsUpdateInstallResult {
   rebootRequired: boolean;
 }
 
+export type WindowsUpdateSeverity = "critical" | "important" | "moderate" | "low" | "unspecified";
+
+export type WindowsUpdateCategoryKey = "security" | "critical" | "definition";
+
+export interface WindowsUpdateComplianceUpdate {
+  kb: string | null;
+  title: string;
+  categories: string[];
+  categoryIds: string[];
+  severity: string | null;
+  severityKey: WindowsUpdateSeverity;
+  requiresReboot: boolean;
+  isDownloaded: boolean;
+  eulaAccepted: boolean;
+  sizeBytes: number | null;
+}
+
+export interface WindowsUpdateHistoryEntry {
+  title: string;
+  date: string | null;
+  operation: string | null;
+  resultCode: string | null;
+  kb: string | null;
+}
+
+export interface WindowsUpdateCompliance {
+  supported: boolean;
+  pending: WindowsUpdateComplianceUpdate[];
+  history: WindowsUpdateHistoryEntry[];
+  rebootRequired: boolean;
+  truncated: boolean;
+  lastSearchAt: string | null;
+}
+
 export interface RdpEnabledState {
   enabled: boolean;
 }
@@ -870,6 +905,12 @@ export interface WindowsProcessConnector {
 export interface WindowsUpdateConnector {
   getWindowsUpdateStatus(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateStatus>;
   installWindowsUpdates(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateInstallResult>;
+  getWindowsUpdateCompliance(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsUpdateCompliance>;
+  installWindowsUpdatesByCategory(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { category: WindowsUpdateCategoryKey; maxUpdates: number },
+  ): Promise<WindowsUpdateInstallResult>;
 }
 
 export type WindowsPowerAction = "restart" | "shutdown";

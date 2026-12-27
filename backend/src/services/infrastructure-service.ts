@@ -49,6 +49,7 @@ import {
   type WindowsLocalUsersInventory,
   type WindowsNetworkProfilesInventory,
   type WindowsSessionsInventory,
+  type WindowsUpdateCompliance,
   type WindowsVolumesInventory,
   type WindowsVssInventory,
 } from "../interfaces/server-connector.js";
@@ -999,6 +1000,15 @@ export class InfrastructureService {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.local_users", {}, async (connector, server, credentials) => {
       if (typeof connector.getWindowsLocalUsers !== "function") return { supported: false, users: [], groups: [] };
       return connector.getWindowsLocalUsers(server, credentials);
+    });
+  }
+
+  async windowsUpdateCompliance(user: User, serverId: string): Promise<WindowsUpdateCompliance> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.update_compliance", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsUpdateCompliance !== "function") {
+        return { supported: false, pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null };
+      }
+      return connector.getWindowsUpdateCompliance(server, credentials);
     });
   }
 

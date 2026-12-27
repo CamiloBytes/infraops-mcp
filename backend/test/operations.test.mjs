@@ -195,6 +195,7 @@ function makeConnector() {
   const firewallRuleSnapshots = new Map();
   const scheduledTaskSnapshots = new Map();
   const windowsUpdateStates = new Map();
+  let updateCompliance = { pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null };
   let localGroupMemberPresent = false;
   let localUserEnabled = true;
   let rdpEnabled = true;
@@ -247,6 +248,7 @@ function makeConnector() {
       windowsUpdateStates.clear();
       for (const entry of entries) windowsUpdateStates.set(entry.kb.toUpperCase(), { ...entry, kb: entry.kb.toUpperCase() });
     },
+    setWindowsUpdateCompliance(value) { updateCompliance = structuredClone(value); },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
@@ -544,6 +546,24 @@ function makeConnector() {
       }
       return { installed: kbArticleIds, rebootRequired: true };
     },
+    async getWindowsUpdateCompliance() {
+      calls.push(["getWindowsUpdateCompliance"]);
+      return structuredClone(updateCompliance);
+    },
+    async installWindowsUpdatesByCategory(_server, _credentials, input) {
+      calls.push(["installWindowsUpdatesByCategory", input.category, input.maxUpdates]);
+      const categoryIds = {
+        security: "0fa1201d-4330-4fa8-8ae9-b877473b6441",
+        critical: "e6cf1350-c01b-414d-a61f-263d14d133b4",
+        definition: "e0789628-ce08-4437-be74-2495b842f43b",
+      };
+      const categoryId = categoryIds[input.category];
+      const matching = updateCompliance.pending.filter((update) => update.categoryIds.includes(categoryId));
+      if (matching.length === 0) throw new Error("No hay actualizaciones pendientes para la categoría indicada");
+      const selected = matching.slice(0, input.maxUpdates);
+      updateCompliance.pending = updateCompliance.pending.filter((update) => !selected.includes(update));
+      return { installed: selected.map((update) => update.kb ?? update.title), rebootRequired: true };
+    },
     async getScheduledPowerAction() {
       calls.push(["getScheduledPowerAction"]);
       return { scheduled: powerAction !== null, action: powerAction, scheduledAt: powerScheduledAt };
@@ -683,7 +703,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 33);
+    assert.equal(catalog.json.operations.length, 34);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1290,6 +1310,68 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.update.install", serverId: windowsServer.id, params: { kbArticleIds: ["KB5031111", "KB5032222"] } },
     });
     assert.equal(mixedUpdates.status, 400);
+
+    const securityCategoryId = "0fa1201d-4330-4fa8-8ae9-b877473b6441";
+    const definitionCategoryId = "e0789628-ce08-4437-be74-2495b842f43b";
+    connector.setWindowsUpdateCompliance({
+      supported: true,
+      rebootRequired: false,
+      truncated: false,
+      lastSearchAt: "2026-12-27T10:00:00.000Z",
+      history: [{ title: "Actualización anterior", date: "2026-12-20T10:00:00.000Z", operation: "1", resultCode: "2", kb: "KB5030000" }],
+      pending: [
+        { kb: "KB5031111", title: "Seguridad 1", categories: ["Security Updates"], categoryIds: [securityCategoryId], severity: "Critical", severityKey: "critical", requiresReboot: true, isDownloaded: false, eulaAccepted: true, sizeBytes: 1000 },
+        { kb: "KB5032222", title: "Seguridad 2", categories: ["Security Updates"], categoryIds: [securityCategoryId], severity: "Important", severityKey: "important", requiresReboot: true, isDownloaded: true, eulaAccepted: true, sizeBytes: 2000 },
+        { kb: "KB5033333", title: "Definiciones", categories: ["Definition Updates"], categoryIds: [definitionCategoryId], severity: null, severityKey: "unspecified", requiresReboot: false, isDownloaded: false, eulaAccepted: true, sizeBytes: 500 },
+      ],
+    });
+    const invalidUpdateCategory = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "drivers" } },
+    });
+    assert.equal(invalidUpdateCategory.status, 400);
+    const invalidUpdateMax = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "security", maxUpdates: 21 } },
+    });
+    assert.equal(invalidUpdateMax.status, 400);
+    const tooManyCategoryUpdates = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "security", maxUpdates: 1 } },
+    });
+    assert.equal(tooManyCategoryUpdates.status, 400);
+    assert.match(tooManyCategoryUpdates.json.error, /Hay 2 actualizaciones pendientes/);
+    const installSecurityUpdates = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "security" } },
+    });
+    assert.equal(installSecurityUpdates.status, 201);
+    assert.equal(JSON.parse(installSecurityUpdates.json.operation.planJson).before, "pending");
+    assert.equal(JSON.parse(installSecurityUpdates.json.operation.planJson).requested, "installed");
+    await app.locals.infrastructure.approveOperation(admin2, installSecurityUpdates.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const securityUpdatesApproved = await app.locals.infrastructure.getOperation(admin2, installSecurityUpdates.json.operation.id);
+    assert.equal(securityUpdatesApproved.status, "succeeded");
+    const securityResult = JSON.parse(securityUpdatesApproved.result);
+    assert.equal(securityResult.observed, "installed");
+    assert.equal(securityResult.category, "security");
+    assert.ok(connector.calls.some((call) => call[0] === "installWindowsUpdatesByCategory" && call[1] === "security" && call[2] === 10));
+    const noSecurityUpdates = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "security" } },
+    });
+    assert.equal(noSecurityUpdates.status, 400);
+    assert.match(noSecurityUpdates.json.error, /No hay actualizaciones pendientes/);
+    const installDefinitionUpdates = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "definition", maxUpdates: 5 } },
+    });
+    assert.equal(installDefinitionUpdates.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, installDefinitionUpdates.json.operation.id);
+    while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
+    const definitionUpdatesApproved = await app.locals.infrastructure.getOperation(admin2, installDefinitionUpdates.json.operation.id);
+    assert.equal(definitionUpdatesApproved.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "installWindowsUpdatesByCategory" && call[1] === "definition" && call[2] === 5));
 
     const retryNonFailed = await request(`/api/operations/${firewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
     assert.equal(retryNonFailed.status, 400);
@@ -2443,6 +2525,63 @@ test("WinRM: estado e instalación de actualizaciones Windows valida KB y normal
   await assert.rejects(() => connector.getWindowsUpdateStatus(serverRecord, credentials, ["KB5031234", "kb5031234"]), /No repitas/);
   await assert.rejects(() => connector.installWindowsUpdates(serverRecord, credentials, []), /entre 1 y 10/);
   assert.deepEqual(modes.map((entry) => entry.mode), ["windowsUpdateStatus", "installWindowsUpdates"]);
+});
+
+test("WinRM: cumplimiento de actualizaciones y instalación por categoría normalizan y validan", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsUpdateCompliance") {
+      return {
+        supported: true,
+        pending: [{
+          kb: "kb5031234",
+          title: "Actualización de seguridad",
+          categories: ["Security Updates"],
+          categoryIds: ["0fa1201d-4330-4fa8-8ae9-b877473b6441"],
+          severity: "Critical",
+          severityKey: "Critical",
+          requiresReboot: "True",
+          isDownloaded: false,
+          eulaAccepted: true,
+          sizeBytes: "2048",
+        }],
+        history: [{ title: "Instalada", date: "2026-12-20T10:00:00.000Z", operation: "1", resultCode: "2", kb: "kb5030000" }],
+        rebootRequired: "True",
+        truncated: false,
+        lastSearchAt: "2026-12-27T10:00:00.000Z",
+      };
+    }
+    if (mode === "installWindowsUpdatesByCategory") return { installed: ["KB5031234"], rebootRequired: true };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const compliance = await connector.getWindowsUpdateCompliance(serverRecord, credentials);
+  assert.equal(compliance.supported, true);
+  assert.equal(compliance.rebootRequired, true);
+  assert.equal(compliance.truncated, false);
+  assert.equal(compliance.lastSearchAt, "2026-12-27T10:00:00.000Z");
+  assert.deepEqual(compliance.pending, [{
+    kb: "kb5031234",
+    title: "Actualización de seguridad",
+    categories: ["Security Updates"],
+    categoryIds: ["0fa1201d-4330-4fa8-8ae9-b877473b6441"],
+    severity: "Critical",
+    severityKey: "critical",
+    requiresReboot: true,
+    isDownloaded: false,
+    eulaAccepted: true,
+    sizeBytes: 2048,
+  }]);
+  assert.deepEqual(compliance.history, [{ title: "Instalada", date: "2026-12-20T10:00:00.000Z", operation: "1", resultCode: "2", kb: "kb5030000" }]);
+  const installed = await connector.installWindowsUpdatesByCategory(serverRecord, credentials, { category: "security", maxUpdates: 5 });
+  assert.deepEqual(installed, { installed: ["KB5031234"], rebootRequired: true });
+  await assert.rejects(() => connector.installWindowsUpdatesByCategory(serverRecord, credentials, { category: "drivers", maxUpdates: 5 }), /categoría/);
+  await assert.rejects(() => connector.installWindowsUpdatesByCategory(serverRecord, credentials, { category: "security", maxUpdates: 21 }), /entre 1 y 20/);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsUpdateCompliance", "installWindowsUpdatesByCategory"]);
+  assert.deepEqual(modes[1].extra, { category: "security", maxUpdates: 5 });
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

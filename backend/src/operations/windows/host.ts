@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { WindowsUpdateCategoryKey } from "../../interfaces/server-connector.js";
 import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
@@ -23,6 +24,18 @@ const windowsUpdateInstallSchema = z.object({
     .max(10, "No se pueden instalar más de 10 actualizaciones a la vez.")
     .refine((values) => new Set(values.map((value) => value.toUpperCase())).size === values.length, "No repitas identificadores KB."),
 }).strict();
+const windowsUpdateInstallByCategorySchema = z.object({
+  category: z.enum(["security", "critical", "definition"], { message: "La categoría debe ser security, critical o definition." }),
+  maxUpdates: z.number().int("El máximo de actualizaciones debe ser un entero.")
+    .min(1, "El máximo de actualizaciones debe estar entre 1 y 20.")
+    .max(20, "El máximo de actualizaciones debe estar entre 1 y 20.")
+    .default(10),
+}).strict();
+const windowsUpdateCategoryIds: Record<WindowsUpdateCategoryKey, string> = {
+  security: "0fa1201d-4330-4fa8-8ae9-b877473b6441",
+  critical: "e6cf1350-c01b-414d-a61f-263d14d133b4",
+  definition: "e0789628-ce08-4437-be74-2495b842f43b",
+};
 
 function normalizeKbArticleIds(params: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -115,6 +128,61 @@ export const windowsHostOperations = [
     resultExtras(state) {
       if (state.snapshot && typeof state.snapshot === "object" && "updates" in state.snapshot) {
         return { updates: (state.snapshot as { updates?: unknown }).updates };
+      }
+      return {};
+    },
+  }),
+  defineOperation({
+    id: "windows.update.install_by_category",
+    version: 1,
+    title: "Instalar actualizaciones Windows por categoría",
+    description: "Selecciona actualizaciones pendientes de Windows Update/WSUS por categoría canónica (security, critical o definition), las descarga e instala con Windows Update Agent y verifica que no queden pendientes en esa categoría. Exige que todas las pendientes quepan en maxUpdates. Puede requerir reinicio y no es reversible. Requiere aprobación crítica.",
+    os: "windows",
+    connector: "winrm",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 900_000,
+    maxAttempts: 1,
+    supportsRollback: false,
+    schema: windowsUpdateInstallByCategorySchema,
+    summarize: (params: { category: string; maxUpdates: number }) => `Instalar actualizaciones de categoría "${params.category}" (máximo ${params.maxUpdates})`,
+    connectorCapability: "windows.update",
+    async readState({ connector, server, credentials, params }) {
+      const category = String(params.category) as WindowsUpdateCategoryKey;
+      const compliance = await connector.getWindowsUpdateCompliance(server, credentials);
+      const categoryId = windowsUpdateCategoryIds[category];
+      const matched = compliance.pending.filter((update) => update.categoryIds.some((id) => id.toLowerCase() === categoryId));
+      return {
+        value: matched.length === 0 ? "installed" : "pending",
+        target: `windows_update_category:${category}`,
+        snapshot: { category, matched },
+      };
+    },
+    requestedValue: () => "installed",
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { matched?: unknown[] } | undefined;
+      const matchedCount = snapshot?.matched?.length ?? 0;
+      if (state.value !== "pending" || matchedCount === 0) {
+        failPrecondition("No hay actualizaciones pendientes para la categoría indicada");
+      }
+      const maxUpdates = Number(params.maxUpdates);
+      if (matchedCount > maxUpdates) {
+        failPrecondition(`Hay ${matchedCount} actualizaciones pendientes en la categoría; aumenta maxUpdates hasta ${matchedCount} (máximo 20) o instala por lotes`);
+      }
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      if (options.revert) return;
+      await connector.installWindowsUpdatesByCategory(server, credentials, {
+        category: String(params.category) as WindowsUpdateCategoryKey,
+        maxUpdates: Number(params.maxUpdates),
+      });
+    },
+    resultExtras(state) {
+      if (state.snapshot && typeof state.snapshot === "object" && "category" in state.snapshot) {
+        return { category: (state.snapshot as { category?: unknown }).category };
       }
       return {};
     },

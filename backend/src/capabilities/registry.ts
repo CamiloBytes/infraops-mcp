@@ -466,6 +466,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsLocalUsers(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_update_compliance",
+    description: "Consulta cumplimiento de Windows Update: hasta 100 actualizaciones pendientes con KB, título, categorías, severidad, requisito de reinicio y tamaño; hasta 20 entradas recientes del historial; indica truncated, rebootRequired y última búsqueda. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el cumplimiento de Windows Update",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsUpdateCompliance(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",
