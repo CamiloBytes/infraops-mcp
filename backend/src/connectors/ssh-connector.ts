@@ -40,6 +40,11 @@ import type {
   ServerDiagnosticsConnector,
   ServerFilesConnector,
   ServerInventoryConnector,
+  ServerOperationConnector,
+  SysctlValueState,
+  SystemdUnitAction,
+  SystemdUnitActiveState,
+  SystemdUnitEnabledState,
   ServerTerminalConnector,
   SetPermissionsRequest,
   SharedFolderInfo,
@@ -355,7 +360,9 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector {
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, ServerOperationConnector {
+  constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
+
   openTerminal(server: ServerRecord, credentials: ServerCredentials, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
     return new Promise((resolve, reject) => {
       const client = new Client();
@@ -444,6 +451,57 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new Error("Nombre de servicio no válido");
     await runSsh(server, credentials, `sudo -n systemctl ${action} -- ${serviceName}`);
     return `${action} solicitado para ${serviceName}`;
+  }
+
+  private validateSysctlKey(key: string): void {
+    if (!/^[a-z0-9_.-]{1,80}$/.test(key)) throw new Error("Clave sysctl no válida");
+  }
+
+  async getSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string): Promise<SysctlValueState> {
+    this.validateSysctlKey(key);
+    const raw = await this.execute(server, credentials, `sysctl -n ${shellQuote(key)}`);
+    const value = raw.trim().split(/\s+/)[0] ?? "";
+    if (!/^\d+$/.test(value)) throw new Error("Valor sysctl remoto no válido");
+    return { key, value };
+  }
+
+  async setSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState> {
+    this.validateSysctlKey(key);
+    if (!/^\d{1,10}$/.test(value)) throw new Error("Valor sysctl no válido");
+    await this.execute(server, credentials, `sudo -n sysctl -w ${shellQuote(`${key}=${value}`)}`);
+    return this.getSysctlValue(server, credentials, key);
+  }
+
+  private validateSystemdUnit(unitName: string): void {
+    if (!/^[A-Za-z0-9_.@:-]{1,120}\.service$/.test(unitName)) throw new Error("Unidad systemd no válida");
+  }
+
+  async getSystemdUnitEnabledState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitEnabledState> {
+    this.validateSystemdUnit(unitName);
+    const raw = await this.execute(server, credentials, `systemctl is-enabled ${shellQuote(unitName)} 2>/dev/null || true`);
+    const state = raw.trim().split(/\r?\n/)[0]?.trim() || "unknown";
+    return { unitName, state, enabled: state === "enabled" || state === "enabled-runtime" };
+  }
+
+  async setSystemdUnitEnabled(server: ServerRecord, credentials: ServerCredentials, unitName: string, enabled: boolean): Promise<SystemdUnitEnabledState> {
+    this.validateSystemdUnit(unitName);
+    const action = enabled ? "enable" : "disable";
+    await this.execute(server, credentials, `sudo -n systemctl ${action} ${shellQuote(unitName)}`);
+    return this.getSystemdUnitEnabledState(server, credentials, unitName);
+  }
+
+  async getSystemdUnitActiveState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitActiveState> {
+    this.validateSystemdUnit(unitName);
+    const raw = await this.execute(server, credentials, `systemctl is-active ${shellQuote(unitName)} 2>/dev/null || true`);
+    const state = raw.trim().split(/\r?\n/)[0]?.trim() || "unknown";
+    return { unitName, state, active: state === "active" };
+  }
+
+  async setSystemdUnitActive(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState> {
+    this.validateSystemdUnit(unitName);
+    if (!["start", "stop", "restart", "reload"].includes(action)) throw new Error("Acción systemd no válida");
+    await this.execute(server, credentials, `sudo -n systemctl ${action} ${shellQuote(unitName)}`);
+    return this.getSystemdUnitActiveState(server, credentials, unitName);
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {

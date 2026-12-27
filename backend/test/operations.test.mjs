@@ -18,6 +18,7 @@ Object.assign(process.env, {
 const { createApp } = await import("../dist/app.js");
 const { encryptSecret } = await import("../dist/crypto.js");
 const { WinRmConnector } = await import("../dist/connectors/winrm-connector.js");
+const { SshConnector } = await import("../dist/connectors/ssh-connector.js");
 
 const password = "password123";
 const passwordHash = await bcrypt.hash(password, 4);
@@ -132,10 +133,17 @@ const repository = {
 function makeConnector() {
   const calls = [];
   let failNextFirewallSet = false;
+  let failNextSystemdSet = false;
+  let failNextSystemdActiveSet = false;
   let firewallEnabled = true;
+  let sysctlValue = "60";
+  let systemdState = "enabled";
+  let systemdActive = true;
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
+    failNextSystemdSet(value) { failNextSystemdSet = value; },
+    failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
     async checkConnection() {},
     async health() { return {}; },
     async listServices() { return []; },
@@ -160,6 +168,42 @@ function makeConnector() {
     async setScheduledTaskEnabled(_server, _credentials, taskName, taskPath, enabled) {
       calls.push(["setScheduledTaskEnabled", taskName, taskPath, enabled]);
       return { taskName, taskPath, state: enabled ? "Ready" : "Disabled", enabled };
+    },
+    async getSysctlValue(_server, _credentials, key) {
+      calls.push(["getSysctlValue", key]);
+      return { key, value: sysctlValue };
+    },
+    async setSysctlValue(_server, _credentials, key, value) {
+      calls.push(["setSysctlValue", key, value]);
+      sysctlValue = value;
+      return { key, value };
+    },
+    async getSystemdUnitEnabledState(_server, _credentials, unitName) {
+      calls.push(["getSystemdUnitEnabledState", unitName]);
+      return { unitName, state: systemdState, enabled: systemdState === "enabled" };
+    },
+    async setSystemdUnitEnabled(_server, _credentials, unitName, enabled) {
+      calls.push(["setSystemdUnitEnabled", unitName, enabled]);
+      if (failNextSystemdSet) {
+        failNextSystemdSet = false;
+        throw new Error("fallo systemd de prueba");
+      }
+      systemdState = enabled ? "enabled" : "disabled";
+      return { unitName, state: systemdState, enabled };
+    },
+    async getSystemdUnitActiveState(_server, _credentials, unitName) {
+      calls.push(["getSystemdUnitActiveState", unitName]);
+      return { unitName, state: systemdActive ? "active" : "inactive", active: systemdActive };
+    },
+    async setSystemdUnitActive(_server, _credentials, unitName, action) {
+      calls.push(["setSystemdUnitActive", unitName, action]);
+      if (failNextSystemdActiveSet) {
+        failNextSystemdActiveSet = false;
+        throw new Error("fallo systemd active de prueba");
+      }
+      if (action === "stop") systemdActive = false;
+      if (action === "start") systemdActive = true;
+      return { unitName, state: systemdActive ? "active" : "inactive", active: systemdActive };
     },
   };
 }
@@ -200,8 +244,11 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 2);
+    assert.equal(catalog.json.operations.length, 5);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sysctl.set" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_enabled" && entry.connector === "ssh"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
 
     const invalid = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -245,6 +292,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       target: "firewall:Mi Regla",
       before: true,
       requested: false,
+      observed: false,
       enabled: false,
       verified: true,
     });
@@ -276,6 +324,101 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedPayload.requested, true);
     assert.equal(connector.calls.filter((call) => call[0] === "setFirewallRuleEnabled" && call[2] === false).length, 2);
     assert.ok(audits.some((event) => event.eventType === "operation.failed"));
+
+    const invalidSysctl = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
+    });
+    assert.equal(invalidSysctl.status, 400);
+    const outOfRangeSysctl = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "vm.swappiness", value: "101" } },
+    });
+    assert.equal(outOfRangeSysctl.status, 400);
+    const invalidUnit = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.systemd.unit.set_enabled", serverId: linuxServer.id, params: { unitName: "nginx", enabled: false } },
+    });
+    assert.equal(invalidUnit.status, 400);
+    const linuxOnWindows = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sysctl.set", serverId: windowsServer.id, params: { key: "vm.swappiness", value: "10" } },
+    });
+    assert.equal(linuxOnWindows.status, 400);
+
+    const sysctlRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "vm.swappiness", value: "10" } },
+    });
+    assert.equal(sysctlRequest.status, 201);
+    assert.equal(JSON.parse(sysctlRequest.json.operation.planJson).before, "60");
+    assert.equal(JSON.parse(sysctlRequest.json.operation.planJson).requested, "10");
+    const sysctlApproved = await request(`/api/operations/${sysctlRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(sysctlApproved.status, 200);
+    assert.equal(sysctlApproved.json.operation.status, "succeeded");
+    assert.deepEqual(JSON.parse(sysctlApproved.json.operation.result), {
+      operationId: "linux.sysctl.set",
+      target: "sysctl:vm.swappiness",
+      before: "60",
+      requested: "10",
+      observed: "10",
+      verified: true,
+    });
+
+    const systemdRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.systemd.unit.set_enabled", serverId: linuxServer.id, params: { unitName: "nginx.service", enabled: false } },
+    });
+    assert.equal(systemdRequest.status, 201);
+    assert.equal(JSON.parse(systemdRequest.json.operation.planJson).before, true);
+    const systemdApproved = await request(`/api/operations/${systemdRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(systemdApproved.status, 200);
+    assert.equal(systemdApproved.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(systemdApproved.json.operation.result).enabled, false);
+    assert.ok(connector.calls.some((call) => call[0] === "setSystemdUnitEnabled" && call[1] === "nginx.service" && call[2] === false));
+
+    connector.failNextSystemdSet(true);
+    const failingSystemd = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.systemd.unit.set_enabled", serverId: linuxServer.id, params: { unitName: "nginx.service", enabled: true } },
+    });
+    const failedSystemd = await request(`/api/operations/${failingSystemd.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(failedSystemd.status, 200);
+    assert.equal(failedSystemd.json.operation.status, "failed");
+    const failedSystemdPayload = JSON.parse(failedSystemd.json.operation.result);
+    assert.equal(failedSystemdPayload.rollback, "succeeded");
+    assert.equal(failedSystemdPayload.before, false);
+    assert.equal(failedSystemdPayload.requested, true);
+    assert.equal(connector.calls.filter((call) => call[0] === "setSystemdUnitEnabled" && call[1] === "nginx.service" && call[2] === false).length, 2);
+
+    const invalidAction = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.systemd.unit.set_active", serverId: linuxServer.id, params: { unitName: "nginx.service", action: "mask" } },
+    });
+    assert.equal(invalidAction.status, 400);
+    const restartRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.systemd.unit.set_active", serverId: linuxServer.id, params: { unitName: "nginx.service", action: "restart" } },
+    });
+    assert.equal(restartRequest.status, 201);
+    const restartPlan = JSON.parse(restartRequest.json.operation.planJson);
+    assert.equal(restartPlan.before, true);
+    assert.equal(restartPlan.requested, true);
+    const restartApproved = await request(`/api/operations/${restartRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(restartApproved.status, 200);
+    assert.equal(restartApproved.json.operation.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setSystemdUnitActive" && call[1] === "nginx.service" && call[2] === "restart"));
+
+    connector.failNextSystemdActiveSet(true);
+    const failingRestart = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.systemd.unit.set_active", serverId: linuxServer.id, params: { unitName: "nginx.service", action: "restart" } },
+    });
+    const failedRestart = await request(`/api/operations/${failingRestart.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(failedRestart.status, 200);
+    assert.equal(failedRestart.json.operation.status, "failed");
+    assert.equal(JSON.parse(failedRestart.json.operation.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setSystemdUnitActive" && call[1] === "nginx.service" && call[2] === "start"));
   } finally {
     server.close();
     await once(server, "close");
@@ -307,4 +450,47 @@ test("WinRM: operaciones de firewall y tarea programada normalizan respuestas y 
   assert.deepEqual(modes.map((entry) => entry.mode), ["firewallRuleState", "setFirewallRule", "scheduledTaskState", "setScheduledTask"]);
   await assert.rejects(() => connector.getFirewallRuleState(serverRecord, credentials, "Regla*"), /no es válido/);
   await assert.rejects(() => connector.getScheduledTaskState(serverRecord, credentials, "Tarea", "no-absoluta"), /no es válida/);
+});
+
+test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {
+  const commands = [];
+  let unitEnabled = true;
+  let unitActive = true;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("sysctl -n ")) return "60\n";
+    if (command.startsWith("sudo -n sysctl -w ")) return "";
+    if (command.startsWith("systemctl is-enabled ")) return `${unitEnabled ? "enabled" : "disabled"}\n`;
+    if (command.startsWith("sudo -n systemctl disable ")) { unitEnabled = false; return ""; }
+    if (command.startsWith("sudo -n systemctl enable ")) { unitEnabled = true; return ""; }
+    if (command.startsWith("systemctl is-active ")) return `${unitActive ? "active" : "inactive"}\n`;
+    if (command.startsWith("sudo -n systemctl stop ")) { unitActive = false; return ""; }
+    if (command.startsWith("sudo -n systemctl start ") || command.startsWith("sudo -n systemctl restart ") || command.startsWith("sudo -n systemctl reload ")) { unitActive = true; return ""; }
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const initial = await connector.getSysctlValue(serverRecord, credentials, "vm.swappiness");
+  assert.deepEqual(initial, { key: "vm.swappiness", value: "60" });
+  const changed = await connector.setSysctlValue(serverRecord, credentials, "vm.swappiness", "10");
+  assert.equal(changed.value, "60");
+  const disabled = await connector.setSystemdUnitEnabled(serverRecord, credentials, "nginx.service", false);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.state, "disabled");
+  const enabled = await connector.setSystemdUnitEnabled(serverRecord, credentials, "nginx.service", true);
+  assert.equal(enabled.enabled, true);
+  const stopped = await connector.setSystemdUnitActive(serverRecord, credentials, "nginx.service", "stop");
+  assert.equal(stopped.active, false);
+  const restarted = await connector.setSystemdUnitActive(serverRecord, credentials, "nginx.service", "restart");
+  assert.equal(restarted.active, true);
+  assert.ok(commands.some((command) => command.includes("sysctl -w") && command.includes("vm.swappiness=10")));
+  assert.ok(commands.some((command) => command.includes("systemctl disable") && command.includes("nginx.service")));
+  assert.ok(commands.some((command) => command.includes("systemctl enable") && command.includes("nginx.service")));
+  assert.ok(commands.some((command) => command.includes("systemctl stop") && command.includes("nginx.service")));
+  assert.ok(commands.some((command) => command.includes("systemctl restart") && command.includes("nginx.service")));
+  await assert.rejects(() => connector.getSysctlValue(serverRecord, credentials, "vm.swappiness; rm -rf /"), /no válida/);
+  await assert.rejects(() => connector.setSysctlValue(serverRecord, credentials, "vm.swappiness", "10; reboot"), /no válido/);
+  await assert.rejects(() => connector.setSystemdUnitEnabled(serverRecord, credentials, "../nginx.service", true), /no válida/);
+  await assert.rejects(() => connector.setSystemdUnitActive(serverRecord, credentials, "nginx.service", "mask"), /no válida/);
 });

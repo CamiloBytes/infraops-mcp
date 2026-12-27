@@ -1199,42 +1199,101 @@ export class InfrastructureService {
     return operation;
   }
 
-  private operationConnector(server: ServerRecord): ServerOperationConnector {
-    if (server.connector !== "winrm" || !this.connectors.winrm) throw new ConnectorError("La operación no está disponible para este servidor");
-    const connector = this.connectors.winrm as unknown as Partial<ServerOperationConnector>;
-    if (
-      typeof connector.getFirewallRuleState !== "function"
-      || typeof connector.setFirewallRuleEnabled !== "function"
-      || typeof connector.getScheduledTaskState !== "function"
-      || typeof connector.setScheduledTaskEnabled !== "function"
-    ) {
-      throw new ConnectorError("El conector no admite operaciones controladas");
+  private operationConnector(server: ServerRecord, operationId: OperationId): ServerOperationConnector {
+    if (!this.connectors[server.connector]) throw new ConnectorError("La operación no está disponible para este servidor");
+    const connector = this.connectors[server.connector] as unknown as Partial<ServerOperationConnector>;
+    let supported = false;
+    if (operationId === "windows.firewall.rule.set_enabled") {
+      supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
+    } else if (operationId === "windows.scheduled_task.set_enabled") {
+      supported = typeof connector.getScheduledTaskState === "function" && typeof connector.setScheduledTaskEnabled === "function";
+    } else if (operationId === "linux.sysctl.set") {
+      supported = typeof connector.getSysctlValue === "function" && typeof connector.setSysctlValue === "function";
+    } else if (operationId === "linux.systemd.unit.set_enabled") {
+      supported = typeof connector.getSystemdUnitEnabledState === "function" && typeof connector.setSystemdUnitEnabled === "function";
+    } else if (operationId === "linux.systemd.unit.set_active") {
+      supported = typeof connector.getSystemdUnitActiveState === "function" && typeof connector.setSystemdUnitActive === "function";
     }
+    if (!supported) throw new ConnectorError("El conector no admite operaciones controladas");
     return connector as ServerOperationConnector;
+  }
+
+  private operationRequestedValue(operationId: OperationId, params: Record<string, unknown>): string | boolean {
+    if (operationId === "linux.sysctl.set") return String(params.value);
+    if (operationId === "linux.systemd.unit.set_active") return String(params.action) !== "stop";
+    return Boolean(params.enabled);
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
     if (operationId === "windows.firewall.rule.set_enabled") {
       const ruleName = String(params.ruleName);
+      if (typeof connector.getFirewallRuleState !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
       const state = await connector.getFirewallRuleState(server, credentials, ruleName);
-      return { enabled: state.enabled, target: `firewall:${ruleName}` };
+      return { value: state.enabled as string | boolean, target: `firewall:${ruleName}` };
     }
     if (operationId === "windows.scheduled_task.set_enabled") {
       const taskName = String(params.taskName);
       const taskPath = String(params.taskPath);
+      if (typeof connector.getScheduledTaskState !== "function") throw new ConnectorError("El conector no admite tareas programadas de Windows");
       const state = await connector.getScheduledTaskState(server, credentials, taskName, taskPath);
-      return { enabled: state.enabled, target: `scheduled_task:${taskPath}${taskName}` };
+      return { value: state.enabled as string | boolean, target: `scheduled_task:${taskPath}${taskName}` };
+    }
+    if (operationId === "linux.sysctl.set") {
+      const key = String(params.key);
+      if (typeof connector.getSysctlValue !== "function") throw new ConnectorError("El conector no admite sysctl");
+      const state = await connector.getSysctlValue(server, credentials, key);
+      return { value: state.value, target: `sysctl:${key}` };
+    }
+    if (operationId === "linux.systemd.unit.set_enabled") {
+      const unitName = String(params.unitName);
+      if (typeof connector.getSystemdUnitEnabledState !== "function") throw new ConnectorError("El conector no admite systemd");
+      const state = await connector.getSystemdUnitEnabledState(server, credentials, unitName);
+      if (!["enabled", "disabled"].includes(state.state)) {
+        throw new Error(`La unidad ${unitName} está en estado ${state.state} y no se puede activar/desactivar de forma reversible`);
+      }
+      return { value: state.enabled as string | boolean, target: `systemd:${unitName}` };
+    }
+    if (operationId === "linux.systemd.unit.set_active") {
+      const unitName = String(params.unitName);
+      if (typeof connector.getSystemdUnitActiveState !== "function") throw new ConnectorError("El conector no admite systemd");
+      const state = await connector.getSystemdUnitActiveState(server, credentials, unitName);
+      if (!["active", "inactive"].includes(state.state)) {
+        throw new Error(`La unidad ${unitName} está en estado ${state.state} y no se puede operar de forma reversible`);
+      }
+      if (params.action === "reload" && !state.active) {
+        throw new Error(`No se puede recargar la unidad ${unitName} porque no está activa`);
+      }
+      return { value: state.active as string | boolean, target: `systemd:${unitName}` };
     }
     throw new ConnectorError("Operación no soportada");
   }
 
-  private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, enabled: boolean) {
+  private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
     if (operationId === "windows.firewall.rule.set_enabled") {
-      await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), enabled);
+      if (typeof connector.setFirewallRuleEnabled !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
+      await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), value === true);
       return;
     }
     if (operationId === "windows.scheduled_task.set_enabled") {
-      await connector.setScheduledTaskEnabled(server, credentials, String(params.taskName), String(params.taskPath), enabled);
+      if (typeof connector.setScheduledTaskEnabled !== "function") throw new ConnectorError("El conector no admite tareas programadas de Windows");
+      await connector.setScheduledTaskEnabled(server, credentials, String(params.taskName), String(params.taskPath), value === true);
+      return;
+    }
+    if (operationId === "linux.sysctl.set") {
+      if (typeof connector.setSysctlValue !== "function") throw new ConnectorError("El conector no admite sysctl");
+      await connector.setSysctlValue(server, credentials, String(params.key), String(value));
+      return;
+    }
+    if (operationId === "linux.systemd.unit.set_enabled") {
+      if (typeof connector.setSystemdUnitEnabled !== "function") throw new ConnectorError("El conector no admite systemd");
+      await connector.setSystemdUnitEnabled(server, credentials, String(params.unitName), value === true);
+      return;
+    }
+    if (operationId === "linux.systemd.unit.set_active") {
+      if (typeof connector.setSystemdUnitActive !== "function") throw new ConnectorError("El conector no admite systemd");
+      const action = revert ? (value === true ? "start" : "stop") : String(params.action);
+      if (action !== "start" && action !== "stop" && action !== "restart" && action !== "reload") throw new ConnectorError("Acción systemd no válida");
+      await connector.setSystemdUnitActive(server, credentials, String(params.unitName), action);
       return;
     }
     throw new ConnectorError("Operación no soportada");
@@ -1251,9 +1310,9 @@ export class InfrastructureService {
     const parsed = definition.schema.safeParse(input.params ?? {});
     if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Parámetros de operación no válidos");
     const params = parsed.data as Record<string, unknown>;
-    const connector = this.operationConnector(server);
+    const connector = this.operationConnector(server, definition.id);
     const credentials = this.credentials(server.credentialCiphertext);
-    let state: { enabled: boolean; target: string };
+    let state: { value: string | boolean; target: string };
     try {
       state = await this.readOperationState(connector, server, credentials, definition.id, params);
     } catch (error) {
@@ -1261,15 +1320,15 @@ export class InfrastructureService {
       console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
       throw new ConnectorError("No se pudo preparar la operación en el servidor");
     }
-    const requestedEnabled = Boolean(params.enabled);
+    const requestedValue = this.operationRequestedValue(definition.id, params);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
     const plan = {
       operationId: definition.id,
       version: definition.version,
       summary,
       target: state.target,
-      before: state.enabled,
-      requested: requestedEnabled,
+      before: state.value,
+      requested: requestedValue,
     };
     const pending = await this.repository.createOperation({
       operationId: definition.id,
@@ -1336,7 +1395,7 @@ export class InfrastructureService {
     let connector: ServerOperationConnector;
     let credentials: ServerCredentials;
     try {
-      connector = this.operationConnector(server);
+      connector = this.operationConnector(server, definition.id);
       credentials = this.credentials(server.credentialCiphertext);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -1356,26 +1415,28 @@ export class InfrastructureService {
       return;
     }
     const params = parsed.data as Record<string, unknown>;
-    const requestedEnabled = Boolean(params.enabled);
-    let previousEnabled: boolean | undefined;
+    const requestedValue = this.operationRequestedValue(definition.id, params);
+    let previousValue: string | boolean | undefined;
     let target = "";
     let rollback: "not_needed" | "succeeded" | "failed" = "not_needed";
     try {
       const before = await this.readOperationState(connector, server, credentials, definition.id, params);
-      previousEnabled = before.enabled;
+      previousValue = before.value;
       target = before.target;
-      await this.applyOperationState(connector, server, credentials, definition.id, params, requestedEnabled);
+      await this.applyOperationState(connector, server, credentials, definition.id, params, requestedValue);
       const after = await this.readOperationState(connector, server, credentials, definition.id, params);
       target = after.target;
-      if (after.enabled !== requestedEnabled) throw new Error("La verificación posterior no coincide con el estado solicitado");
-      await this.repository.finishOperation(operation.id, "succeeded", JSON.stringify({
+      if (after.value !== requestedValue) throw new Error("La verificación posterior no coincide con el estado solicitado");
+      const result = {
         operationId: definition.id,
         target,
-        before: previousEnabled,
-        requested: requestedEnabled,
-        enabled: after.enabled,
+        before: previousValue,
+        requested: requestedValue,
+        observed: after.value,
         verified: true,
-      }));
+        ...(typeof after.value === "boolean" ? { enabled: after.value } : {}),
+      };
+      await this.repository.finishOperation(operation.id, "succeeded", JSON.stringify(result));
       await this.repository.addAudit(operation.approvedBy ?? null, "operation.succeeded", "operation", operation.id, {
         operationId: definition.id,
         serverId: operation.serverId,
@@ -1383,9 +1444,9 @@ export class InfrastructureService {
         verified: true,
       });
     } catch (error) {
-      if (previousEnabled !== undefined && previousEnabled !== requestedEnabled) {
+      if (previousValue !== undefined) {
         try {
-          await this.applyOperationState(connector, server, credentials, definition.id, params, previousEnabled);
+          await this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true);
           rollback = "succeeded";
         } catch {
           rollback = "failed";
@@ -1396,8 +1457,8 @@ export class InfrastructureService {
       await this.repository.finishOperation(operation.id, "failed", JSON.stringify({
         operationId: definition.id,
         target,
-        before: previousEnabled ?? null,
-        requested: requestedEnabled,
+        before: previousValue ?? null,
+        requested: requestedValue,
         error: "No se pudo completar la operación",
         rollback,
       }));

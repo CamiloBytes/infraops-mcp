@@ -43,10 +43,15 @@ Las herramientas que no aparecen en esta tabla (`servers.list`, `services.reques
 | `services.request_action` | Crea una solicitud pendiente para iniciar, detener o reiniciar un servicio. | `actions:request`; otra persona la aprueba en el panel. |
 | `operations.catalog` | Lista operaciones controladas enumeradas con riesgo, aprobación y disponibilidad para el usuario. | `servers:read`; muestra `allowed` según `actions:request`. |
 | `operations.list` | Lista solicitudes de operaciones controladas visibles para la cuenta. | `servers:read`; alcance y filtro por solicitante salvo `actions:approve`. |
-| `operations.request` | Solicita una operación del catálogo con parámetros validados y plan preflight; queda pendiente. | `actions:request`; servidor Windows/WinRM dentro del alcance. |
+| `operations.request` | Solicita una operación del catálogo con parámetros validados y plan preflight; queda pendiente. | `actions:request`; servidor compatible (Windows/WinRM o Linux/SSH) dentro del alcance. |
 | `actions.list` | Lista las solicitudes de servicio visibles para el usuario. | Sin permiso especial; filtra por alcance y por solicitante salvo `actions:approve`. |
 
 Las operaciones controladas también están disponibles por REST autenticado: `GET /api/operations/catalog`, `GET /api/operations`, `POST /api/operations`, `POST /api/operations/:id/approve` y `POST /api/operations/:id/reject`. Cada operación guarda un plan (`before`/`requested`/resumen), exige aprobación de una persona distinta al solicitante, verifica el estado posterior y revierte el estado anterior si la ejecución/verificación falla; audita `operation.requested`, `operation.approved`, `operation.rejected`, `operation.succeeded` y `operation.failed`.
+
+Operaciones incluidas en el catálogo:
+
+- Windows/WinRM: `windows.firewall.rule.set_enabled`, `windows.scheduled_task.set_enabled`.
+- Linux/SSH: `linux.sysctl.set` (allowlist de claves con rangos numéricos validados), `linux.systemd.unit.set_enabled` (enable/disable) y `linux.systemd.unit.set_active` (start/stop/restart/reload). Los comandos SSH son fijos, validan el nombre de la unidad y no aceptan shell libre.
 
 ### Diagnóstico de solo lectura
 

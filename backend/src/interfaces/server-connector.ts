@@ -378,11 +378,36 @@ export interface ScheduledTaskState {
   enabled: boolean;
 }
 
+export interface SysctlValueState {
+  key: string;
+  value: string;
+}
+
+export interface SystemdUnitEnabledState {
+  unitName: string;
+  state: string;
+  enabled: boolean;
+}
+
+export type SystemdUnitAction = "start" | "stop" | "restart" | "reload";
+
+export interface SystemdUnitActiveState {
+  unitName: string;
+  state: string;
+  active: boolean;
+}
+
 export interface ServerOperationConnector {
-  getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
-  setFirewallRuleEnabled(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
-  getScheduledTaskState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
-  setScheduledTaskEnabled(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, enabled: boolean): Promise<ScheduledTaskState>;
+  getFirewallRuleState?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
+  setFirewallRuleEnabled?(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
+  getScheduledTaskState?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  setScheduledTaskEnabled?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, enabled: boolean): Promise<ScheduledTaskState>;
+  getSysctlValue?(server: ServerRecord, credentials: ServerCredentials, key: string): Promise<SysctlValueState>;
+  setSysctlValue?(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState>;
+  getSystemdUnitEnabledState?(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitEnabledState>;
+  setSystemdUnitEnabled?(server: ServerRecord, credentials: ServerCredentials, unitName: string, enabled: boolean): Promise<SystemdUnitEnabledState>;
+  getSystemdUnitActiveState?(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitActiveState>;
+  setSystemdUnitActive?(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState>;
 }
 
 export interface ServerAdminConnector {

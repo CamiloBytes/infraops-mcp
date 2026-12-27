@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 3 / Subplan 03: operaciones controladas Linux (bloque 3A)
+
+### Objetivo
+
+Iniciar el Subplan 03 reutilizando el motor de operaciones controladas del Subplan 02 para cubrir operaciones Linux frecuentes: parámetros `sysctl` en allowlist y ciclo de vida de unidades systemd con verificación y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (única rama del plan maestro).
+- `backend/src/operations/catalog.ts`: nuevas operaciones `linux.sysctl.set`, `linux.systemd.unit.set_enabled` y `linux.systemd.unit.set_active` (esquemas Zod estrictos, allowlist y rangos).
+- `backend/src/interfaces/server-connector.ts`: tipos `SysctlValueState`, `SystemdUnitActiveState`, `SystemdUnitAction` y métodos opcionales de operación en `ServerOperationConnector`.
+- `backend/src/connectors/ssh-connector.ts`: métodos `getSysctlValue`, `setSysctlValue`, `getSystemdUnitEnabledState`, `setSystemdUnitEnabled`, `getSystemdUnitActiveState` y `setSystemdUnitActive` con comandos fijos, validación estricta y ejecutor inyectable para pruebas.
+- `backend/src/services/infrastructure-service.ts`: preflight/ejecución/verificación/rollback para las operaciones Linux; el rollback se intenta siempre que se haya capturado el estado previo, incluidos `restart`/`reload` sobre unidades activas.
+- `backend/test/operations.test.mjs`: pruebas del catálogo ampliado, validaciones Linux, solicitud/aprobación, ejecución, rollback y comandos SSH.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 3 pruebas aprobadas, 0 fallidas.
+- La UI de aprobaciones y la matriz ampliada de distros/laboratorio quedan para siguientes bloques del Subplan 03. Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Corrección de estrategia: una sola rama por plan maestro
 
 ### Objetivo
