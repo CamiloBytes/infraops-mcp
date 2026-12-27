@@ -125,6 +125,16 @@ const repository = {
     }
     return structuredClone(operation);
   },
+  async cancelOperation(id, actor, allowAnyRequester) {
+    const operation = operations.get(id);
+    if (!operation || operation.status !== "pending") return null;
+    if (!allowAnyRequester && operation.requestedBy !== actor.id) return null;
+    if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
+    operation.status = "cancelled";
+    operation.result = "Cancelada";
+    operation.finishedAt = new Date().toISOString();
+    return structuredClone(operation);
+  },
   async finishOperation(id, status, result) {
     const operation = operations.get(id);
     if (!operation || operation.status !== "approved") return;
@@ -401,6 +411,31 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(rejected.status, 200);
     assert.equal(rejected.json.data.rejectOperation.status, "rejected");
     assert.ok(!connector.calls.some((call) => call[0] === "setScheduledTaskEnabled"));
+
+    const cancelRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.service.set_start_mode", serverId: windowsServer.id, params: { serviceName: "Spooler", startupType: "manual" } },
+    });
+    assert.equal(cancelRequest.status, 201);
+    const cancelled = await request(`/api/operations/${cancelRequest.json.operation.id}/cancel`, { method: "POST", cookie: admin1Cookie });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.json.operation.status, "cancelled");
+    assert.equal(cancelled.json.operation.result, "Cancelada");
+    assert.ok(audits.some((event) => event.eventType === "operation.cancelled" && event.targetId === cancelRequest.json.operation.id));
+    const approveCancelled = await request(`/api/operations/${cancelRequest.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(approveCancelled.status, 404);
+    const cancelAgain = await request(`/api/operations/${cancelRequest.json.operation.id}/cancel`, { method: "POST", cookie: admin1Cookie });
+    assert.equal(cancelAgain.status, 400);
+    const cancelByApproverRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Otra Regla", enabled: false } },
+    });
+    const cancellingByApprover = await request("/graphql", {
+      method: "POST", cookie: admin2Cookie,
+      body: { query: "mutation($id: ID!) { cancelOperation(id: $id) { status } }", variables: { id: cancelByApproverRequest.json.operation.id } },
+    });
+    assert.equal(cancellingByApprover.status, 200);
+    assert.equal(cancellingByApprover.json.data.cancelOperation.status, "cancelled");
 
     connector.failNextFirewallSet(true);
     const failing = await request("/api/operations", {

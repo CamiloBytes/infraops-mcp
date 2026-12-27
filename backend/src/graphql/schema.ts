@@ -76,6 +76,7 @@ export const infraTypeDefs = /* GraphQL */ `
     decideFileChange(id: ID!, approve: Boolean!): FileChangeRequest!
     approveOperation(id: ID!): OperationRequest!
     rejectOperation(id: ID!): OperationRequest!
+    cancelOperation(id: ID!): OperationRequest!
     updateUserPolicy(id: ID!, role: Role!, allowedServerIds: [ID!], permissionOverridesJson: String = "{}"): User!
     createApiToken(label: String!): CreatedApiToken!
     revokeApiToken(id: ID!): Boolean!

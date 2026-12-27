@@ -191,7 +191,7 @@ function operationResultLabel(item: OperationRequest) {
   }
 }
 
-export function ActionsPage({ actions, fileChanges, operations, pending, canApprove, user, decideAction, decideFileChange, decideOperation }: {
+export function ActionsPage({ actions, fileChanges, operations, pending, canApprove, user, decideAction, decideFileChange, decideOperation, cancelOperation }: {
   actions: ActionRequest[];
   fileChanges: FileChangeRequest[];
   operations: OperationRequest[];
@@ -201,6 +201,7 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
   decideAction: (id: string, approve: boolean) => Promise<void>;
   decideFileChange: (id: string, approve: boolean) => Promise<void>;
   decideOperation: (id: string, approve: boolean) => Promise<void>;
+  cancelOperation: (id: string) => Promise<void>;
 }) {
   const [decisionId, setDecisionId] = useState<string | null>(null);
   async function decide(id: string, approve: boolean) {
@@ -216,6 +217,11 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
   async function decideOp(id: string, approve: boolean) {
     setDecisionId(id);
     try { await decideOperation(id, approve); }
+    finally { setDecisionId(null); }
+  }
+  async function cancelOp(id: string) {
+    setDecisionId(id);
+    try { await cancelOperation(id); }
     finally { setDecisionId(null); }
   }
   return <>
@@ -258,8 +264,14 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
             </div>}</td>
           <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
           <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
-          <td className={table.td}>{item.status === "pending" && canApprove && item.requestedBy !== user.id
-            ? <div className="flex gap-1.5"><Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button><Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, false)}>Rechazar</Button></div>
+          <td className={table.td}>{item.status === "pending"
+            ? <div className="flex flex-wrap gap-1.5">
+              {canApprove && item.requestedBy !== user.id && <>
+                <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button>
+                <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, false)}>Rechazar</Button>
+              </>}
+              {item.requestedBy === user.id && <Button variant="outline" disabled={decisionId !== null} onClick={() => cancelOp(item.id)}>{decisionId === item.id ? "Procesando…" : "Cancelar"}</Button>}
+            </div>
             : operationResultLabel(item)}</td>
         </tr>)}</tbody>
       </table>{!operations.length && <EmptyState title="No hay operaciones controladas" text="Las solicitudes de firewall, tareas, sysctl y systemd aparecerán aquí." />}</div>

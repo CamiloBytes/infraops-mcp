@@ -63,6 +63,8 @@ export function createGraphqlResolvers(infrastructure: InfrastructureService, au
         infrastructure.approveOperation(currentUser(), args.id)),
       rejectOperation: guardResolver((_root: unknown, args: { id: string }) =>
         infrastructure.rejectOperation(currentUser(), args.id)),
+      cancelOperation: guardResolver((_root: unknown, args: { id: string }) =>
+        infrastructure.cancelOperation(currentUser(), args.id)),
       updateUserPolicy: guardResolver((_root: unknown, args: { id: string; role: Role; allowedServerIds?: string[] | null; permissionOverridesJson: string }) =>
         authentication.updateUserPolicy(currentUser(), args)),
       createApiToken: guardResolver(async (_root: unknown, args: { label: string }) => {

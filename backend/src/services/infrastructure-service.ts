@@ -1487,6 +1487,29 @@ export class InfrastructureService {
     return await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds }) ?? decided;
   }
 
+  async cancelOperation(user: User, id: string): Promise<OperationRequest> {
+    this.require(user, "servers:read");
+    const canReviewAny = can(user, "actions:approve");
+    const current = await this.repository.getOperation(id, {
+      allowedServerIds: user.allowedServerIds,
+      ...(canReviewAny ? {} : { requestedBy: user.id }),
+    });
+    if (!current) throw new MissingEntityError("Solicitud de operación no encontrada");
+    if (current.status !== "pending") throw new ValidationError("Solo se puede cancelar una solicitud pendiente");
+    const cancelled = await this.repository.cancelOperation(
+      id,
+      { id: user.id, allowedServerIds: user.allowedServerIds },
+      canReviewAny && current.requestedBy !== user.id,
+    );
+    if (!cancelled) throw new MissingEntityError("La solicitud ya fue revisada");
+    await this.repository.addAudit(user.id, "operation.cancelled", "operation", id, {
+      operationId: current.operationId,
+      serverId: current.serverId,
+      requestedBy: current.requestedBy,
+    });
+    return cancelled;
+  }
+
   async rejectOperation(user: User, id: string): Promise<OperationRequest> {
     this.require(user, "actions:approve");
     const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });

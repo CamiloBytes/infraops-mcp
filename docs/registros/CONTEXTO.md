@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: cancelación segura de solicitudes pendientes (bloque 2G)
+
+### Objetivo
+
+Permitir cancelar solicitudes de operación pendientes antes de su aprobación, de forma atómica y auditada, sin tocar el servidor.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: `cancelOperation` atómico solo sobre estado `pending`, con control de solicitante/alcance.
+- `backend/src/services/infrastructure-service.ts`: `cancelOperation` (solicitante propio o aprobador con alcance), auditoría `operation.cancelled`, rechazo si ya no está pendiente.
+- `backend/src/controllers/operations-controller.ts`: `POST /api/operations/:id/cancel`.
+- `backend/src/graphql/schema.ts` y `backend/src/controllers/graphql-controller.ts`: mutation `cancelOperation`.
+- `backend/src/controllers/mcp-controller.ts`: herramienta `operations.cancel`.
+- `frontend/src/hooks/useApprovals.ts`, `frontend/src/pages/DashboardPages.tsx` y `frontend/src/routes/panel.tsx`: botón **Cancelar** para solicitudes pendientes propias con confirmación y toast.
+- `backend/test/operations.test.mjs`: pruebas de cancelación REST, GraphQL, auditoría, bloqueo de aprobación posterior y rechazo de cancelar dos veces.
+
+### Resultado y validación
+
+- `pnpm build`: correcto (contracts, backend y frontend).
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs`: 6 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: definición de roles solicitantes y aprobadores
 
 ### Objetivo

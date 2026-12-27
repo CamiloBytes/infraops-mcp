@@ -84,7 +84,7 @@ export function ApprovalsRoute() {
   return <><QueryPage result={approvals.result} retry={approvals.refresh}>
     {({ actions, fileChanges, operations }) => <ActionsPage actions={actions} fileChanges={fileChanges} operations={operations}
       pending={[...actions, ...operations].filter((item) => item.status === "pending").length}
-      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} decideFileChange={approvals.decideFileChange} decideOperation={approvals.decideOperation} />}
+      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} decideFileChange={approvals.decideFileChange} decideOperation={approvals.decideOperation} cancelOperation={approvals.cancelOperation} />}
   </QueryPage><CloudRequests user={user} feedback={feedback} /></>;
 }
 

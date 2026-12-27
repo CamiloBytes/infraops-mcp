@@ -401,6 +401,21 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     });
   }
 
+  async cancelOperation(id: string, actor: ActionActor, allowAnyRequester: boolean): Promise<OperationRequest | null> {
+    const result = await prisma.operationRequest.updateMany({
+      where: {
+        id,
+        status: "pending",
+        ...(allowAnyRequester ? {} : { requestedBy: actor.id }),
+        ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
+      },
+      data: { status: "cancelled", finishedAt: new Date(), result: "Cancelada" },
+    });
+    if (!result.count) return null;
+    const row = await prisma.operationRequest.findUnique({ where: { id }, include: operationRelations });
+    return row ? mapOperation(row) : null;
+  }
+
   async finishOperation(id: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string): Promise<void> {
     await prisma.operationRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }

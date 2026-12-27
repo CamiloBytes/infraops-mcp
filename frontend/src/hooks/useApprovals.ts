@@ -85,5 +85,24 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
     } catch (error) { handleError(error); }
   }
 
-  return { result, refresh, request, decide, decideFileChange, decideOperation };
+  async function cancelOperation(id: string) {
+    const confirmed = await confirm({
+      title: "¿Cancelar solicitud de operación?",
+      description: "La solicitud pendiente quedará cancelada y no se ejecutará en el servidor.",
+      confirmLabel: "Cancelar solicitud",
+      cancelLabel: "Volver",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    try {
+      const response = await gql<{ cancelOperation: { status: OperationStatus } }>(
+        "mutation($id: ID!) { cancelOperation(id: $id) { id status } }", { id },
+      );
+      if (response.cancelOperation.status === "cancelled") showToast("Solicitud de operación cancelada");
+      else showToast("La solicitud ya no estaba pendiente", true);
+      refresh();
+    } catch (error) { handleError(error); }
+  }
+
+  return { result, refresh, request, decide, decideFileChange, decideOperation, cancelOperation };
 }

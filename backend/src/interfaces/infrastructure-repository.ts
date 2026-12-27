@@ -76,6 +76,7 @@ export interface InfrastructureRepository {
   listOperations(filter: ActionFilter): Promise<OperationRequest[]>;
   getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null>;
   decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">): Promise<OperationRequest | null>;
+  cancelOperation(id: string, actor: ActionActor, allowAnyRequester: boolean): Promise<OperationRequest | null>;
   finishOperation(id: string, status: Extract<OperationStatus, "succeeded" | "failed">, result: string): Promise<void>;
   createApiToken(userId: string, tokenHash: string, label: string): Promise<{ id: string; label: string; createdAt: string }>;
   findApiToken(tokenHash: string): Promise<ApiTokenOwner | null>;
