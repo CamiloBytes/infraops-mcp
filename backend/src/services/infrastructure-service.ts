@@ -49,6 +49,7 @@ import type { AuditFilter, InfrastructureRepository } from "../interfaces/infras
 import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
+import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export class AccessError extends Error {}
@@ -66,6 +67,28 @@ export interface TailLogInput {
   logName?: string;
   level?: LogLevel;
   since?: string;
+}
+
+export interface AuditExportInput {
+  format?: "jsonl" | "csv";
+  eventType?: string;
+  actor?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+function auditFilterFromSearch(query: z.infer<typeof auditSearchSchema>): AuditFilter {
+  return {
+    ...(query.eventType ? { eventType: query.eventType } : {}),
+    ...(query.actor ? { actor: query.actor } : {}),
+    ...(query.targetType ? { targetType: query.targetType } : {}),
+    ...(query.targetId ? { targetId: query.targetId } : {}),
+    ...(query.from ? { from: query.from } : {}),
+    ...(query.to ? { to: query.to } : {}),
+  };
 }
 
 export interface SearchLogsInput extends TailLogInput {
@@ -1080,16 +1103,7 @@ export class InfrastructureService {
     this.require(user, "audit:read");
     const query = parseDiagnostic(auditSearchSchema, input ?? {}, "Los filtros de auditoría no son válidos");
     const limit = query.limit ?? 100;
-    const filter: AuditFilter = {
-      ...(query.eventType ? { eventType: query.eventType } : {}),
-      ...(query.actor ? { actor: query.actor } : {}),
-      ...(query.targetType ? { targetType: query.targetType } : {}),
-      ...(query.targetId ? { targetId: query.targetId } : {}),
-      ...(query.from ? { from: query.from } : {}),
-      ...(query.to ? { to: query.to } : {}),
-    };
-    const fromTime = query.from ? Date.parse(query.from) : null;
-    const toTime = query.to ? Date.parse(query.to) : null;
+    const filter = auditFilterFromSearch(query);
     const term = query.actor?.toLowerCase();
     const events = await this.repository.listAudit(limit, filter);
     const filtered = events.filter((event) => {
@@ -1098,8 +1112,8 @@ export class InfrastructureService {
       if (query.targetId && event.targetId !== query.targetId) return false;
       if (term && !`${event.email ?? ""} ${event.displayName ?? ""} ${event.id}`.toLowerCase().includes(term)) return false;
       const time = Date.parse(event.createdAt);
-      if (fromTime !== null && time < fromTime) return false;
-      if (toTime !== null && time > toTime) return false;
+      if (query.from && time < Date.parse(query.from)) return false;
+      if (query.to && time > Date.parse(query.to)) return false;
       return true;
     }).slice(0, limit);
     await this.repository.addAudit(user.id, "audit.searched", "audit", undefined, {
@@ -1107,6 +1121,45 @@ export class InfrastructureService {
       filtered: Boolean(query.eventType || query.actor || query.targetType || query.targetId || query.from || query.to),
     });
     return filtered.map(({ details, ...event }) => ({ ...event, detailsJson: JSON.stringify(details ?? {}) }));
+  }
+
+  async exportAudit(user: User, input: AuditExportInput = {}) {
+    this.require(user, "audit:read");
+    const format = input.format ?? "jsonl";
+    const limit = Math.min(Math.max(input.limit ?? 1000, 1), 5000);
+    const filter: AuditFilter = {
+      ...(input.eventType ? { eventType: input.eventType } : {}),
+      ...(input.actor ? { actor: input.actor } : {}),
+      ...(input.targetType ? { targetType: input.targetType } : {}),
+      ...(input.targetId ? { targetId: input.targetId } : {}),
+      ...(input.from ? { from: input.from } : {}),
+      ...(input.to ? { to: input.to } : {}),
+    };
+    const events = typeof this.repository.listAuditForExport === "function"
+      ? await this.repository.listAuditForExport(filter, limit)
+      : (await this.repository.listAudit(limit, filter)).slice().reverse();
+    await this.repository.addAudit(user.id, "audit.exported", "audit", undefined, {
+      format,
+      limit,
+      filtered: Boolean(input.eventType || input.actor || input.targetType || input.targetId || input.from || input.to),
+      exported: events.length,
+    });
+    return { format, events, truncated: events.length >= limit };
+  }
+
+  async verifyAudit(user: User): Promise<AuditVerification> {
+    this.require(user, "audit:read");
+    const events = typeof this.repository.listAuditForExport === "function"
+      ? await this.repository.listAuditForExport({}, 50000)
+      : (await this.repository.listAudit(50000)).slice().reverse();
+    const result = verifyAuditChainEntries(events);
+    await this.repository.addAudit(user.id, "audit.chain.verified", "audit", undefined, {
+      valid: result.valid,
+      checked: result.checked,
+      brokenAt: result.brokenAt,
+      reason: result.reason,
+    });
+    return result;
   }
 
   async overview(user: User) {

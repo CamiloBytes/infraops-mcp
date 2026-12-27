@@ -2,6 +2,7 @@ import type { Prisma, Server as ServerRow, User as UserRow } from "../generated/
 import type { ActionActor, ActionFilter, ApiTokenOwner, AuditDetails, AuditEntry, AuditFilter, FileChangeActor, FileChangeFilter, InfrastructureRepository, LocalUserCredentials, ServerScope } from "../interfaces/infrastructure-repository.js";
 import type { ActionRequest, ActionStatus, FileChangeOperation, FileChangeRequest, FileChangeStatus, PublicServer, Role, ServerRecord, ServiceAction, User } from "../types/domain.js";
 import type { ServerStorageInput } from "../types/domain.js";
+import { AUDIT_GENESIS_HASH, computeAuditHash } from "../audit-integrity.js";
 import { prisma } from "./prisma.js";
 
 function isUuid(value: string): boolean {
@@ -76,6 +77,44 @@ function mapFileChange(row: Prisma.FileChangeRequestGetPayload<{ include: typeof
     createdAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
     result: row.result,
+  };
+}
+
+function auditWhere(filter: AuditFilter): Prisma.AuditEventWhereInput {
+  const createdAt: Prisma.DateTimeFilter = {};
+  if (filter.from) createdAt.gte = new Date(filter.from);
+  if (filter.to) createdAt.lte = new Date(filter.to);
+  return {
+    ...(filter.eventType ? { eventType: filter.eventType } : {}),
+    ...(filter.targetType ? { targetType: filter.targetType } : {}),
+    ...(filter.targetId ? { targetId: filter.targetId } : {}),
+    ...(filter.from || filter.to ? { createdAt } : {}),
+    ...(filter.actor ? {
+      OR: [
+        ...(isUuid(filter.actor) ? [{ actorId: filter.actor }] : []),
+        { actor: { email: { contains: filter.actor, mode: "insensitive" as const } } },
+        { actor: { displayName: { contains: filter.actor, mode: "insensitive" as const } } },
+      ],
+    } : {}),
+  };
+}
+
+const auditInclude = { actor: { select: { email: true, displayName: true } } } satisfies Prisma.AuditEventInclude;
+
+function mapAuditEntry(row: Prisma.AuditEventGetPayload<{ include: typeof auditInclude }>): AuditEntry {
+  return {
+    id: row.id,
+    eventType: row.eventType,
+    targetType: row.targetType,
+    targetId: row.targetId,
+    details: row.details,
+    createdAt: row.createdAt.toISOString(),
+    email: row.actor?.email ?? null,
+    displayName: row.actor?.displayName ?? null,
+    actorId: row.actorId,
+    chainIndex: row.chainIndex,
+    previousHash: row.previousHash,
+    hash: row.hash,
   };
 }
 
@@ -274,30 +313,49 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
   }
 
   async addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details: AuditDetails = {}): Promise<void> {
-    await prisma.auditEvent.create({ data: { actorId, eventType, targetType, targetId, details } });
+    const createdAt = new Date();
+    await prisma.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(74821931)`;
+      const previous = await transaction.auditEvent.findFirst({
+        where: { hash: { not: null } },
+        orderBy: { chainIndex: { sort: "desc", nulls: "last" } },
+        select: { chainIndex: true, hash: true },
+      });
+      const chainIndex = (previous?.chainIndex ?? 0) + 1;
+      const previousHash = previous?.hash ?? AUDIT_GENESIS_HASH;
+      const normalizedTargetType = targetType ?? null;
+      const normalizedTargetId = targetId ?? null;
+      const hash = computeAuditHash({
+        chainIndex,
+        previousHash,
+        actorId,
+        eventType,
+        targetType: normalizedTargetType,
+        targetId: normalizedTargetId,
+        details,
+        createdAt,
+      });
+      await transaction.auditEvent.create({
+        data: {
+          actorId, eventType, targetType: normalizedTargetType, targetId: normalizedTargetId, details, createdAt,
+          chainIndex, previousHash, hash,
+        },
+      });
+    });
   }
 
   async listAudit(limit = 100, filter: AuditFilter = {}): Promise<AuditEntry[]> {
-    const createdAt: Prisma.DateTimeFilter = {};
-    if (filter.from) createdAt.gte = new Date(filter.from);
-    if (filter.to) createdAt.lte = new Date(filter.to);
-    const where: Prisma.AuditEventWhereInput = {
-      ...(filter.eventType ? { eventType: filter.eventType } : {}),
-      ...(filter.targetType ? { targetType: filter.targetType } : {}),
-      ...(filter.targetId ? { targetId: filter.targetId } : {}),
-      ...(filter.from || filter.to ? { createdAt } : {}),
-      ...(filter.actor ? {
-        OR: [
-          ...(isUuid(filter.actor) ? [{ actorId: filter.actor }] : []),
-          { actor: { email: { contains: filter.actor, mode: "insensitive" as const } } },
-          { actor: { displayName: { contains: filter.actor, mode: "insensitive" as const } } },
-        ],
-      } : {}),
-    };
     const rows = await prisma.auditEvent.findMany({
-      where, include: { actor: { select: { email: true, displayName: true } } }, orderBy: { createdAt: "desc" }, take: limit,
+      where: auditWhere(filter), include: auditInclude, orderBy: { createdAt: "desc" }, take: limit,
     });
-    return rows.map((row) => ({ id: row.id, eventType: row.eventType, targetType: row.targetType, targetId: row.targetId, details: row.details, createdAt: row.createdAt.toISOString(), email: row.actor?.email ?? null, displayName: row.actor?.displayName ?? null }));
+    return rows.map(mapAuditEntry);
+  }
+
+  async listAuditForExport(filter: AuditFilter = {}, limit = 5000): Promise<AuditEntry[]> {
+    const rows = await prisma.auditEvent.findMany({
+      where: auditWhere(filter), include: auditInclude, orderBy: { createdAt: "asc" }, take: Math.min(Math.max(limit, 1), 50000),
+    });
+    return rows.map(mapAuditEntry);
   }
 
   async createApiToken(userId: string, tokenHash: string, label: string) {

@@ -85,6 +85,8 @@ Todas las rutas se resuelven contra `fileRoots` del servidor. Por defecto Linux 
 
 `audit.search` devuelve los eventos con `detailsJson`; la propia consulta queda registrada como `audit.searched`. Ejemplos de eventos: `role.permission.updated`, `user.permission.updated`, `server.file_roots.updated`, `file.change.requested`, `file.change.approved`, `file.change.rejected`, `file.change.succeeded`, `file.change.failed`, `action.approved`, `action.rejected`, `server.diagnostic.operation` y `server.inventory.operation`.
 
+Los eventos encadenados incluyen `chainIndex`, `previousHash` y `hash` SHA-256; cada alta usa un bloqueo de transacción para evitar bifurcaciones de la cadena. Para evidencia/exportación, la API REST (sesión y permiso `audit:read`) ofrece `GET /api/audit/export?format=jsonl|csv` con los mismos filtros (`eventType`, `actor`, `targetType`, `targetId`, `from`, `to`) y límite configurable hasta 5000; cada exportación registra `audit.exported`. `GET /api/audit/verify` revisa la cadena y registra `audit.chain.verified`; los eventos anteriores a la migración de cadena no tienen hash y se consideran legado.
+
 ### Inventario de seguridad y cumplimiento
 
 | Herramienta | Qué hace | Permiso y notas |
