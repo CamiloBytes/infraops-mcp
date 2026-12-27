@@ -82,6 +82,7 @@ import {
   parseFirewallRules,
   parseFolderUsage,
   parseLogSearch,
+  matchesFilePattern,
   parseLogSources,
   parsePackages,
   parsePendingUpdates,
@@ -707,11 +708,17 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   searchFiles(server: ServerRecord, credentials: ServerCredentials, request: RemoteFileSearchRequest): Promise<RemoteFileSearchResult> {
     return runSftp(server, credentials, async (sftp) => {
       const root = assertSafePathArgument(request.root);
+      const searchPath = assertSafePathArgument(request.path);
+      if (!isWithinRoot(root, searchPath)) throw new Error("La ruta remota sale de la raíz permitida");
       const pattern = validateSearchPattern(request.pattern);
       const realRoot = await sftpRealpath(sftp, root);
       if (realRoot !== root) throw new Error("La raíz remota permitida no es un directorio seguro");
       const rootStats = await sftpStat(sftp, root);
       if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) throw new Error("La raíz remota no es un directorio seguro");
+      const realSearch = await sftpRealpath(sftp, searchPath);
+      if (realSearch !== searchPath || !isWithinRoot(root, realSearch)) throw new Error("La ruta remota sale de la raiz permitida");
+      const searchStats = await sftpStat(sftp, searchPath);
+      if (!searchStats.isDirectory() || searchStats.isSymbolicLink()) throw new Error("La ruta remota no es un directorio seguro");
       const matches: RemoteFileSearchResult["matches"] = [];
       let scanned = 0;
       let truncated = false;
@@ -733,7 +740,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
           const path = remoteJoin(directory, entry.filename);
           const isSymlink = entry.attrs.isSymbolicLink();
           const type = isSymlink ? "symlink" : entry.attrs.isDirectory() ? "directory" : entry.attrs.isFile() ? "file" : "other";
-          if (entry.filename.toLowerCase().includes(pattern.toLowerCase())) {
+          if (matchesFilePattern(entry.filename, pattern)) {
             if (matches.length >= request.maxResults) { truncated = true; return; }
             matches.push({
               path,
@@ -746,9 +753,9 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
           if (entry.attrs.isDirectory() && !isSymlink && depth < 3) await walk(path, depth + 1);
         }
       }
-      await walk(root, 0);
+      await walk(searchPath, 0);
       return {
-        root,
+        root: searchPath,
         pattern,
         matches: matches.slice(0, Math.min(request.maxResults, MAX_FILE_SEARCH_RESULTS)),
         scanned,
@@ -937,6 +944,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
                 daysRemaining: Math.floor((validTo.getTime() - now) / 86_400_000),
                 source: listedPath,
                 serialNumber: cert.serialNumber,
+                thumbprint: cert.fingerprint || null,
               });
             } catch {
               // Certificado no válido dentro del archivo: se ignora.

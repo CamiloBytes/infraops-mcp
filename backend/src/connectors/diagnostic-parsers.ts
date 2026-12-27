@@ -125,18 +125,30 @@ export function normalizeLogQuery(query: LogTailQuery): LogTailQuery & { lines: 
 export type NormalizedLogSearchQuery = LogSearchQuery & { lines: number; maxMatches: number; pattern: string };
 
 export function normalizeSearchQuery(query: LogSearchQuery): NormalizedLogSearchQuery {
-  const logQuery = normalizeLogQuery({ kind: query.kind, value: query.value, lines: query.lines, level: query.level, since: query.since });
+  validateLogFilters(query.level, query.since);
   const pattern = validateSearchPattern(query.pattern);
   const limits = validateSearchLimits(query.lines, query.maxMatches);
-  return {
-    kind: logQuery.kind,
-    value: logQuery.value,
-    lines: limits.lines,
-    maxMatches: limits.maxMatches,
-    pattern,
-    ...(logQuery.level ? { level: logQuery.level } : {}),
-    ...(logQuery.since ? { since: logQuery.since } : {}),
+  const filter = {
+    ...(query.level !== undefined ? { level: query.level } : {}),
+    ...(query.since !== undefined ? { since: query.since } : {}),
   };
+  if (query.kind === "unit") {
+    if (!serviceUnitPattern.test(query.value)) throw new Error("La unidad de servicio no es válida");
+    return { kind: "unit", value: query.value, lines: limits.lines, maxMatches: limits.maxMatches, pattern, ...filter };
+  }
+  if (query.kind === "file") {
+    if (query.level !== undefined || query.since !== undefined) throw new Error("Los filtros level y since solo están disponibles para unit o logName");
+    if (!(allowedLogFiles as readonly string[]).includes(query.value)) {
+      throw new Error("El archivo de log no está en la lista permitida");
+    }
+    return { kind: "file", value: query.value, lines: limits.lines, maxMatches: limits.maxMatches, pattern };
+  }
+  if (query.kind === "eventlog") {
+    const canonical = allowedWindowsEventLogs.find((name) => name.toLowerCase() === query.value.toLowerCase());
+    if (!canonical) throw new Error("El registro de eventos no está en la lista permitida");
+    return { kind: "eventlog", value: canonical, lines: limits.lines, maxMatches: limits.maxMatches, pattern, ...filter };
+  }
+  throw new Error("El origen de log no es válido");
 }
 
 function clampLogLine(line: string): string {

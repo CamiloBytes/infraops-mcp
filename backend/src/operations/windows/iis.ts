@@ -32,6 +32,7 @@ const windowsIisBindingBaseSchema = z.object({
 const windowsIisBindingAddSchema = windowsIisBindingBaseSchema.extend({
   certificateThumbprint: z.string().trim().max(64, "La huella del certificado no es válida.")
     .refine((value) => /^[0-9A-Fa-f]{40}$/.test(value.replace(/[\s:]/g, "")), "La huella del certificado debe ser SHA-1 de 40 hexadecimales.")
+    .meta({ description: "Obligatorio para protocolo https y prohibido para http." })
     .optional(),
 }).strict().superRefine((input, context) => {
   if (input.protocol === "https" && !input.certificateThumbprint) {

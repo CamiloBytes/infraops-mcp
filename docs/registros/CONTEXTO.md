@@ -1,5 +1,30 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: correcciones de diagnóstico MCP Windows (bloque 2AO)
+
+### Objetivo
+
+Corregir los fallos detectados en la prueba MCP real contra Windows Server: búsqueda de logs con límite por defecto, tail_log sin coincidencias, truncado de servicios, codificación UTF-8 de PowerShell, lectura de archivos ocultos/sistema con codificaciones Windows, búsqueda de archivos con comodines/raíz, metadatos de remoting, huella en certificados y metadatos del catálogo.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/diagnostic-parsers.ts`: `normalizeSearchQuery` valida origen/filtros por separado y usa `validateSearchLimits` (hasta 2000 líneas) en vez de `normalizeLogQuery` (tope 200); corrige `search_logs` con `lines` por defecto 500.
+- `backend/src/connectors/operations-parsers.ts`: `matchesFilePattern` con comodines `*`/`?`, `normalizeFileSearch` usa el patrón y respeta `root` devuelto; `CertificateInfo.thumbprint`.
+- `backend/src/connectors/winrm-connector.ts`: fuerza UTF-8 en entrada/salida de PowerShell; `Get-LogEvents` devuelve lista vacía si no hay eventos (`NoMatchingEventsFound`); `services` ya no trunca a 100 ni desordena; `readTextFile` usa `FileStream` con `FileShare.ReadWrite`, detecta BOM UTF-8/UTF-16 y cae a codificación ANSI; `searchFiles` devuelve `root`; `listCertificates` incluye `Thumbprint`; limpia `PSComputerName`/`PSShowComputerName`/`RunspaceId` de todas las respuestas WinRM.
+- `backend/src/connectors/ssh-connector.ts`: `searchFiles` busca en `request.path` validado dentro de `request.root`, usa comodines y devuelve la raíz correcta; certificados con `thumbprint`.
+- `backend/src/interfaces/server-connector.ts`: `CertificateInfo.thumbprint`.
+- `backend/src/operations/windows/iis.ts`, `backend/src/capabilities/registry.ts`: metadatos de `certificateThumbprint` y descripción de `operations.request` con justificación/ticket obligatorios.
+- `backend/test/diagnostics.test.mjs`: prueba de regresión de búsqueda de logs por defecto, búsqueda de archivos con comodines/raíz y huella de certificado.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 131 pruebas totales, 126 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Nota operativa: si el cliente MCP muestra un listado antiguo de herramientas (por ejemplo 45 tools), reiniciar la sesión/cliente para refrescar `tools/list`; el runtime actual expone 67 capabilities.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: parches, almacenamiento, certificados, IIS, archivos/ACL y diagnóstico de red (bloques 2AI-2AN)
 
 ### Objetivo

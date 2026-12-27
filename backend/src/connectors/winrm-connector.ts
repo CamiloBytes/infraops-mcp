@@ -192,6 +192,10 @@ const MAX_WINRM_OUTPUT_BYTES = 256 * 1024;
 
 const powershell = String.raw`
 $ErrorActionPreference = 'Stop'
+$utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+try { [Console]::InputEncoding = $utf8NoBom } catch {}
+try { [Console]::OutputEncoding = $utf8NoBom } catch {}
+$OutputEncoding = $utf8NoBom
 $p = ConvertFrom-Json -InputObject $env:INFRAOPS_WINRM_PAYLOAD
 $sec = ConvertTo-SecureString -String $p.password -AsPlainText -Force
 $cred = [System.Management.Automation.PSCredential]::new($p.username, $sec)
@@ -223,10 +227,15 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       $levelMap = @{ critical = 1; error = 2; warning = 3; info = 4; debug = 5 }
       $filter['Level'] = [int]$levelMap[[string]$level]
     }
-    if ($filter.Count -gt 1) {
-      return @(Get-WinEvent -FilterHashtable $filter -MaxEvents ([int]$lineCount) -ErrorAction Stop)
+    try {
+      if ($filter.Count -gt 1) {
+        return @(Get-WinEvent -FilterHashtable $filter -MaxEvents ([int]$lineCount) -ErrorAction Stop)
+      }
+      return @(Get-WinEvent -LogName ([string]$logName) -MaxEvents ([int]$lineCount) -ErrorAction Stop)
+    } catch {
+      if ([string]$_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { return @() }
+      throw
     }
-    return @(Get-WinEvent -LogName ([string]$logName) -MaxEvents ([int]$lineCount) -ErrorAction Stop)
   }
 
   function Format-EventLine($evt) {
@@ -362,7 +371,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       disk = "$([math]::Round(($disk.Size-$disk.FreeSpace)/1GB,1))/$([math]::Round($disk.Size/1GB,1)) GiB ($([math]::Round(100*($disk.Size-$disk.FreeSpace)/$disk.Size))%)"
     }
   } elseif ($mode -eq 'services') {
-    Get-CimInstance Win32_Service | Select-Object -First 100 | ForEach-Object {
+    Get-CimInstance Win32_Service | Sort-Object Name | ForEach-Object {
       [pscustomobject]@{
         name = $_.Name
         state = [string]$_.State
@@ -649,11 +658,25 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $buffer = New-Object byte[] $length
     $read = 0
     if ($length -gt 0) {
-      $stream = [System.IO.File]::OpenRead($fullPath)
+      $stream = [System.IO.FileStream]::new($fullPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
       try { $read = $stream.Read($buffer, 0, $length) } finally { $stream.Dispose() }
     }
-    $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
-    try { $content = $utf8.GetString($buffer, 0, $read) } catch { throw 'El archivo no es texto UTF-8 válido' }
+    if ($read -eq 0) {
+      $content = ''
+    } elseif ($read -ge 3 -and $buffer[0] -eq 0xEF -and $buffer[1] -eq 0xBB -and $buffer[2] -eq 0xBF) {
+      $content = [System.Text.Encoding]::UTF8.GetString($buffer, 3, $read - 3)
+    } elseif ($read -ge 2 -and $buffer[0] -eq 0xFF -and $buffer[1] -eq 0xFE) {
+      $content = [System.Text.Encoding]::Unicode.GetString($buffer, 2, $read - 2)
+    } elseif ($read -ge 2 -and $buffer[0] -eq 0xFE -and $buffer[1] -eq 0xFF) {
+      $content = [System.Text.Encoding]::BigEndianUnicode.GetString($buffer, 2, $read - 2)
+    } else {
+      try {
+        $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
+        $content = $utf8.GetString($buffer, 0, $read)
+      } catch {
+        $content = [System.Text.Encoding]::Default.GetString($buffer, 0, $read)
+      }
+    }
     [pscustomobject]@{
       path = $fullPath
       size = [long]$item.Length
@@ -676,7 +699,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         modifiedAt = $_.LastWriteTimeUtc.ToString('o')
       }
     })
-    [pscustomobject]@{ entries = $entries }
+    [pscustomobject]@{ root = $searchRoot; entries = $entries }
   } elseif ($mode -eq 'folderUsage') {
     $fullPath = Assert-InAllowedRoot $req.root $req.path $true
     $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
@@ -829,6 +852,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
           daysRemaining = [int][math]::Floor(($_.NotAfter - (Get-Date)).TotalDays)
           source = $store
           serialNumber = [string]$_.SerialNumber
+          thumbprint = [string]$_.Thumbprint
         }
       })
     }
@@ -2109,6 +2133,15 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       taskPath = [string]$verify.TaskPath
       state = [string]$verify.State
       enabled = ([string]$verify.State -ne 'Disabled')
+    }
+  }
+}
+if ($null -ne $out) {
+  foreach ($item in @($out)) {
+    if ($null -ne $item -and $null -ne $item.PSObject) {
+      foreach ($metaName in @('PSComputerName', 'PSShowComputerName', 'RunspaceId')) {
+        if ($null -ne $item.PSObject.Properties[$metaName]) { $item.PSObject.Properties.Remove($metaName) }
+      }
     }
   }
 }
@@ -3841,7 +3874,7 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     const pattern = validateSearchPattern(request.pattern);
     return normalizeFileSearch(
       await this.run(server, credentials, "searchFiles", { root: request.root, path: request.path, pattern }),
-      request.root,
+      request.path,
       pattern,
       request.maxResults,
     );

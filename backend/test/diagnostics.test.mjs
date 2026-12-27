@@ -338,3 +338,43 @@ test("WinRM: operaciones de diagnóstico normalizan respuestas y validan el puer
   await assert.rejects(connector.tailLog(server, credentials, { kind: "eventlog", value: "System", lines: 0 }), /entero entre 1 y 200/);
   assert.equal(calls.length, callCount);
 });
+
+test("WinRM: búsqueda de logs, búsqueda de archivos con comodines, raíz y huella de certificado", async () => {
+  const calls = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    calls.push([mode, extra]);
+    if (mode === "searchLogs") {
+      return { source: `eventlog:${extra.logName}`, pattern: extra.pattern, matches: [{ line: 2, text: "2026-12-27 [Error] Test 1: Service failed" }], truncated: false };
+    }
+    if (mode === "searchFiles") {
+      return {
+        root: extra.path,
+        entries: [
+          { path: "C:\\users\\Public\\Administrador", name: "Administrador", type: "directory", size: null, modifiedAt: "2026-12-27T00:00:00.000Z" },
+          { path: "C:\\users\\Public\\desktop.ini", name: "desktop.ini", type: "file", size: 0, modifiedAt: "2026-12-27T00:00:00.000Z" },
+        ],
+      };
+    }
+    if (mode === "listCertificates") {
+      return [{ subject: "CN=demo", issuer: "CN=demo", validFrom: "2026-01-01T00:00:00.000Z", validTo: "2027-01-01T00:00:00.000Z", daysRemaining: 370, source: "Cert:\\LocalMachine\\My", serialNumber: "01", thumbprint: "A".repeat(40) }];
+    }
+    return null;
+  });
+  const server = { host: "win-srv.invalid", port: 5986 };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const search = await connector.searchLogs(server, credentials, { kind: "eventlog", value: "Application", pattern: "Service" });
+  assert.equal(search.matches.length, 1);
+  const searchCall = calls.find(([mode]) => mode === "searchLogs");
+  assert.equal(searchCall?.[1]?.lines, "500");
+  assert.equal(connector.searchLogs.length >= 0, true);
+
+  const files = await connector.searchFiles(server, credentials, { root: "C:\\users", path: "C:\\users\\Public", pattern: "A*", maxResults: 50 });
+  assert.equal(files.root, "C:\\users\\Public");
+  assert.deepEqual(files.matches.map((match) => match.name), ["Administrador"]);
+  const wildcard = await connector.searchFiles(server, credentials, { root: "C:\\users", path: "C:\\users\\Public", pattern: "desk?op.ini", maxResults: 50 });
+  assert.deepEqual(wildcard.matches.map((match) => match.name), ["desktop.ini"]);
+
+  const certificates = await connector.listCertificates(server, credentials);
+  assert.equal(certificates[0].thumbprint, "A".repeat(40));
+});

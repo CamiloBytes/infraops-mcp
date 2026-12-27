@@ -631,7 +631,7 @@ export const capabilities: readonly RegisteredCapability[] = [
   }),
   defineCapability({
     name: "operations.request",
-    description: "Solicita una operación controlada del catálogo (por ejemplo activar/desactivar una regla de firewall o tarea programada). Queda pendiente de aprobación por otra persona.",
+    description: "Solicita una operación controlada del catálogo (por ejemplo activar/desactivar una regla de firewall o tarea programada). Requiere justification y ticket no vacíos y queda pendiente de aprobación por otra persona.",
     permission: "actions:request",
     inputSchema: operationRequestFields,
     errorMessage: "No se pudo solicitar la operación controlada",

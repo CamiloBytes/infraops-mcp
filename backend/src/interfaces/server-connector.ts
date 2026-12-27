@@ -257,6 +257,7 @@ export interface CertificateInfo {
   daysRemaining: number | null;
   source: string;
   serialNumber: string | null;
+  thumbprint: string | null;
 }
 
 export interface PackageInfo {

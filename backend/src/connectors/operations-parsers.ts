@@ -60,6 +60,14 @@ export function validateSearchPattern(pattern: string): string {
   return pattern;
 }
 
+export function matchesFilePattern(name: string, pattern: string): boolean {
+  const target = name.toLowerCase();
+  const normalized = pattern.toLowerCase();
+  if (!/[*?]/.test(normalized)) return target.includes(normalized);
+  const escaped = normalized.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${escaped}$`).test(target);
+}
+
 export function validateSearchLimits(lines: number | undefined, maxMatches: number | undefined): { lines: number; maxMatches: number } {
   const resolvedLines = lines ?? 500;
   const resolvedMatches = maxMatches ?? 20;
@@ -184,13 +192,13 @@ export function normalizeFileSearch(raw: unknown, root: string, pattern: string,
     const path = nullableText(entry.path);
     const name = nullableText(entry.name);
     if (!path || !name) continue;
-    if (!name.toLowerCase().includes(pattern.toLowerCase())) continue;
+    if (!matchesFilePattern(name, pattern)) continue;
     const typeValue = entry.type;
     const type: RemoteFileMatch["type"] = typeValue === "file" || typeValue === "directory" || typeValue === "symlink" ? typeValue : "other";
     matches.push({ path, name, type, size: toNumber(entry.size), modifiedAt: normalizeDate(entry.modifiedAt) });
   }
   return {
-    root,
+    root: nullableText(data.root) ?? root,
     pattern,
     matches,
     scanned,
@@ -491,6 +499,7 @@ export function normalizeCertificates(raw: unknown): CertificateInfo[] {
       daysRemaining: toNumber(entry.daysRemaining),
       source: nullableText(entry.source) ?? "certificado",
       serialNumber: nullableText(entry.serialNumber),
+      thumbprint: nullableText(entry.thumbprint),
     });
     if (certificates.length >= MAX_INVENTORY_ITEMS) break;
   }
