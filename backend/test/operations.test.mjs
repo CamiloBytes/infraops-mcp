@@ -295,7 +295,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
     assert.equal(catalog.json.operations.length, 10);
-    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0));
+    assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.set_start_mode" && entry.connector === "winrm"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.create" && entry.os === "windows"));

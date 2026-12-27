@@ -46,3 +46,13 @@ test("la base global incluye movimiento reducido, notificaciones y campos SSH co
   assert.match(indicator, /x: indicator\.left/);
   assert.match(indicator, /width: indicator\.width/);
 });
+
+test("el formulario de operaciones controladas se genera desde paramsSchema del catálogo", () => {
+  const operations = readFileSync(join(sourceRoot, "organisms", "ServerOperations.tsx"), "utf8");
+  const details = readFileSync(join(sourceRoot, "pages", "ServerDetailsPage.tsx"), "utf8");
+  assert.match(operations, /paramsSchema/);
+  assert.match(operations, /\/api\/operations\/catalog/);
+  assert.match(operations, /\/api\/operations/);
+  assert.match(operations, /useFeedback/);
+  assert.match(details, /<ServerOperations/);
+});

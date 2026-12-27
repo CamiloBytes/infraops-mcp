@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: formulario dinámico de solicitud en el panel (bloque 2E)
+
+### Objetivo
+
+Permitir solicitar operaciones controladas desde el panel sin usar REST/MCP manualmente, generando el formulario desde el esquema del catálogo.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `contracts/src/index.ts`: tipos `OperationCatalogEntry`, `OperationParamsSchema` y `OperationParamsProperty`.
+- `backend/src/services/infrastructure-service.ts`: `/api/operations/catalog` ahora expone `paramsSchema` mediante `z.toJSONSchema(operation.schema)`.
+- `frontend/src/organisms/ServerOperations.tsx` (nuevo): consulta el catálogo, filtra operaciones compatibles por SO/conector y disponibilidad, renderiza campos string/boolean/enum desde `paramsSchema`, envía `POST /api/operations` y usa toasts/feedback propio.
+- `frontend/src/organisms/index.ts` y `frontend/src/pages/ServerDetailsPage.tsx`: integración de la sección **Operaciones controladas** en el detalle del servidor.
+- `frontend/test/ui-standards.test.mjs`: comprueba que el formulario se genera desde `paramsSchema` y usa el catálogo REST.
+- `backend/test/operations.test.mjs`: verifica que el catálogo incluye `paramsSchema`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto (contracts, backend y frontend).
+- `node --test backend/test/operations.test.mjs`: 6 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: creación de reglas de firewall y membresía de grupos locales (bloque 2D)
 
 ### Objetivo

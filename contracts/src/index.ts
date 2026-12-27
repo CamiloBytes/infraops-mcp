@@ -50,6 +50,37 @@ export interface OperationRequest {
   result: string | null;
 }
 
+export interface OperationParamsProperty {
+  type: "string" | "boolean" | "number" | "integer" | "object" | "array";
+  enum?: string[];
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+}
+
+export interface OperationParamsSchema {
+  type: "object";
+  properties: Record<string, OperationParamsProperty>;
+  required?: string[];
+  additionalProperties?: boolean;
+}
+
+export interface OperationCatalogEntry {
+  id: string;
+  version: number;
+  title: string;
+  description: string;
+  os: OsType;
+  connector: ConnectorType;
+  permission: string;
+  risk: "read" | "change_reversible" | "change_critical";
+  requiresApproval: boolean;
+  supportsDryRun: boolean;
+  timeoutMs: number;
+  allowed: boolean;
+  paramsSchema: OperationParamsSchema;
+}
+
 export type CloudProvider = "aws" | "azure";
 export type CloudAction = "start" | "stop" | "restart";
 export type CloudActionStatus = "pending" | "executing" | "submitted" | "rejected" | "succeeded" | "failed" | "unknown";

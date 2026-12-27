@@ -1190,6 +1190,7 @@ export class InfrastructureService {
       supportsDryRun: operation.supportsDryRun,
       timeoutMs: operation.timeoutMs,
       allowed: can(user, operation.permission),
+      paramsSchema: z.toJSONSchema(operation.schema),
     }));
   }
 
