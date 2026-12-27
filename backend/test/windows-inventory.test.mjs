@@ -112,6 +112,25 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         }],
       };
     }
+    if (mode === "windowsLocalUsers") {
+      return {
+        supported: true,
+        users: [{
+          name: "operador",
+          sid: "S-1-5-21-1000",
+          enabled: true,
+          description: "Operador local",
+          lastLogon: "2026-12-27T09:00:00.000Z",
+          passwordExpires: null,
+        }],
+        groups: [{
+          name: "Administradores",
+          sid: "S-1-5-32-544",
+          description: "Grupo de administradores",
+          members: ["SERVER\\Administrator"],
+        }],
+      };
+    }
     if (mode === "windowsNetworkProfiles") {
       return {
         supported: true,
@@ -239,7 +258,25 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
       ipv6Connectivity: "NoTraffic",
     }],
   });
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles"]);
+  const localUsers = await service.windowsLocalUsers(admin, windows.id);
+  assert.deepEqual(localUsers, {
+    supported: true,
+    users: [{
+      name: "operador",
+      sid: "S-1-5-21-1000",
+      enabled: true,
+      description: "Operador local",
+      lastLogon: "2026-12-27T09:00:00.000Z",
+      passwordExpires: null,
+    }],
+    groups: [{
+      name: "Administradores",
+      sid: "S-1-5-32-544",
+      description: "Grupo de administradores",
+      members: ["SERVER\\Administrator"],
+    }],
+  });
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes", "windowsFirewallPolicy", "windowsVss", "windowsSessions", "windowsNetworkProfiles", "windowsLocalUsers"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -263,6 +300,9 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const networkProfilesAudit = audits.find((event) => event.details.operation === "windows.network_profiles");
   assert.equal(networkProfilesAudit.eventType, "server.inventory.operation");
   assert.equal(networkProfilesAudit.details.connector, "winrm");
+  const localUsersAudit = audits.find((event) => event.details.operation === "windows.local_users");
+  assert.equal(localUsersAudit.eventType, "server.inventory.operation");
+  assert.equal(localUsersAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
@@ -271,11 +311,13 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   assert.deepEqual(await service.windowsVss(admin, linux.id), { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] });
   assert.deepEqual(await service.windowsSessions(admin, linux.id), { supported: false, sessions: [] });
   assert.deepEqual(await service.windowsNetworkProfiles(admin, linux.id), { supported: false, profiles: [] });
+  assert.deepEqual(await service.windowsLocalUsers(admin, linux.id), { supported: false, users: [], groups: [] });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.firewall_policy" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.vss" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.sessions" && event.details.connector === "ssh"));
   assert.ok(audits.some((event) => event.details.operation === "windows.network_profiles" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.local_users" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });

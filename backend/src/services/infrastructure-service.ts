@@ -46,6 +46,7 @@ import {
   type WindowsFeaturesInventory,
   type WindowsFirewallPolicy,
   type WindowsHotfixesInventory,
+  type WindowsLocalUsersInventory,
   type WindowsNetworkProfilesInventory,
   type WindowsSessionsInventory,
   type WindowsVolumesInventory,
@@ -68,6 +69,7 @@ import {
 } from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { OperationQueue, type OperationAuditDetails, type OperationExecutionOutcome } from "../operations/queue.js";
+import { protectOperationParams, redactOperationParamsJson, revealOperationParams } from "../operations/secret-params.js";
 import { adminInvocationPolicy, ConnectorInvocation, connectorInvocationPresets, filesInvocationPolicy } from "./connector-invocation.js";
 import { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 import {
@@ -993,6 +995,13 @@ export class InfrastructureService {
     });
   }
 
+  async windowsLocalUsers(user: User, serverId: string): Promise<WindowsLocalUsersInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.local_users", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsLocalUsers !== "function") return { supported: false, users: [], groups: [] };
+      return connector.getWindowsLocalUsers(server, credentials);
+    });
+  }
+
   async rebootRequired(user: User, serverId: string): Promise<RebootStatus> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "system.reboot_required", {}, (connector, server, credentials) => connector.rebootRequired(server, credentials));
   }
@@ -1095,12 +1104,19 @@ export class InfrastructureService {
     }));
   }
 
+  private redactOperation(operation: OperationRequest): OperationRequest {
+    const definition = getOperationDefinition(operation.operationId);
+    if (!definition?.secretParams?.length) return operation;
+    return { ...operation, paramsJson: redactOperationParamsJson(definition.secretParams, operation.paramsJson) };
+  }
+
   async listOperations(user: User): Promise<OperationRequest[]> {
     this.require(user, "servers:read");
-    return this.repository.listOperations({
+    const operations = await this.repository.listOperations({
       allowedServerIds: user.allowedServerIds,
       ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
     });
+    return operations.map((operation) => this.redactOperation(operation));
   }
 
   async getOperation(user: User, id: string): Promise<OperationRequest> {
@@ -1110,7 +1126,7 @@ export class InfrastructureService {
       ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
     });
     if (!operation) throw new MissingEntityError("Solicitud de operación no encontrada");
-    return operation;
+    return this.redactOperation(operation);
   }
 
   async listOperationWindows(user: User): Promise<OperationWindow[]> {
@@ -1235,7 +1251,7 @@ export class InfrastructureService {
     const pending = await this.repository.createOperation({
       operationId: definition.id,
       serverId: server.id,
-      params,
+      params: protectOperationParams(definition.secretParams, params),
       plan,
       requestedBy: user,
       justification,
@@ -1257,7 +1273,7 @@ export class InfrastructureService {
         ticket,
       });
     }
-    return pending;
+    return this.redactOperation(pending);
   }
 
   async approveOperation(user: User, id: string): Promise<OperationRequest> {
@@ -1279,7 +1295,7 @@ export class InfrastructureService {
       serverId: decided.serverId,
       maxAttempts: decided.maxAttempts,
     });
-    return decided;
+    return this.redactOperation(decided);
   }
 
   async cancelOperation(user: User, id: string): Promise<OperationRequest> {
@@ -1302,7 +1318,7 @@ export class InfrastructureService {
       serverId: current.serverId,
       requestedBy: current.requestedBy,
     });
-    return cancelled;
+    return this.redactOperation(cancelled);
   }
 
   async retryOperation(user: User, id: string): Promise<OperationRequest> {
@@ -1319,7 +1335,13 @@ export class InfrastructureService {
     }
     let params: Record<string, unknown>;
     try {
-      params = JSON.parse(original.paramsJson) as Record<string, unknown>;
+      if (!original.paramsJson || typeof original.paramsJson !== "string") throw new Error("paramsJson inválido");
+      const parsedOriginal = JSON.parse(original.paramsJson) as unknown;
+      if (!parsedOriginal || typeof parsedOriginal !== "object" || Array.isArray(parsedOriginal)) throw new Error("paramsJson inválido");
+      params = revealOperationParams(
+        getOperationDefinition(original.operationId)?.secretParams,
+        parsedOriginal as Record<string, unknown>,
+      );
     } catch {
       throw new ValidationError("La solicitud original no tiene parámetros válidos");
     }
@@ -1350,7 +1372,7 @@ export class InfrastructureService {
       operationId: current.operationId,
       serverId: current.serverId,
     });
-    return decided;
+    return this.redactOperation(decided);
   }
 
   async processNextQueuedOperation(workerId: string, now = new Date()): Promise<boolean> {
@@ -1383,6 +1405,14 @@ export class InfrastructureService {
     let rawParams: unknown;
     try {
       rawParams = JSON.parse(operation.paramsJson) as unknown;
+    } catch {
+      return failed("Parámetros inválidos", baseAudit);
+    }
+    if (!rawParams || typeof rawParams !== "object" || Array.isArray(rawParams)) {
+      return failed("Parámetros inválidos", baseAudit);
+    }
+    try {
+      rawParams = revealOperationParams(definition.secretParams, rawParams as Record<string, unknown>);
     } catch {
       return failed("Parámetros inválidos", baseAudit);
     }

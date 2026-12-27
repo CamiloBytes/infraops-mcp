@@ -14,6 +14,9 @@ const fieldLabels: Record<string, string> = {
   profile: "Perfil",
   group: "Grupo local",
   member: "Usuario local",
+  userName: "Usuario local",
+  password: "Contraseña",
+  description: "Descripción",
   key: "Parámetro",
   value: "Valor",
   unitName: "Unidad systemd",
@@ -153,7 +156,7 @@ export function operationActions(
   };
 }
 
-export type OperationFormFieldKind = "select" | "boolean" | "list" | "number" | "text";
+export type OperationFormFieldKind = "select" | "boolean" | "list" | "number" | "text" | "password";
 
 export interface OperationFormField {
   name: string;
@@ -166,6 +169,7 @@ export interface OperationFormField {
 }
 
 function fieldKind(property: OperationParamsProperty): OperationFormFieldKind {
+  if (property.writeOnly === true || property.format === "password") return "password";
   if (property.enum?.length) return "select";
   if (property.type === "boolean") return "boolean";
   if (property.type === "array") return "list";
@@ -196,9 +200,11 @@ export function operationFormFields(operation: OperationCatalogEntry): Operation
               ? { hint: `Valor entero entre ${property.minimum ?? "…"} y ${property.maximum ?? "…"}.` }
               : {}),
           }
-          : kind === "text" && property.pattern
-            ? { placeholder: "Valor validado" }
-            : {}),
+          : kind === "password"
+            ? { hint: "Se cifra en reposo y no se muestra en el historial." }
+            : kind === "text" && property.pattern
+              ? { placeholder: "Valor validado" }
+              : {}),
     };
   });
 }
@@ -272,6 +278,10 @@ export function buildOperationParams(
         return { ok: false, message: `${field.label} no puede superar ${field.property.maximum}.` };
       }
       params[field.name] = numeric;
+      continue;
+    }
+    if (field.kind === "password") {
+      if (raw !== "" || field.required) params[field.name] = raw;
       continue;
     }
     const value = raw.trim();

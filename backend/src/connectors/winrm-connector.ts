@@ -66,6 +66,10 @@ import type {
   WindowsIdentityConnector,
   WindowsIisConnector,
   WindowsLicenseInfo,
+  WindowsLocalGroupInfo,
+  WindowsLocalUserInfo,
+  WindowsLocalUsersInventory,
+  WindowsLocalUserState,
   WindowsNetworkProfileCategory,
   WindowsNetworkProfileInfo,
   WindowsNetworkProfileState,
@@ -156,6 +160,7 @@ export type WinRmMode =
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
+  | "windowsLocalUserState" | "createWindowsLocalUser" | "setWindowsLocalUserPassword" | "setWindowsLocalUserDescription" | "removeWindowsLocalUser" | "windowsLocalUsers"
   | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool" | "iisInventory";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
@@ -961,6 +966,112 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     }
     $user = Get-LocalUser -Name $userName -ErrorAction Stop
     [pscustomobject]@{ userName = [string]$user.Name; enabled = [bool]$user.Enabled }
+  } elseif ($mode -eq 'windowsLocalUserState') {
+    $userName = [string]$req.userName
+    $user = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $user) {
+      [pscustomobject]@{ userName = $userName; exists = $false; enabled = $null; description = $null }
+    } else {
+      [pscustomobject]@{
+        userName = [string]$user.Name
+        exists = $true
+        enabled = [bool]$user.Enabled
+        description = if ($user.Description) { [string]$user.Description } else { $null }
+      }
+    }
+  } elseif ($mode -eq 'createWindowsLocalUser') {
+    $userName = [string]$req.userName
+    $existing = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $existing) { throw 'El usuario local ya existe' }
+    $securePassword = ConvertTo-SecureString -String ([string]$req.password) -AsPlainText -Force
+    $createParams = @{ Name = $userName; Password = $securePassword; ErrorAction = 'Stop' }
+    if ($req.description) { $createParams['Description'] = [string]$req.description }
+    New-LocalUser @createParams | Out-Null
+    $verify = Get-LocalUser -Name $userName -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{
+      userName = [string]$verify.Name
+      exists = $true
+      enabled = [bool]$verify.Enabled
+      description = if ($verify.Description) { [string]$verify.Description } else { $null }
+    }
+  } elseif ($mode -eq 'setWindowsLocalUserPassword') {
+    $userName = [string]$req.userName
+    $user = Get-LocalUser -Name $userName -ErrorAction Stop | Select-Object -First 1
+    $securePassword = ConvertTo-SecureString -String ([string]$req.password) -AsPlainText -Force
+    Set-LocalUser -Name $user.Name -Password $securePassword -ErrorAction Stop
+    $verify = Get-LocalUser -Name $userName -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{
+      userName = [string]$verify.Name
+      exists = $true
+      enabled = [bool]$verify.Enabled
+      description = if ($verify.Description) { [string]$verify.Description } else { $null }
+    }
+  } elseif ($mode -eq 'setWindowsLocalUserDescription') {
+    $userName = [string]$req.userName
+    $user = Get-LocalUser -Name $userName -ErrorAction Stop | Select-Object -First 1
+    Set-LocalUser -Name $user.Name -Description ([string]$req.description) -ErrorAction Stop
+    $verify = Get-LocalUser -Name $userName -ErrorAction Stop | Select-Object -First 1
+    [pscustomobject]@{
+      userName = [string]$verify.Name
+      exists = $true
+      enabled = [bool]$verify.Enabled
+      description = if ($verify.Description) { [string]$verify.Description } else { $null }
+    }
+  } elseif ($mode -eq 'removeWindowsLocalUser') {
+    $userName = [string]$req.userName
+    $user = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $user) { Remove-LocalUser -Name $user.Name -ErrorAction Stop }
+    [pscustomobject]@{ userName = $userName; exists = $false; enabled = $null; description = $null }
+  } elseif ($mode -eq 'windowsLocalUsers') {
+    $users = @()
+    $groups = @()
+    try {
+      $users = @(Get-LocalUser -ErrorAction Stop | Sort-Object Name | Select-Object -First 200 | ForEach-Object {
+        [pscustomobject]@{
+          name = [string]$_.Name
+          sid = if ($_.SID) { [string]$_.SID.Value } else { $null }
+          enabled = [bool]$_.Enabled
+          description = if ($_.Description) { [string]$_.Description } else { $null }
+          lastLogon = Format-DateTimeIso $_.LastLogon
+          passwordExpires = Format-DateTimeIso $_.PasswordExpires
+        }
+      })
+      $groups = @(Get-LocalGroup -ErrorAction Stop | Sort-Object Name | Select-Object -First 50 | ForEach-Object {
+        $group = $_
+        $members = @()
+        try {
+          $members = @(Get-LocalGroupMember -Group $group.Name -ErrorAction Stop | Sort-Object Name | Select-Object -First 25 | ForEach-Object { [string]$_.Name })
+        } catch { $members = @() }
+        [pscustomobject]@{
+          name = [string]$group.Name
+          sid = if ($group.SID) { [string]$group.SID.Value } else { $null }
+          description = if ($group.Description) { [string]$group.Description } else { $null }
+          members = @($members)
+        }
+      })
+    } catch {
+      try {
+        $users = @(Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True" -ErrorAction Stop | Sort-Object Name | Select-Object -First 200 | ForEach-Object {
+          [pscustomobject]@{
+            name = [string]$_.Name
+            sid = if ($_.SID) { [string]$_.SID } else { $null }
+            enabled = (-not [bool]$_.Disabled)
+            description = if ($_.Description) { [string]$_.Description } else { $null }
+            lastLogon = $null
+            passwordExpires = $null
+          }
+        })
+        $groups = @(Get-CimInstance Win32_Group -Filter "LocalAccount=True" -ErrorAction Stop | Sort-Object Name | Select-Object -First 50 | ForEach-Object {
+          [pscustomobject]@{
+            name = [string]$_.Name
+            sid = if ($_.SID) { [string]$_.SID } else { $null }
+            description = if ($_.Description) { [string]$_.Description } else { $null }
+            members = @()
+          }
+        })
+      } catch { throw 'No se pudieron consultar los usuarios locales de Windows' }
+    }
+    [pscustomobject]@{ supported = $true; users = @($users); groups = @($groups) }
   } elseif ($mode -eq 'rdpState' -or $mode -eq 'setRdpEnabled') {
     $rdpPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
     if ($mode -eq 'setRdpEnabled') {
@@ -2287,6 +2398,42 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     };
   }
 
+  async getWindowsLocalUsers(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsLocalUsers"), {});
+    const toText = (value: unknown, maxLength = 300): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, maxLength);
+    const toDateText = (value: unknown): string | null => {
+      const text = toText(value, 64);
+      if (!text) return null;
+      const parsed = new Date(text);
+      return Number.isNaN(parsed.getTime()) ? text : parsed.toISOString();
+    };
+    const users: WindowsLocalUserInfo[] = (Array.isArray(result.users) ? result.users : []).slice(0, 200).map((item) => {
+      const user = asObject<Record<string, unknown>>(item, {});
+      return {
+        name: String(user.name ?? "").slice(0, 64),
+        sid: toText(user.sid, 128),
+        enabled: user.enabled === true || String(user.enabled).toLowerCase() === "true",
+        description: toText(user.description, 300),
+        lastLogon: toDateText(user.lastLogon),
+        passwordExpires: toDateText(user.passwordExpires),
+      };
+    }).filter((user) => user.name.length > 0);
+    const groups: WindowsLocalGroupInfo[] = (Array.isArray(result.groups) ? result.groups : []).slice(0, 50).map((item) => {
+      const group = asObject<Record<string, unknown>>(item, {});
+      return {
+        name: String(group.name ?? "").slice(0, 64),
+        sid: toText(group.sid, 128),
+        description: toText(group.description, 300),
+        members: (Array.isArray(group.members) ? group.members : []).slice(0, 25).map((member) => String(member).slice(0, 200)).filter((member) => member.length > 0),
+      };
+    }).filter((group) => group.name.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      users,
+      groups,
+    };
+  }
+
   async getWindowsNetworkProfiles(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory> {
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsNetworkProfiles"), {});
     const profiles: WindowsNetworkProfileInfo[] = (Array.isArray(result.profiles) ? result.profiles : []).slice(0, 50).map((item) => {
@@ -2398,6 +2545,87 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     this.validateWindowsLocalUserName(userName);
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setLocalUserEnabled", { userName, enabled }), {});
     return this.normalizeLocalUserEnabledState(result, userName);
+  }
+
+  private validateWindowsLocalUserPassword(password: string): void {
+    if (typeof password !== "string" || password.length < 12 || password.length > 128 || !/^[\x20-\x7E]+$/.test(password)) {
+      throw new Error("La contraseña debe tener entre 12 y 128 caracteres ASCII imprimibles");
+    }
+  }
+
+  private validateWindowsLocalUserDescription(description: string): void {
+    if (typeof description !== "string" || description.length > 48 || /[\u0000-\u001f\u007f]/.test(description)) {
+      throw new Error("La descripción del usuario local no es válida");
+    }
+  }
+
+  private normalizeWindowsLocalUserState(result: Record<string, unknown>, userName: string): WindowsLocalUserState {
+    const exists = result.exists === true || String(result.exists).toLowerCase() === "true";
+    const enabledValue = result.enabled;
+    const enabled = enabledValue === true || String(enabledValue).toLowerCase() === "true"
+      ? true
+      : enabledValue === false || String(enabledValue).toLowerCase() === "false"
+        ? false
+        : null;
+    const description = result.description === null || result.description === undefined || result.description === ""
+      ? null
+      : String(result.description).slice(0, 48);
+    return {
+      userName: String(result.userName ?? userName),
+      exists,
+      enabled: exists ? enabled : null,
+      description: exists ? description : null,
+    };
+  }
+
+  async getWindowsLocalUserState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<WindowsLocalUserState> {
+    this.validateWindowsLocalUserName(userName);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsLocalUserState", { userName }), {});
+    return this.normalizeWindowsLocalUserState(result, userName);
+  }
+
+  async createWindowsLocalUser(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { userName: string; password: string; description: string | null },
+  ): Promise<WindowsLocalUserState> {
+    this.validateWindowsLocalUserName(input.userName);
+    this.validateWindowsLocalUserPassword(input.password);
+    if (input.description !== null && input.description !== undefined) this.validateWindowsLocalUserDescription(input.description);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "createWindowsLocalUser", {
+      userName: input.userName,
+      password: input.password,
+      description: input.description ?? null,
+    }), {});
+    const state = this.normalizeWindowsLocalUserState(result, input.userName);
+    if (!state.exists) throw new Error("Windows no confirmó la creación del usuario local");
+    return state;
+  }
+
+  async setWindowsLocalUserPassword(server: ServerRecord, credentials: ServerCredentials, userName: string, password: string): Promise<WindowsLocalUserState> {
+    this.validateWindowsLocalUserName(userName);
+    this.validateWindowsLocalUserPassword(password);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsLocalUserPassword", { userName, password }), {});
+    const state = this.normalizeWindowsLocalUserState(result, userName);
+    if (!state.exists) throw new Error("El usuario local no existe");
+    return state;
+  }
+
+  async setWindowsLocalUserDescription(server: ServerRecord, credentials: ServerCredentials, userName: string, description: string): Promise<WindowsLocalUserState> {
+    this.validateWindowsLocalUserName(userName);
+    this.validateWindowsLocalUserDescription(description);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setWindowsLocalUserDescription", { userName, description }), {});
+    const state = this.normalizeWindowsLocalUserState(result, userName);
+    if (!state.exists) throw new Error("El usuario local no existe");
+    return state;
+  }
+
+  async removeWindowsLocalUser(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<WindowsLocalUserState> {
+    this.validateWindowsLocalUserName(userName);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "removeWindowsLocalUser", { userName }), {});
+    const state = this.normalizeWindowsLocalUserState(result, userName);
+    if (state.exists) throw new Error("Windows no confirmó la eliminación del usuario local");
+    return state;
   }
 
   private normalizeRdpEnabledState(result: Record<string, unknown>): RdpEnabledState {

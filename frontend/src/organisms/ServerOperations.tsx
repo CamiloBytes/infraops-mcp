@@ -30,6 +30,11 @@ function inputFor(
     return <Input required={field.required} type="number" step={1} min={field.property.minimum} max={field.property.maximum}
       value={value} placeholder={field.placeholder} onChange={(event) => onChange(event.target.value)} />;
   }
+  if (field.kind === "password") {
+    return <Input required={field.required} type="password" autoComplete="new-password" value={value}
+      minLength={field.property.minLength} maxLength={field.property.maxLength}
+      onChange={(event) => onChange(event.target.value)} />;
+  }
   return <Input required={field.required} value={value} maxLength={field.property.maxLength} placeholder={field.placeholder}
     onChange={(event) => onChange(event.target.value)} />;
 }

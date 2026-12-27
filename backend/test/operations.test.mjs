@@ -206,7 +206,14 @@ function makeConnector() {
   let powerScheduledAt = null;
   let failNextPowerSchedule = false;
   let failNextFirewallProfileSet = false;
+  let failNextLocalUserDescription = false;
+  let failNextLocalUserCreateAfterCreate = false;
   let networkProfileCategory = "public";
+  const localUsers = new Map([
+    ["fixture", { userName: "fixture", exists: true, enabled: true, description: null }],
+    ["operador", { userName: "operador", exists: true, enabled: true, description: "Cuenta de prueba" }],
+  ]);
+  const localUserPasswords = new Map();
   const firewallProfiles = new Map([
     ["domain", { profile: "domain", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: true, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
     ["private", { profile: "private", enabled: true, defaultInboundAction: "block", defaultOutboundAction: "allow", logBlocked: false, logAllowed: false, logFileName: "C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log", logMaxSizeKilobytes: 4096 }],
@@ -222,6 +229,8 @@ function makeConnector() {
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
     failNextFirewallProfileSet(value) { failNextFirewallProfileSet = value; },
+    failNextLocalUserDescription(value) { failNextLocalUserDescription = value; },
+    failNextLocalUserCreateAfterCreate(value) { failNextLocalUserCreateAfterCreate = value; },
     setNetworkProfileCategory(value) { networkProfileCategory = value; },
     failNextRegistrySet(value) { failNextRegistrySet = value; },
     resetPowerSchedule() { powerAction = null; powerScheduledAt = null; },
@@ -343,6 +352,47 @@ function makeConnector() {
       calls.push(["setLocalUserEnabled", userName, enabled]);
       localUserEnabled = enabled;
       return { userName, enabled };
+    },
+    async getWindowsLocalUserState(_server, _credentials, userName) {
+      calls.push(["getWindowsLocalUserState", userName]);
+      const user = localUsers.get(userName);
+      return user ? structuredClone(user) : { userName, exists: false, enabled: null, description: null };
+    },
+    async createWindowsLocalUser(_server, _credentials, input) {
+      calls.push(["createWindowsLocalUser", input.userName, input.description]);
+      if (localUsers.get(input.userName)?.exists) throw new Error("El usuario local ya existe");
+      const user = { userName: input.userName, exists: true, enabled: true, description: input.description ?? null };
+      localUsers.set(input.userName, user);
+      localUserPasswords.set(input.userName, input.password);
+      if (failNextLocalUserCreateAfterCreate) {
+        failNextLocalUserCreateAfterCreate = false;
+        throw new Error("fallo posterior a la creación de prueba");
+      }
+      return structuredClone(user);
+    },
+    async setWindowsLocalUserPassword(_server, _credentials, userName, password) {
+      calls.push(["setWindowsLocalUserPassword", userName]);
+      const user = localUsers.get(userName);
+      if (!user?.exists) throw new Error("El usuario local no existe");
+      localUserPasswords.set(userName, password);
+      return structuredClone(user);
+    },
+    async setWindowsLocalUserDescription(_server, _credentials, userName, description) {
+      calls.push(["setWindowsLocalUserDescription", userName, description]);
+      if (failNextLocalUserDescription) {
+        failNextLocalUserDescription = false;
+        throw new Error("fallo de descripción de prueba");
+      }
+      const user = localUsers.get(userName);
+      if (!user?.exists) throw new Error("El usuario local no existe");
+      user.description = description === "" ? null : description;
+      return structuredClone(user);
+    },
+    async removeWindowsLocalUser(_server, _credentials, userName) {
+      calls.push(["removeWindowsLocalUser", userName]);
+      const user = localUsers.get(userName);
+      if (user?.exists) localUsers.set(userName, { userName, exists: false, enabled: null, description: null });
+      return { userName, exists: false, enabled: null, description: null };
     },
     async getRdpEnabledState() {
       calls.push(["getRdpEnabledState"]);
@@ -633,7 +683,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 29);
+    assert.equal(catalog.json.operations.length, 33);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1591,6 +1641,150 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(JSON.parse(networkProfileApproved.result).observed, "private");
     assert.ok(connector.calls.some((call) => call[0] === "setWindowsNetworkProfileCategory" && call[1] === 1 && call[2] === "private"));
 
+    const weakLocalUserPassword = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.create", serverId: windowsServer.id, params: { userName: "nuevo.usuario", password: "corta" } },
+    });
+    assert.equal(weakLocalUserPassword.status, 400);
+    const protectedLocalUserCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.create", serverId: windowsServer.id, params: { userName: "Administrator", password: "ClaveSegura-1234!" } },
+    });
+    assert.equal(protectedLocalUserCreate.status, 400);
+    const longLocalUserDescription = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.create", serverId: windowsServer.id, params: { userName: "nuevo.usuario", password: "ClaveSegura-1234!", description: "x".repeat(49) } },
+    });
+    assert.equal(longLocalUserDescription.status, 400);
+    const controlLocalUserDescription = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_description", serverId: windowsServer.id, params: { userName: "operador", description: "linea\nnueva" } },
+    });
+    assert.equal(controlLocalUserDescription.status, 400);
+    const protectedLocalUserDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.delete", serverId: windowsServer.id, params: { userName: "Guest" } },
+    });
+    assert.equal(protectedLocalUserDelete.status, 400);
+
+    const localUserCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.create", serverId: windowsServer.id, params: { userName: "nuevo.usuario", password: "ClaveSegura-1234!", description: "Cuenta de respaldo" } },
+    });
+    assert.equal(localUserCreate.status, 201);
+    assert.equal(JSON.parse(localUserCreate.json.operation.planJson).before, "absent");
+    assert.equal(JSON.parse(localUserCreate.json.operation.planJson).requested, "present");
+    assert.equal(JSON.parse(localUserCreate.json.operation.paramsJson).password, "[redacted]");
+    const storedLocalUserCreate = operations.get(localUserCreate.json.operation.id);
+    assert.match(storedLocalUserCreate.paramsJson, /enc:v1:/);
+    assert.doesNotMatch(storedLocalUserCreate.paramsJson, /ClaveSegura-1234!/);
+    await app.locals.infrastructure.approveOperation(admin2, localUserCreate.json.operation.id);
+    await drainOperations();
+    const localUserCreated = await app.locals.infrastructure.getOperation(admin2, localUserCreate.json.operation.id);
+    assert.equal(localUserCreated.status, "succeeded");
+    assert.equal(JSON.parse(localUserCreated.result).observed, "present");
+    assert.equal(JSON.parse(localUserCreated.paramsJson).password, "[redacted]");
+    assert.ok(connector.calls.some((call) => call[0] === "createWindowsLocalUser" && call[1] === "nuevo.usuario" && call[2] === "Cuenta de respaldo"));
+
+    connector.failNextLocalUserCreateAfterCreate(true);
+    const failedLocalUserCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.create", serverId: windowsServer.id, params: { userName: "fallido.local", password: "OtraClave-1234!", description: "Temporal" } },
+    });
+    assert.equal(failedLocalUserCreate.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, failedLocalUserCreate.json.operation.id);
+    await drainOperations();
+    const failedLocalUserCreateApproved = await app.locals.infrastructure.getOperation(admin2, failedLocalUserCreate.json.operation.id);
+    assert.equal(failedLocalUserCreateApproved.status, "failed");
+    assert.equal(JSON.parse(failedLocalUserCreateApproved.result).rollback, "succeeded");
+    assert.equal(connector.calls.at(-1)[0], "removeWindowsLocalUser");
+    assert.equal(connector.calls.at(-1)[1], "fallido.local");
+
+    const localUserPassword = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_password", serverId: windowsServer.id, params: { userName: "nuevo.usuario", password: "NuevaClave-5678!" } },
+    });
+    assert.equal(localUserPassword.status, 201);
+    assert.equal(JSON.parse(localUserPassword.json.operation.planJson).before, "present");
+    assert.equal(JSON.parse(localUserPassword.json.operation.planJson).requested, "present");
+    assert.equal(JSON.parse(localUserPassword.json.operation.paramsJson).password, "[redacted]");
+    const storedLocalUserPassword = operations.get(localUserPassword.json.operation.id);
+    assert.match(storedLocalUserPassword.paramsJson, /enc:v1:/);
+    assert.doesNotMatch(storedLocalUserPassword.paramsJson, /NuevaClave-5678!/);
+    await app.locals.infrastructure.approveOperation(admin2, localUserPassword.json.operation.id);
+    await drainOperations();
+    const localUserPasswordApproved = await app.locals.infrastructure.getOperation(admin2, localUserPassword.json.operation.id);
+    assert.equal(localUserPasswordApproved.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsLocalUserPassword" && call[1] === "nuevo.usuario"));
+    const managementPassword = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_password", serverId: windowsServer.id, params: { userName: "fixture", password: "OtraClave-1234!" } },
+    });
+    assert.equal(managementPassword.status, 400);
+    assert.match(managementPassword.json.error, /conector de gestión/);
+    const missingLocalUserPassword = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_password", serverId: windowsServer.id, params: { userName: "no.existe", password: "OtraClave-1234!" } },
+    });
+    assert.equal(missingLocalUserPassword.status, 400);
+    assert.match(missingLocalUserPassword.json.error, /no existe/);
+
+    const localUserDescription = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_description", serverId: windowsServer.id, params: { userName: "operador", description: "Operador de turno" } },
+    });
+    assert.equal(localUserDescription.status, 201);
+    assert.equal(JSON.parse(localUserDescription.json.operation.planJson).before, "Cuenta de prueba");
+    assert.equal(JSON.parse(localUserDescription.json.operation.planJson).requested, "Operador de turno");
+    await app.locals.infrastructure.approveOperation(admin2, localUserDescription.json.operation.id);
+    await drainOperations();
+    const localUserDescriptionApproved = await app.locals.infrastructure.getOperation(admin2, localUserDescription.json.operation.id);
+    assert.equal(localUserDescriptionApproved.status, "succeeded");
+    assert.equal(JSON.parse(localUserDescriptionApproved.result).observed, "Operador de turno");
+    assert.ok(connector.calls.some((call) => call[0] === "setWindowsLocalUserDescription" && call[1] === "operador" && call[2] === "Operador de turno"));
+
+    connector.failNextLocalUserDescription(true);
+    const failedLocalUserDescription = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_description", serverId: windowsServer.id, params: { userName: "operador", description: "Otro texto" } },
+    });
+    assert.equal(failedLocalUserDescription.status, 201);
+    await app.locals.infrastructure.approveOperation(admin2, failedLocalUserDescription.json.operation.id);
+    await drainOperations();
+    const failedLocalUserDescriptionApproved = await app.locals.infrastructure.getOperation(admin2, failedLocalUserDescription.json.operation.id);
+    assert.equal(failedLocalUserDescriptionApproved.status, "failed");
+    assert.equal(JSON.parse(failedLocalUserDescriptionApproved.result).rollback, "succeeded");
+    assert.equal(connector.calls.at(-1)[0], "setWindowsLocalUserDescription");
+    assert.equal(connector.calls.at(-1)[1], "operador");
+    assert.equal(connector.calls.at(-1)[2], "Operador de turno");
+
+    const localUserDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.delete", serverId: windowsServer.id, params: { userName: "nuevo.usuario" } },
+    });
+    assert.equal(localUserDelete.status, 201);
+    assert.equal(JSON.parse(localUserDelete.json.operation.planJson).before, "present");
+    assert.equal(JSON.parse(localUserDelete.json.operation.planJson).requested, "absent");
+    await app.locals.infrastructure.approveOperation(admin2, localUserDelete.json.operation.id);
+    await drainOperations();
+    const localUserDeleted = await app.locals.infrastructure.getOperation(admin2, localUserDelete.json.operation.id);
+    assert.equal(localUserDeleted.status, "succeeded");
+    assert.equal(JSON.parse(localUserDeleted.result).observed, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "removeWindowsLocalUser" && call[1] === "nuevo.usuario"));
+    const missingLocalUserDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.delete", serverId: windowsServer.id, params: { userName: "nuevo.usuario" } },
+    });
+    assert.equal(missingLocalUserDelete.status, 400);
+    assert.match(missingLocalUserDelete.json.error, /no existe/);
+    const managementDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.delete", serverId: windowsServer.id, params: { userName: "fixture" } },
+    });
+    assert.equal(managementDelete.status, 400);
+    assert.match(managementDelete.json.error, /conector de gestión/);
+    assert.doesNotMatch(JSON.stringify(audits), /ClaveSegura-1234!|NuevaClave-5678!|OtraClave-1234!/);
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -1801,6 +1995,54 @@ test("WinRM: usuario local y RDP normalizan estado y validan entradas", async ()
   assert.deepEqual(modes.map((entry) => entry.mode), ["localUserState", "setLocalUserEnabled", "rdpState", "setRdpEnabled"]);
   await assert.rejects(() => connector.getLocalUserEnabledState(serverRecord, credentials, "Administrator"), /no es válido/);
   await assert.rejects(() => connector.setLocalUserEnabled(serverRecord, credentials, "operador*", false), /no es válido/);
+});
+
+test("WinRM: usuarios locales normalizan estado, inventario y validan contraseña y descripción", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "windowsLocalUserState") {
+      if (extra.userName === "ausente") return { userName: extra.userName, exists: false, enabled: null, description: null };
+      return { userName: extra.userName, exists: true, enabled: "True", description: "Operador local" };
+    }
+    if (mode === "createWindowsLocalUser" || mode === "setWindowsLocalUserPassword" || mode === "setWindowsLocalUserDescription") {
+      return { userName: extra.userName, exists: true, enabled: true, description: extra.description ?? "Operador local" };
+    }
+    if (mode === "removeWindowsLocalUser") return { userName: extra.userName, exists: false, enabled: null, description: null };
+    if (mode === "windowsLocalUsers") {
+      return {
+        supported: true,
+        users: [{ name: "operador", sid: "S-1-5-21-1000", enabled: true, description: "Operador local", lastLogon: "2026-12-27T09:00:00.000Z", passwordExpires: null }],
+        groups: [{ name: "Administradores", sid: "S-1-5-32-544", description: "Grupo de administradores", members: ["SERVER\\Administrator"] }],
+      };
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const missing = await connector.getWindowsLocalUserState(serverRecord, credentials, "ausente");
+  assert.deepEqual(missing, { userName: "ausente", exists: false, enabled: null, description: null });
+  const existing = await connector.getWindowsLocalUserState(serverRecord, credentials, "operador");
+  assert.deepEqual(existing, { userName: "operador", exists: true, enabled: true, description: "Operador local" });
+  const created = await connector.createWindowsLocalUser(serverRecord, credentials, { userName: "nuevo.usuario", password: "ClaveSegura-1234!", description: "Respaldo" });
+  assert.equal(created.exists, true);
+  assert.equal(created.description, "Respaldo");
+  const passwordChanged = await connector.setWindowsLocalUserPassword(serverRecord, credentials, "operador", "OtraClave-1234!");
+  assert.equal(passwordChanged.exists, true);
+  const described = await connector.setWindowsLocalUserDescription(serverRecord, credentials, "operador", "Nueva descripción");
+  assert.equal(described.description, "Nueva descripción");
+  const removed = await connector.removeWindowsLocalUser(serverRecord, credentials, "nuevo.usuario");
+  assert.equal(removed.exists, false);
+  const inventory = await connector.getWindowsLocalUsers(serverRecord, credentials);
+  assert.equal(inventory.supported, true);
+  assert.deepEqual(inventory.users, [{ name: "operador", sid: "S-1-5-21-1000", enabled: true, description: "Operador local", lastLogon: "2026-12-27T09:00:00.000Z", passwordExpires: null }]);
+  assert.deepEqual(inventory.groups, [{ name: "Administradores", sid: "S-1-5-32-544", description: "Grupo de administradores", members: ["SERVER\\Administrator"] }]);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["windowsLocalUserState", "windowsLocalUserState", "createWindowsLocalUser", "setWindowsLocalUserPassword", "setWindowsLocalUserDescription", "removeWindowsLocalUser", "windowsLocalUsers"]);
+  await assert.rejects(() => connector.getWindowsLocalUserState(serverRecord, credentials, "Administrator"), /no es válido/);
+  await assert.rejects(() => connector.createWindowsLocalUser(serverRecord, credentials, { userName: "nuevo.usuario", password: "corta", description: null }), /12 y 128/);
+  await assert.rejects(() => connector.createWindowsLocalUser(serverRecord, credentials, { userName: "nuevo.usuario", password: "ClaveSegura-1234!", description: "x".repeat(49) }), /descripción/);
+  await assert.rejects(() => connector.setWindowsLocalUserDescription(serverRecord, credentials, "operador", "linea\nnueva"), /descripción/);
 });
 
 test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () => {

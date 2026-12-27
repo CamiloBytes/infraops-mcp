@@ -58,6 +58,7 @@ export interface CapabilityOperationDefinition<Id extends string, C extends Conn
   schema: z.ZodType;
   summarize: (params: never) => string;
   connectorCapability: C;
+  secretParams?: readonly string[];
   normalizeParams?: (params: Record<string, unknown>) => Record<string, unknown>;
   readState: (context: OperationContext<C>) => Promise<OperationState>;
   requestedValue: (params: Record<string, unknown>, currentValue?: OperationStateValue) => OperationStateValue;
@@ -84,6 +85,7 @@ export interface RegisteredOperation<Id extends string = string> {
   schema: z.ZodType;
   summarize: (params: never) => string;
   connectorCapability: ConnectorCapability;
+  secretParams?: readonly string[];
   normalizeParams?: (params: Record<string, unknown>) => Record<string, unknown>;
   readState: (context: OperationRuntimeContext) => Promise<OperationState>;
   requestedValue: (params: Record<string, unknown>, currentValue?: OperationStateValue) => OperationStateValue;
@@ -121,6 +123,7 @@ export function defineOperation<Id extends string, C extends ConnectorCapability
     schema: definition.schema,
     summarize: definition.summarize,
     connectorCapability: definition.connectorCapability,
+    ...(definition.secretParams ? { secretParams: definition.secretParams } : {}),
     readState: (context) => definition.readState(capabilityContext(context)),
     requestedValue: definition.requestedValue,
     apply: (context, value, options) => definition.apply(capabilityContext(context), value, options),

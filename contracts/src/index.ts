@@ -81,6 +81,8 @@ export interface OperationParamsProperty {
   minimum?: number;
   maximum?: number;
   default?: number;
+  writeOnly?: boolean;
+  format?: string;
 }
 
 export interface OperationParamsSchema {

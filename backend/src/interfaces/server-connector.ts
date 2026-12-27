@@ -607,6 +607,28 @@ export interface WindowsSessionsInventory {
   sessions: WindowsSessionInfo[];
 }
 
+export interface WindowsLocalUserInfo {
+  name: string;
+  sid: string | null;
+  enabled: boolean;
+  description: string | null;
+  lastLogon: string | null;
+  passwordExpires: string | null;
+}
+
+export interface WindowsLocalGroupInfo {
+  name: string;
+  sid: string | null;
+  description: string | null;
+  members: string[];
+}
+
+export interface WindowsLocalUsersInventory {
+  supported: boolean;
+  users: WindowsLocalUserInfo[];
+  groups: WindowsLocalGroupInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -625,6 +647,7 @@ export interface ServerInventoryConnector {
   getWindowsVssInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory>;
   getWindowsSessions?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory>;
   getWindowsNetworkProfiles?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory>;
+  getWindowsLocalUsers?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -723,6 +746,13 @@ export interface LocalUserEnabledState {
   enabled: boolean;
 }
 
+export interface WindowsLocalUserState {
+  userName: string;
+  exists: boolean;
+  enabled: boolean | null;
+  description: string | null;
+}
+
 export interface WindowsProcessState {
   pid: number;
   name: string | null;
@@ -819,6 +849,15 @@ export interface WindowsIdentityConnector {
   setLocalGroupMember(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string, present: boolean): Promise<LocalGroupMemberState>;
   getLocalUserEnabledState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
   setLocalUserEnabled(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
+  getWindowsLocalUserState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<WindowsLocalUserState>;
+  createWindowsLocalUser(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { userName: string; password: string; description: string | null },
+  ): Promise<WindowsLocalUserState>;
+  setWindowsLocalUserPassword(server: ServerRecord, credentials: ServerCredentials, userName: string, password: string): Promise<WindowsLocalUserState>;
+  setWindowsLocalUserDescription(server: ServerRecord, credentials: ServerCredentials, userName: string, description: string): Promise<WindowsLocalUserState>;
+  removeWindowsLocalUser(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<WindowsLocalUserState>;
   getRdpEnabledState(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;
   setRdpEnabled(server: ServerRecord, credentials: ServerCredentials, enabled: boolean): Promise<RdpEnabledState>;
 }

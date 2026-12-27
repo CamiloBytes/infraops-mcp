@@ -458,6 +458,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsNetworkProfiles(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_local_users",
+    description: "Lista usuarios y grupos locales de Windows: usuarios con SID, estado habilitado, descripción, último inicio y expiración de contraseña (máximo 200); grupos con SID, descripción y hasta 25 miembros (máximo 50 grupos). En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar los usuarios locales de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsLocalUsers(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",

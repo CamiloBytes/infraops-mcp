@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: dominio completo de usuarios locales Windows con secretos cifrados (bloque 2AH)
+
+### Objetivo
+
+Completar la gestión de usuarios locales de Windows como funcionalidad integral: inventario detallado de usuarios/grupos, crear cuenta, cambiar contraseña, actualizar descripción y eliminar, con contraseñas cifradas en reposo, redactadas en la API y campo `password` en el formulario dinámico.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `contracts/src/index.ts`, `backend/src/operations/controlled-operation.ts` y `backend/src/operations/secret-params.ts` (nuevo): metadatos `writeOnly`/`format` en el esquema JSON, `secretParams` en la definición de operación y helpers `protectOperationParams`/`revealOperationParams`/`redactOperationParamsJson` con AES-256-GCM (`enc:v1:`) y marcador `[redacted]`.
+- `backend/src/services/infrastructure-service.ts`: cifrado de parámetros secretos antes de persistir, descifrado solo al ejecutar/reintentar, redacción en `requestOperation`/`getOperation`/`listOperations`/`approve`/`reject`/`cancel`/`retry`, y método `windowsLocalUsers` vía `ConnectorInvocation` preset `inventory`.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/interfaces/index.ts` y `backend/src/connectors/winrm-connector.ts`: tipos `WindowsLocalUserInfo`/`WindowsLocalGroupInfo`/`WindowsLocalUsersInventory`/`WindowsLocalUserState`; modos `windowsLocalUsers`, `windowsLocalUserState`, `createWindowsLocalUser`, `setWindowsLocalUserPassword`, `setWindowsLocalUserDescription`, `removeWindowsLocalUser`; validación de contraseña (12-128 ASCII imprimibles) y descripción (máximo 48, sin controles); `Get-LocalUser`/`Get-LocalGroup`/`Get-LocalGroupMember` con fallback CIM.
+- `backend/src/operations/windows/identity.ts`: operaciones `windows.local_user.create`, `windows.local_user.set_password`, `windows.local_user.set_description` y `windows.local_user.delete` con `secretParams: ["password"]`, snapshot/rollback donde aplica, bloqueo de cuentas protegidas y de la cuenta del conector de gestión.
+- `backend/src/capabilities/registry.ts`: tool `servers.windows_local_users` (`servers:inventory:read`, `supported=false` fuera de Windows).
+- `frontend/src/operations.ts` y `frontend/src/organisms/ServerOperations.tsx`: tipo de campo `password` (`writeOnly`/`format: password`), input `type="password"` con `autoComplete="new-password"`, pista de cifrado en reposo y sin recorte del valor.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/windows-inventory.test.mjs` y `frontend/test/operations.test.mjs`: cifrado/redacción de contraseñas, ciclo create/password/description/delete con rollback y guardas, normalización WinRM, inventario/auditoría, tool y formulario; catálogo actualizado a 33 operaciones.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 124 pruebas totales, 119 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: dominio firewall completo (perfiles de firewall, perfiles de red y categoría) (bloque 2AG)
 
 ### Objetivo

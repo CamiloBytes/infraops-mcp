@@ -241,3 +241,38 @@ test("operations frontend: runConfirmedMutation unifica confirmar, mutar, avisar
   });
   assert.deepEqual(failed, [["error", "fallo"]]);
 });
+
+test("operations frontend: campos writeOnly se renderizan como contraseña y no se recortan", () => {
+  const operation = {
+    ...baseOperation,
+    id: "windows.local_user.create",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        userName: { type: "string", minLength: 1, maxLength: 64 },
+        password: { type: "string", minLength: 12, maxLength: 128, writeOnly: true, format: "password" },
+        description: { type: "string", maxLength: 48 },
+      },
+      required: ["userName", "password"],
+      additionalProperties: false,
+    },
+  };
+  const fields = operationFormFields(operation);
+  const passwordField = fields.find((field) => field.name === "password");
+  assert.equal(passwordField?.kind, "password");
+  assert.equal(passwordField?.required, true);
+  assert.match(passwordField?.hint ?? "", /cifra en reposo/);
+  assert.equal(operationFieldLabel("userName"), "Usuario local");
+  assert.equal(operationFieldLabel("password"), "Contraseña");
+  assert.equal(operationFieldLabel("description"), "Descripción");
+
+  const built = buildOperationParams(operation, {
+    userName: "operador",
+    password: " ClaveSegura-1234! ",
+    description: "Cuenta de servicio",
+  });
+  assert.equal(built.ok, true);
+  assert.equal(built.params.password, " ClaveSegura-1234! ");
+  assert.equal(built.params.userName, "operador");
+  assert.equal(built.params.description, "Cuenta de servicio");
+});
