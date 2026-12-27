@@ -77,7 +77,7 @@ export function registerOperationsController(router: Router, repository: Infrast
     }
   });
 
-  router.post("/api/operations", requireAuth, rateLimit(60, 15 * 60 * 1000), async (request, response, next) => {
+  router.post("/api/operations", requireAuth, rateLimit(300, 15 * 60 * 1000), async (request, response, next) => {
     try {
       const input = requestSchema.parse(request.body);
       const operation = await infrastructure.requestOperation(request.user!, input);

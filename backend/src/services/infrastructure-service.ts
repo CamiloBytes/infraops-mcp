@@ -1311,7 +1311,9 @@ export class InfrastructureService {
     } else if (operationId === "windows.iis.app_pool.set_state") {
       supported = typeof connector.getIisAppPoolState === "function" && typeof connector.setIisAppPoolState === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
-      supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
+      supported = typeof connector.getFirewallRuleState === "function"
+        && typeof connector.setFirewallRuleEnabled === "function"
+        && typeof connector.getFirewallRuleSnapshot === "function";
     } else if (operationId === "windows.scheduled_task.run") {
       supported = typeof connector.getScheduledTaskRunState === "function" && typeof connector.runScheduledTask === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
@@ -1339,6 +1341,62 @@ export class InfrastructureService {
     if (operationId === "windows.scheduled_task.run") return "available";
     if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
     return Boolean(params.enabled);
+  }
+
+  private criticalFirewallPorts(serverPort: number): number[] {
+    return [...new Set([serverPort, 3389, 5985, 5986])];
+  }
+
+  private portSpecCoversCritical(spec: string | null | undefined, criticalPorts: number[]): boolean {
+    const value = (spec ?? "").trim();
+    if (!value || value === "*" || value.toLowerCase() === "any") return true;
+    return value.split(",").some((part) => {
+      const trimmed = part.trim();
+      if (/^\d+$/.test(trimmed)) return criticalPorts.includes(Number(trimmed));
+      const range = trimmed.match(/^(\d+)-(\d+)$/);
+      if (!range) return false;
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      return criticalPorts.some((port) => port >= start && port <= end);
+    });
+  }
+
+  private isCriticalFirewallAllowRule(snapshot: FirewallRuleSnapshot, serverPort: number): boolean {
+    const direction = (snapshot.direction ?? "").toLowerCase();
+    const action = (snapshot.action ?? "").toLowerCase();
+    const protocol = (snapshot.protocol ?? "").toLowerCase();
+    if (!direction.includes("inbound") || action !== "allow") return false;
+    if (protocol && !protocol.includes("tcp") && !protocol.includes("any")) return false;
+    return this.portSpecCoversCritical(snapshot.localPort, this.criticalFirewallPorts(serverPort));
+  }
+
+  private assertSafeFirewallContext(operationId: OperationId, params: Record<string, unknown>, state: { snapshot?: unknown }, serverPort: number): void {
+    if (operationId === "windows.firewall.rule.create") {
+      const direction = String(params.direction);
+      const action = String(params.action);
+      const protocol = String(params.protocol);
+      if (direction === "inbound" && action === "block" && (protocol === "tcp" || protocol === "udp")) {
+        const localPort = params.localPort === undefined ? undefined : String(params.localPort);
+        if (!localPort) throw new ValidationError("Una regla de bloqueo entrante debe indicar un puerto local concreto");
+        if (this.portSpecCoversCritical(localPort, this.criticalFirewallPorts(serverPort))) {
+          throw new ValidationError("No se puede crear una regla de bloqueo entrante que cubra un puerto de acceso crítico (WinRM/RDP)");
+        }
+      }
+      return;
+    }
+    if (operationId === "windows.firewall.rule.set_enabled" && params.enabled === false) {
+      const snapshot = state.snapshot as FirewallRuleSnapshot | undefined;
+      if (snapshot && this.isCriticalFirewallAllowRule(snapshot, serverPort)) {
+        throw new ValidationError("No se puede deshabilitar una regla que permite un puerto de acceso crítico (WinRM/RDP)");
+      }
+      return;
+    }
+    if (operationId === "windows.firewall.rule.delete") {
+      const snapshot = state.snapshot as FirewallRuleSnapshot | undefined;
+      if (snapshot && this.isCriticalFirewallAllowRule(snapshot, serverPort)) {
+        throw new ValidationError("No se puede eliminar una regla que permite un puerto de acceso crítico (WinRM/RDP)");
+      }
+    }
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
@@ -1422,8 +1480,10 @@ export class InfrastructureService {
     if (operationId === "windows.firewall.rule.set_enabled") {
       const ruleName = String(params.ruleName);
       if (typeof connector.getFirewallRuleState !== "function") throw new ConnectorError("El conector no admite firewall de Windows");
+      if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
       const state = await connector.getFirewallRuleState(server, credentials, ruleName);
-      return { value: state.enabled as string | boolean, target: `firewall:${ruleName}` };
+      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
+      return { value: state.enabled as string | boolean, target: `firewall:${ruleName}`, snapshot };
     }
     if (operationId === "windows.scheduled_task.set_enabled") {
       const taskName = String(params.taskName);
@@ -1621,6 +1681,7 @@ export class InfrastructureService {
     if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
       throw new ValidationError("La tarea programada no está habilitada");
     }
+    this.assertSafeFirewallContext(definition.id, params, state, server.port);
     const requestedValue = this.operationRequestedValue(definition.id, params);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
     const plan = {
@@ -1841,6 +1902,7 @@ export class InfrastructureService {
         timeoutMs,
         "Tiempo de lectura del estado inicial agotado",
       );
+      this.assertSafeFirewallContext(definition.id, params, before, server.port);
       previousValue = before.value;
       previousSnapshot = before.snapshot;
       target = before.target;

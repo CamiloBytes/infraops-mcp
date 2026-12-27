@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: salvaguarda de puertos críticos en operaciones de firewall
+
+### Objetivo
+
+Evitar que una regla de firewall bloquee o elimine el acceso de administración al servidor (puerto de gestión/WinRM, RDP).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/services/infrastructure-service.ts`: validación `assertSafeFirewallContext` en solicitud y ejecución; rechaza reglas entrantes `block` TCP/UDP sin puerto concreto o que cubran `server.port`, 3389, 5985 o 5986 (incluidos rangos); rechaza deshabilitar/eliminar reglas entrantes `allow` que cubran esos puertos o todos; lee snapshot también para `set_enabled`.
+- `backend/src/controllers/operations-controller.ts`: límite de creación de solicitudes ampliado a 300/15 min para soportar mayor volumen.
+- `backend/test/operations.test.mjs`: pruebas de bloqueo de puerto de gestión, RDP, rangos, bloqueo total, deshabilitar y eliminar regla crítica.
+- Documentación actualizada en `GUIA_MCP_OPERACIONES.md` y `REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 14 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: eliminación de reglas de firewall con snapshot y rollback (bloque 2M)
 
 ### Objetivo

@@ -290,8 +290,19 @@ function makeConnector() {
     },
     async getFirewallRuleSnapshot(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleSnapshot", ruleName]);
-      const snapshot = firewallRuleSnapshots.get(ruleName);
-      if (!snapshot) throw new Error("Regla de firewall no encontrada");
+      const snapshot = firewallRuleSnapshots.get(ruleName) ?? {
+        name: ruleName,
+        enabled: firewallEnabled,
+        profile: "Any",
+        direction: "Inbound",
+        action: "Allow",
+        protocol: "TCP",
+        localPort: "8443",
+        remoteAddress: "Any",
+        program: "Any",
+        service: "Any",
+        description: "",
+      };
       return structuredClone(snapshot);
     },
     async createFirewallRule(_server, _credentials, input) {
@@ -847,6 +858,47 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedFirewallDelete.json.operation.status, "failed");
     assert.equal(JSON.parse(failedFirewallDelete.json.operation.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "restoreFirewallRule" && call[1] === "Regla Rollback"));
+
+    const blockManagedPort = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Bloquear WinRM", direction: "inbound", action: "block", protocol: "tcp", localPort: "5986", profile: "any" } },
+    });
+    assert.equal(blockManagedPort.status, 400);
+    assert.match(blockManagedPort.json.error, /puerto de acceso crítico/);
+    const blockRdpPort = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Bloquear RDP", direction: "inbound", action: "block", protocol: "tcp", localPort: "3389", profile: "domain" } },
+    });
+    assert.equal(blockRdpPort.status, 400);
+    const blockRange = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Bloquear rango", direction: "inbound", action: "block", protocol: "tcp", localPort: "5900-6000", profile: "any" } },
+    });
+    assert.equal(blockRange.status, 400);
+    const blockAll = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Bloquear todo", direction: "inbound", action: "block", protocol: "tcp", profile: "any" } },
+    });
+    assert.equal(blockAll.status, 400);
+    assert.match(blockAll.json.error, /puerto local concreto/);
+    const allowCriticalCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "WinRM Allow", direction: "inbound", action: "allow", protocol: "tcp", localPort: "5986", profile: "any" } },
+    });
+    assert.equal(allowCriticalCreate.status, 201);
+    await request(`/api/operations/${allowCriticalCreate.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    const disableCriticalRule = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "WinRM Allow", enabled: false } },
+    });
+    assert.equal(disableCriticalRule.status, 400);
+    assert.match(disableCriticalRule.json.error, /puerto de acceso crítico/);
+    const deleteCriticalRule = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.delete", serverId: windowsServer.id, params: { ruleName: "WinRM Allow" } },
+    });
+    assert.equal(deleteCriticalRule.status, 400);
+    assert.match(deleteCriticalRule.json.error, /puerto de acceso crítico/);
 
     const invalidGroupMember = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
