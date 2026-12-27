@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { failPrecondition, type ControlledOperation } from "../controlled-operation.js";
+import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
 const protectedWindowsProcesses = new Set([
@@ -36,7 +36,7 @@ function kbArticleIds(params: Record<string, unknown>): string[] {
 }
 
 export const windowsHostOperations = [
-  {
+  defineOperation({
     id: "windows.process.terminate",
     version: 1,
     title: "Terminar proceso de Windows",
@@ -53,10 +53,10 @@ export const windowsHostOperations = [
     supportsRollback: false,
     schema: windowsProcessTerminateSchema,
     summarize: (params: { pid: number; processName: string }) => `Terminar proceso "${params.processName}" (PID ${params.pid})`,
-    connectorMethods: ["getWindowsProcessState", "terminateWindowsProcess"],
+    connectorCapability: "windows.process",
     async readState({ connector, server, credentials, params }) {
       const pid = Number(params.pid);
-      const state = await connector.getWindowsProcessState!(server, credentials, pid);
+      const state = await connector.getWindowsProcessState(server, credentials, pid);
       return { value: state.exists ? "present" : "absent", target: `process:${pid}`, snapshot: { name: state.name } };
     },
     requestedValue: () => "absent",
@@ -68,10 +68,10 @@ export const windowsHostOperations = [
     },
     async apply({ connector, server, credentials, params }, _value, options) {
       if (options.revert) return;
-      await connector.terminateWindowsProcess!(server, credentials, Number(params.pid), String(params.processName));
+      await connector.terminateWindowsProcess(server, credentials, Number(params.pid), String(params.processName));
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.update.install",
     version: 1,
     title: "Instalar actualizaciones Windows por KB",
@@ -88,11 +88,11 @@ export const windowsHostOperations = [
     supportsRollback: false,
     schema: windowsUpdateInstallSchema,
     summarize: (params: { kbArticleIds: string[] }) => `Instalar actualizaciones ${params.kbArticleIds.join(", ")}`,
-    connectorMethods: ["getWindowsUpdateStatus", "installWindowsUpdates"],
+    connectorCapability: "windows.update",
     normalizeParams: normalizeKbArticleIds,
     async readState({ connector, server, credentials, params }) {
       const kbs = kbArticleIds(params);
-      const status = await connector.getWindowsUpdateStatus!(server, credentials, kbs);
+      const status = await connector.getWindowsUpdateStatus(server, credentials, kbs);
       const allPending = kbs.every((kb) => {
         const entry = status.updates.find((item) => item.kb.toUpperCase() === kb);
         return entry?.pending === true && entry.installed !== true;
@@ -110,7 +110,7 @@ export const windowsHostOperations = [
     },
     async apply({ connector, server, credentials, params }, _value, options) {
       if (options.revert) return;
-      await connector.installWindowsUpdates!(server, credentials, kbArticleIds(params));
+      await connector.installWindowsUpdates(server, credentials, kbArticleIds(params));
     },
     resultExtras(state) {
       if (state.snapshot && typeof state.snapshot === "object" && "updates" in state.snapshot) {
@@ -118,5 +118,5 @@ export const windowsHostOperations = [
       }
       return {};
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];

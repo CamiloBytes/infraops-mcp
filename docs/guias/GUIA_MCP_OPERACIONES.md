@@ -33,7 +33,7 @@ Las herramientas que no aparecen en esta tabla (`servers.list`, `services.reques
 
 ## Catálogo de herramientas
 
-Las herramientas MCP se generan desde un registro único de capabilities (`backend/src/capabilities/registry.ts`) con su permiso, esquema de entrada y handler; MCP, REST y `InfrastructureService` comparten los mismos esquemas de validación (`backend/src/validation/inputs.ts`).
+Las herramientas MCP se generan desde un registro único de capabilities (`backend/src/capabilities/registry.ts`) con su permiso, esquema de entrada y handler; MCP, REST y `InfrastructureService` comparten los mismos esquemas de validación (`backend/src/validation/inputs.ts`). Los conectores declaran capabilities explícitas (`ServerConnector.capabilities`) en lugar de métodos opcionales, y las llamadas autorizadas de diagnóstico, archivos, inventario y administración pasan por `ConnectorInvocation`.
 
 ### Inventario, salud y servicios
 

@@ -93,6 +93,7 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
   attachOperationQueueStorage(repository, operations);
   const calls = [];
   const connector = {
+    capabilities: ["windows.service"],
     async getWindowsServiceState(_server, _credentials, serviceName) {
       calls.push(["state", serviceName]);
       return { serviceName, status: "running", startMode: "automatic" };

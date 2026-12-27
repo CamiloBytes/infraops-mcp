@@ -107,6 +107,7 @@ function createHarness({ delayMs = 0 } = {}) {
   let active = 0;
   let maxActive = 0;
   const connector = {
+    capabilities: ["windows.service"],
     async getWindowsServiceState(_server, _credentials, serviceName) {
       return { serviceName, status: "running", startMode };
     },

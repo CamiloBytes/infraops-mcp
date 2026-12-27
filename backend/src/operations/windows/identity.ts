@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ControlledOperation, OperationContext } from "../controlled-operation.js";
+import { defineOperation, type OperationContext } from "../controlled-operation.js";
 
 const windowsLocalGroupSids = {
   remote_desktop_users: "S-1-5-32-555",
@@ -36,19 +36,19 @@ function groupContext(params: Record<string, unknown>): { groupKey: keyof typeof
   return { groupKey, groupSid, member: String(params.member) };
 }
 
-async function readLocalGroupMembership(context: OperationContext) {
+async function readLocalGroupMembership(context: OperationContext<"windows.identity">) {
   const { groupKey, groupSid, member } = groupContext(context.params);
-  const state = await context.connector.getLocalGroupMemberState!(context.server, context.credentials, groupSid, member);
+  const state = await context.connector.getLocalGroupMemberState(context.server, context.credentials, groupSid, member);
   return { value: state.present, target: `local_group:${groupKey}:${member}` };
 }
 
-async function applyLocalGroupMembership(context: OperationContext, value: string | boolean): Promise<void> {
+async function applyLocalGroupMembership(context: OperationContext<"windows.identity">, value: string | boolean): Promise<void> {
   const { groupSid, member } = groupContext(context.params);
-  await context.connector.setLocalGroupMember!(context.server, context.credentials, groupSid, member, value === true);
+  await context.connector.setLocalGroupMember(context.server, context.credentials, groupSid, member, value === true);
 }
 
 export const windowsIdentityOperations = [
-  {
+  defineOperation({
     id: "windows.local_group.member.add",
     version: 1,
     title: "Agregar usuario local a grupo permitido",
@@ -65,12 +65,12 @@ export const windowsIdentityOperations = [
     supportsRollback: true,
     schema: windowsLocalGroupSchema,
     summarize: (params: { group: keyof typeof windowsLocalGroupSids; member: string }) => `Agregar "${params.member}" a ${windowsLocalGroupLabels[params.group]}`,
-    connectorMethods: ["getLocalGroupMemberState", "setLocalGroupMember"],
+    connectorCapability: "windows.identity",
     readState: readLocalGroupMembership,
     requestedValue: () => true,
     apply: applyLocalGroupMembership,
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.local_group.member.remove",
     version: 1,
     title: "Quitar usuario local de grupo permitido",
@@ -87,12 +87,12 @@ export const windowsIdentityOperations = [
     supportsRollback: true,
     schema: windowsLocalGroupSchema,
     summarize: (params: { group: keyof typeof windowsLocalGroupSids; member: string }) => `Quitar "${params.member}" de ${windowsLocalGroupLabels[params.group]}`,
-    connectorMethods: ["getLocalGroupMemberState", "setLocalGroupMember"],
+    connectorCapability: "windows.identity",
     readState: readLocalGroupMembership,
     requestedValue: () => false,
     apply: applyLocalGroupMembership,
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.local_user.set_enabled",
     version: 1,
     title: "Habilitar o deshabilitar usuario local",
@@ -109,18 +109,18 @@ export const windowsIdentityOperations = [
     supportsRollback: true,
     schema: windowsLocalUserSchema,
     summarize: (params: { userName: string; enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} usuario local "${params.userName}"`,
-    connectorMethods: ["getLocalUserEnabledState", "setLocalUserEnabled"],
+    connectorCapability: "windows.identity",
     async readState({ connector, server, credentials, params }) {
       const userName = String(params.userName);
-      const state = await connector.getLocalUserEnabledState!(server, credentials, userName);
+      const state = await connector.getLocalUserEnabledState(server, credentials, userName);
       return { value: state.enabled, target: `local_user:${userName}` };
     },
     requestedValue: (params) => Boolean(params.enabled),
     async apply({ connector, server, credentials, params }, value) {
-      await connector.setLocalUserEnabled!(server, credentials, String(params.userName), value === true);
+      await connector.setLocalUserEnabled(server, credentials, String(params.userName), value === true);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.rdp.set_enabled",
     version: 1,
     title: "Habilitar o deshabilitar Escritorio remoto (RDP)",
@@ -137,16 +137,16 @@ export const windowsIdentityOperations = [
     supportsRollback: true,
     schema: windowsRdpSchema,
     summarize: (params: { enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} Escritorio remoto (RDP)`,
-    connectorMethods: ["getRdpEnabledState", "setRdpEnabled"],
+    connectorCapability: "windows.identity",
     async readState({ connector, server, credentials }) {
-      const state = await connector.getRdpEnabledState!(server, credentials);
+      const state = await connector.getRdpEnabledState(server, credentials);
       return { value: state.enabled, target: "rdp" };
     },
     requestedValue: (params) => Boolean(params.enabled),
     async apply({ connector, server, credentials }, value) {
-      await connector.setRdpEnabled!(server, credentials, value === true);
+      await connector.setRdpEnabled(server, credentials, value === true);
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];
 
 export { windowsLocalGroupLabels, windowsLocalGroupSids, isProtectedWindowsLocalUser };

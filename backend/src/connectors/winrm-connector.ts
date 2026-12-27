@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { HealthSnapshot, ServerCredentials, ServerRecord, ServiceAction, ServiceInfo } from "../types/domain.js";
 import type {
   CertificateInfo,
+  ConnectorCapability,
   CreateFolderRequest,
   CreateSharedFolderRequest,
   DiskUsageEntry,
@@ -51,8 +52,14 @@ import type {
   ServerDiagnosticsConnector,
   ServerFilesConnector,
   ServerInventoryConnector,
-  ServerOperationConnector,
   WindowsBiosDetails,
+  WindowsFirewallConnector,
+  WindowsIdentityConnector,
+  WindowsIisConnector,
+  WindowsProcessConnector,
+  WindowsScheduledTaskConnector,
+  WindowsServiceConnector,
+  WindowsUpdateConnector,
   WindowsDetails,
   WindowsHardwareDetails,
   WindowsLicenseInfo,
@@ -1220,7 +1227,9 @@ function asObject<T>(value: unknown, fallback: T): T {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
 }
 
-export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, ServerOperationConnector {
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update"];
+
   constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
 
   async checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void> {

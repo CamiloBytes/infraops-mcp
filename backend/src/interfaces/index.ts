@@ -12,10 +12,13 @@ export type {
   ServerScope,
 } from "./infrastructure-repository.js";
 
-export { adminCommandIds, allowedLogFiles, allowedWindowsEventLogs } from "./server-connector.js";
+export { adminCommandIds, allowedLogFiles, allowedWindowsEventLogs, connectorCapabilityIds, connectorSupports } from "./server-connector.js";
 export type {
   AdminCommandId,
+  CapabilityConnector,
   CertificateInfo,
+  ConnectorCapability,
+  ConnectorCapabilityMap,
   ConnectorRegistry,
   CreateFolderRequest,
   CreateSharedFolderRequest,

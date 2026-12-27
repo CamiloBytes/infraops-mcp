@@ -203,6 +203,10 @@ function makeConnector() {
   let scheduledTaskEnabled = true;
   let windowsProcess = { pid: 4321, name: "notepad.exe", exists: true };
   return {
+    capabilities: [
+      "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
+      "windows.identity", "windows.process", "windows.update", "linux.sysctl", "linux.systemd",
+    ],
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
     failNextSystemdSet(value) { failNextSystemdSet = value; },

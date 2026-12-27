@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ControlledOperation } from "../controlled-operation.js";
+import { defineOperation } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
 const protectedWindowsServices = new Set([
@@ -25,7 +25,7 @@ const windowsServiceStartModeSchema = z.object({
 }).strict();
 
 export const windowsServiceOperations = [
-  {
+  defineOperation({
     id: "windows.service.control",
     version: 1,
     title: "Iniciar, detener o reiniciar servicio de Windows",
@@ -42,10 +42,10 @@ export const windowsServiceOperations = [
     supportsRollback: true,
     schema: windowsServiceControlSchema,
     summarize: (params: { serviceName: string; action: string }) => `Ejecutar ${params.action} sobre servicio "${params.serviceName}"`,
-    connectorMethods: ["getWindowsServiceState", "setWindowsServiceState"],
+    connectorCapability: "windows.service",
     async readState({ connector, server, credentials, params }) {
       const serviceName = String(params.serviceName);
-      const state = await connector.getWindowsServiceState!(server, credentials, serviceName);
+      const state = await connector.getWindowsServiceState(server, credentials, serviceName);
       if (!["running", "stopped"].includes(state.status)) {
         throw new Error(`El servicio ${serviceName} está en estado ${state.status} y no se puede operar de forma reversible`);
       }
@@ -58,10 +58,10 @@ export const windowsServiceOperations = [
     async apply({ connector, server, credentials, params }, value, options) {
       const action = options.revert ? (value === "running" ? "start" : "stop") : String(params.action);
       if (action !== "start" && action !== "stop" && action !== "restart") throw new Error("Acción de servicio no válida");
-      await connector.setWindowsServiceState!(server, credentials, String(params.serviceName), action);
+      await connector.setWindowsServiceState(server, credentials, String(params.serviceName), action);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.service.set_start_mode",
     version: 1,
     title: "Cambiar modo de inicio de servicio de Windows",
@@ -78,10 +78,10 @@ export const windowsServiceOperations = [
     supportsRollback: true,
     schema: windowsServiceStartModeSchema,
     summarize: (params: { serviceName: string; startupType: string }) => `Cambiar inicio de servicio "${params.serviceName}" a ${params.startupType}`,
-    connectorMethods: ["getWindowsServiceState", "setWindowsServiceStartupType"],
+    connectorCapability: "windows.service",
     async readState({ connector, server, credentials, params }) {
       const serviceName = String(params.serviceName);
-      const state = await connector.getWindowsServiceState!(server, credentials, serviceName);
+      const state = await connector.getWindowsServiceState(server, credentials, serviceName);
       if (!["automatic", "manual", "disabled"].includes(state.startMode)) {
         throw new Error(`El servicio ${serviceName} tiene un modo de inicio no reversible`);
       }
@@ -93,7 +93,7 @@ export const windowsServiceOperations = [
       if (startupType !== "automatic" && startupType !== "manual" && startupType !== "disabled") {
         throw new Error("Tipo de inicio del servicio no válido");
       }
-      await connector.setWindowsServiceStartupType!(server, credentials, String(params.serviceName), startupType);
+      await connector.setWindowsServiceStartupType(server, credentials, String(params.serviceName), startupType);
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];

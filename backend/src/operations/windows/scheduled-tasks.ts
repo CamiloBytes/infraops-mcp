@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ScheduledTaskDefinition, ScheduledTaskSnapshot } from "../../interfaces/server-connector.js";
-import { failPrecondition, type ControlledOperation } from "../controlled-operation.js";
+import { defineOperation, failPrecondition, type OperationContext } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
 const taskNameSchema = z.string().trim().min(1, "Indica el nombre de la tarea programada.").max(200)
@@ -66,14 +66,14 @@ function scheduledTaskDefinitionFromParams(params: Record<string, unknown>): Sch
   };
 }
 
-async function readTaskSnapshot(context: Parameters<ControlledOperation["readState"]>[0]) {
+async function readTaskSnapshot(context: OperationContext<"windows.scheduled_task">) {
   const { taskName, taskPath } = taskRef(context.params);
-  const snapshot = await context.connector.getScheduledTaskSnapshot!(context.server, context.credentials, taskName, taskPath);
+  const snapshot = await context.connector.getScheduledTaskSnapshot(context.server, context.credentials, taskName, taskPath);
   return { value: snapshot.exists ? "present" : "absent", target: taskTarget(context.params), snapshot };
 }
 
 export const windowsScheduledTaskOperations = [
-  {
+  defineOperation({
     id: "windows.scheduled_task.set_enabled",
     version: 1,
     title: "Activar o desactivar tarea programada",
@@ -90,19 +90,19 @@ export const windowsScheduledTaskOperations = [
     supportsRollback: true,
     schema: scheduledTaskSchema,
     summarize: (params: { taskName: string; taskPath: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} tarea "${params.taskPath}${params.taskName}"`,
-    connectorMethods: ["getScheduledTaskState", "setScheduledTaskEnabled"],
+    connectorCapability: "windows.scheduled_task",
     async readState({ connector, server, credentials, params }) {
       const { taskName, taskPath } = taskRef(params);
-      const state = await connector.getScheduledTaskState!(server, credentials, taskName, taskPath);
+      const state = await connector.getScheduledTaskState(server, credentials, taskName, taskPath);
       return { value: state.enabled, target: taskTarget(params) };
     },
     requestedValue: (params) => Boolean(params.enabled),
     async apply({ connector, server, credentials, params }, value) {
       const { taskName, taskPath } = taskRef(params);
-      await connector.setScheduledTaskEnabled!(server, credentials, taskName, taskPath, value === true);
+      await connector.setScheduledTaskEnabled(server, credentials, taskName, taskPath, value === true);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.scheduled_task.run",
     version: 1,
     title: "Ejecutar tarea programada ahora",
@@ -119,10 +119,10 @@ export const windowsScheduledTaskOperations = [
     supportsRollback: false,
     schema: scheduledTaskRunSchema,
     summarize: (params: { taskName: string; taskPath: string }) => `Ejecutar ahora tarea "${params.taskPath}${params.taskName}"`,
-    connectorMethods: ["getScheduledTaskRunState", "runScheduledTask"],
+    connectorCapability: "windows.scheduled_task",
     async readState({ connector, server, credentials, params }) {
       const { taskName, taskPath } = taskRef(params);
-      const state = await connector.getScheduledTaskRunState!(server, credentials, taskName, taskPath);
+      const state = await connector.getScheduledTaskRunState(server, credentials, taskName, taskPath);
       const available = state.enabled && state.state !== "Disabled";
       return { value: available ? "available" : "disabled", target: taskTarget(params) };
     },
@@ -133,10 +133,10 @@ export const windowsScheduledTaskOperations = [
     async apply({ connector, server, credentials, params }, _value, options) {
       if (options.revert) return;
       const { taskName, taskPath } = taskRef(params);
-      await connector.runScheduledTask!(server, credentials, taskName, taskPath);
+      await connector.runScheduledTask(server, credentials, taskName, taskPath);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.scheduled_task.create",
     version: 1,
     title: "Crear tarea programada",
@@ -153,7 +153,7 @@ export const windowsScheduledTaskOperations = [
     supportsRollback: true,
     schema: scheduledTaskDefinitionSchema,
     summarize: (params: { taskPath: string; taskName: string; program: string; triggerType: string; startTime?: string }) => `Crear tarea "${params.taskPath}${params.taskName}" (${params.triggerType}${params.startTime ? ` ${params.startTime}` : ""}) con ${params.program}`,
-    connectorMethods: ["getScheduledTaskSnapshot", "registerScheduledTask", "unregisterScheduledTask"],
+    connectorCapability: "windows.scheduled_task",
     readState: readTaskSnapshot,
     requestedValue: () => "present",
     validateState(state) {
@@ -163,13 +163,13 @@ export const windowsScheduledTaskOperations = [
       const { taskName, taskPath } = taskRef(params);
       if (options.revert) {
         if (value === "present") return;
-        await connector.unregisterScheduledTask!(server, credentials, taskName, taskPath);
+        await connector.unregisterScheduledTask(server, credentials, taskName, taskPath);
         return;
       }
-      await connector.registerScheduledTask!(server, credentials, scheduledTaskDefinitionFromParams(params), false);
+      await connector.registerScheduledTask(server, credentials, scheduledTaskDefinitionFromParams(params), false);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.scheduled_task.update",
     version: 1,
     title: "Actualizar tarea programada",
@@ -186,7 +186,7 @@ export const windowsScheduledTaskOperations = [
     supportsRollback: true,
     schema: scheduledTaskDefinitionSchema,
     summarize: (params: { taskPath: string; taskName: string; program: string; triggerType: string; startTime?: string }) => `Actualizar tarea "${params.taskPath}${params.taskName}" (${params.triggerType}${params.startTime ? ` ${params.startTime}` : ""}) con ${params.program}`,
-    connectorMethods: ["getScheduledTaskSnapshot", "registerScheduledTask", "restoreScheduledTask"],
+    connectorCapability: "windows.scheduled_task",
     readState: readTaskSnapshot,
     requestedValue: () => "present",
     validateState(state) {
@@ -197,13 +197,13 @@ export const windowsScheduledTaskOperations = [
       if (options.revert) {
         const snapshot = options.snapshot as ScheduledTaskSnapshot | undefined;
         if (!snapshot?.xml) throw new Error("No hay snapshot XML para revertir la tarea programada");
-        await connector.restoreScheduledTask!(server, credentials, taskName, taskPath, snapshot.xml);
+        await connector.restoreScheduledTask(server, credentials, taskName, taskPath, snapshot.xml);
         return;
       }
-      await connector.registerScheduledTask!(server, credentials, scheduledTaskDefinitionFromParams(params), true);
+      await connector.registerScheduledTask(server, credentials, scheduledTaskDefinitionFromParams(params), true);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.scheduled_task.delete",
     version: 1,
     title: "Eliminar tarea programada",
@@ -220,7 +220,7 @@ export const windowsScheduledTaskOperations = [
     supportsRollback: true,
     schema: scheduledTaskRefSchema,
     summarize: (params: { taskPath: string; taskName: string }) => `Eliminar tarea "${params.taskPath}${params.taskName}"`,
-    connectorMethods: ["getScheduledTaskSnapshot", "unregisterScheduledTask", "restoreScheduledTask"],
+    connectorCapability: "windows.scheduled_task",
     readState: readTaskSnapshot,
     requestedValue: () => "absent",
     validateState(state) {
@@ -231,10 +231,10 @@ export const windowsScheduledTaskOperations = [
       if (options.revert) {
         const snapshot = options.snapshot as ScheduledTaskSnapshot | undefined;
         if (!snapshot?.xml) throw new Error("No hay snapshot XML para revertir la tarea programada");
-        await connector.restoreScheduledTask!(server, credentials, taskName, taskPath, snapshot.xml);
+        await connector.restoreScheduledTask(server, credentials, taskName, taskPath, snapshot.xml);
         return;
       }
-      await connector.unregisterScheduledTask!(server, credentials, taskName, taskPath);
+      await connector.unregisterScheduledTask(server, credentials, taskName, taskPath);
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];

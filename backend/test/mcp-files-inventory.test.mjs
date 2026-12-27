@@ -42,6 +42,7 @@ let failNextFile = false;
 let failNextInventory = false;
 function makeConnector(label) {
   return {
+    capabilities: ["diagnostics", "files", "inventory"],
     async systemInfo() {
       return { hostname: "fixture", os: "Linux", kernel: "Linux", architecture: "x86_64", uptime: "1d", loadAverage: "0.1", cpuCount: 1, memory: "1/2 MiB" };
     },

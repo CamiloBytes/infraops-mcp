@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ControlledOperation } from "../operations/controlled-operation.js";
+import { defineOperation } from "./controlled-operation.js";
 
 const sysctlAllowlist = {
   "net.ipv4.ip_forward": { min: 0, max: 1 },
@@ -32,7 +32,7 @@ const systemdActiveSchema = z.object({
 }).strict();
 
 export const linuxOperations = [
-  {
+  defineOperation({
     id: "linux.sysctl.set",
     version: 1,
     title: "Cambiar parámetro sysctl permitido",
@@ -49,18 +49,18 @@ export const linuxOperations = [
     supportsRollback: true,
     schema: sysctlSchema,
     summarize: (params: { key: string; value: string }) => `Cambiar ${params.key} a ${params.value}`,
-    connectorMethods: ["getSysctlValue", "setSysctlValue"],
+    connectorCapability: "linux.sysctl",
     async readState({ connector, server, credentials, params }) {
       const key = String(params.key);
-      const state = await connector.getSysctlValue!(server, credentials, key);
+      const state = await connector.getSysctlValue(server, credentials, key);
       return { value: state.value, target: `sysctl:${key}` };
     },
     requestedValue: (params) => String(params.value),
     async apply({ connector, server, credentials, params }, value) {
-      await connector.setSysctlValue!(server, credentials, String(params.key), String(value));
+      await connector.setSysctlValue(server, credentials, String(params.key), String(value));
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "linux.systemd.unit.set_enabled",
     version: 1,
     title: "Habilitar o deshabilitar unidad systemd",
@@ -77,10 +77,10 @@ export const linuxOperations = [
     supportsRollback: true,
     schema: systemdUnitSchema,
     summarize: (params: { unitName: string; enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} unidad ${params.unitName}`,
-    connectorMethods: ["getSystemdUnitEnabledState", "setSystemdUnitEnabled"],
+    connectorCapability: "linux.systemd",
     async readState({ connector, server, credentials, params }) {
       const unitName = String(params.unitName);
-      const state = await connector.getSystemdUnitEnabledState!(server, credentials, unitName);
+      const state = await connector.getSystemdUnitEnabledState(server, credentials, unitName);
       if (!["enabled", "disabled"].includes(state.state)) {
         throw new Error(`La unidad ${unitName} está en estado ${state.state} y no se puede activar/desactivar de forma reversible`);
       }
@@ -88,10 +88,10 @@ export const linuxOperations = [
     },
     requestedValue: (params) => Boolean(params.enabled),
     async apply({ connector, server, credentials, params }, value) {
-      await connector.setSystemdUnitEnabled!(server, credentials, String(params.unitName), value === true);
+      await connector.setSystemdUnitEnabled(server, credentials, String(params.unitName), value === true);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "linux.systemd.unit.set_active",
     version: 1,
     title: "Iniciar, detener o recargar unidad systemd",
@@ -108,10 +108,10 @@ export const linuxOperations = [
     supportsRollback: true,
     schema: systemdActiveSchema,
     summarize: (params: { unitName: string; action: string }) => `Ejecutar systemctl ${params.action} sobre ${params.unitName}`,
-    connectorMethods: ["getSystemdUnitActiveState", "setSystemdUnitActive"],
+    connectorCapability: "linux.systemd",
     async readState({ connector, server, credentials, params }) {
       const unitName = String(params.unitName);
-      const state = await connector.getSystemdUnitActiveState!(server, credentials, unitName);
+      const state = await connector.getSystemdUnitActiveState(server, credentials, unitName);
       if (!["active", "inactive"].includes(state.state)) {
         throw new Error(`La unidad ${unitName} está en estado ${state.state} y no se puede operar de forma reversible`);
       }
@@ -124,7 +124,7 @@ export const linuxOperations = [
     async apply({ connector, server, credentials, params }, value, options) {
       const action = options.revert ? (value === true ? "start" : "stop") : String(params.action);
       if (action !== "start" && action !== "stop" && action !== "restart" && action !== "reload") throw new Error("Acción systemd no válida");
-      await connector.setSystemdUnitActive!(server, credentials, String(params.unitName), action);
+      await connector.setSystemdUnitActive(server, credentials, String(params.unitName), action);
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];

@@ -40,6 +40,7 @@ let fileCalls = 0;
 let tokenVerifications = 0;
 let audit = [];
 const connector = {
+  capabilities: ["admin"],
   async checkConnection(server, credentials) {
     assert.equal(server, remote);
     assert.equal(credentials.username, "fixture");

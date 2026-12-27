@@ -97,6 +97,7 @@ test("servicio: networkProbe exige permiso de diagnóstico, audita y valida par�
     },
   };
   const connector = {
+    capabilities: ["diagnostics"],
     async systemInfo() { return {}; },
     async networkProbe(_server, _credentials, request) {
       return { mode: request.mode, target: request.target, port: request.port ?? null, success: true, addresses: ["10.0.0.5"], summary: "Resolución DNS correcta" };

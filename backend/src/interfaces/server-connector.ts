@@ -320,11 +320,31 @@ export const allowedLogFiles = [
 
 export const allowedWindowsEventLogs = ["Application", "System", "Security"] as const;
 
+export const connectorCapabilityIds = [
+  "admin",
+  "diagnostics",
+  "files",
+  "inventory",
+  "terminal",
+  "linux.sysctl",
+  "linux.systemd",
+  "windows.service",
+  "windows.firewall",
+  "windows.scheduled_task",
+  "windows.iis",
+  "windows.identity",
+  "windows.process",
+  "windows.update",
+] as const;
+
+export type ConnectorCapability = (typeof connectorCapabilityIds)[number];
+
 export interface ServerConnector {
+  readonly capabilities: readonly ConnectorCapability[];
   checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void>;
   health(server: ServerRecord, credentials: ServerCredentials): Promise<HealthSnapshot>;
   listServices(server: ServerRecord, credentials: ServerCredentials): Promise<ServiceInfo[]>;
-  changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string>;
+  changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, serviceAction: ServiceAction): Promise<string>;
 }
 
 export interface NetworkProbeResult {
@@ -578,47 +598,71 @@ export interface IisAppPoolState {
 
 export type IisResourceState = "started" | "stopped";
 
-export interface ServerOperationConnector {
-  getIisSiteState?(server: ServerRecord, credentials: ServerCredentials, siteName: string): Promise<IisSiteState>;
-  setIisSiteState?(server: ServerRecord, credentials: ServerCredentials, siteName: string, state: IisResourceState): Promise<IisSiteState>;
-  getIisAppPoolState?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
-  setIisAppPoolState?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, state: IisResourceState): Promise<IisAppPoolState>;
-  recycleIisAppPool?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
-  getScheduledTaskRunState?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
-  runScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
-  getScheduledTaskSnapshot?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskSnapshot>;
-  registerScheduledTask?(server: ServerRecord, credentials: ServerCredentials, definition: ScheduledTaskDefinition, force: boolean): Promise<ScheduledTaskState>;
-  unregisterScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<void>;
-  restoreScheduledTask?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, xml: string): Promise<ScheduledTaskState>;
-  getWindowsProcessState?(server: ServerRecord, credentials: ServerCredentials, pid: number): Promise<WindowsProcessState>;
-  terminateWindowsProcess?(server: ServerRecord, credentials: ServerCredentials, pid: number, expectedName: string): Promise<WindowsProcessState>;
-  getWindowsUpdateStatus?(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateStatus>;
-  installWindowsUpdates?(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateInstallResult>;
-  getLocalUserEnabledState?(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
-  setLocalUserEnabled?(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
-  getRdpEnabledState?(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;
-  setRdpEnabled?(server: ServerRecord, credentials: ServerCredentials, enabled: boolean): Promise<RdpEnabledState>;
-  firewallRuleExists?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }>;
-  getFirewallRuleSnapshot?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleSnapshot>;
-  createFirewallRule?(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState>;
-  updateFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string, changes: FirewallRuleUpdateRequest): Promise<FirewallRuleState>;
-  deleteFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void>;
-  restoreFirewallRule?(server: ServerRecord, credentials: ServerCredentials, snapshot: FirewallRuleSnapshot): Promise<FirewallRuleState>;
-  getLocalGroupMemberState?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string): Promise<LocalGroupMemberState>;
-  setLocalGroupMember?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string, present: boolean): Promise<LocalGroupMemberState>;
-  getWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string): Promise<WindowsServiceState>;
-  setWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: WindowsServiceAction): Promise<WindowsServiceState>;
-  setWindowsServiceStartupType?(server: ServerRecord, credentials: ServerCredentials, serviceName: string, startupType: WindowsServiceStartupType): Promise<WindowsServiceState>;
-  getFirewallRuleState?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
-  setFirewallRuleEnabled?(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
-  getScheduledTaskState?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
-  setScheduledTaskEnabled?(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, enabled: boolean): Promise<ScheduledTaskState>;
-  getSysctlValue?(server: ServerRecord, credentials: ServerCredentials, key: string): Promise<SysctlValueState>;
-  setSysctlValue?(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState>;
-  getSystemdUnitEnabledState?(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitEnabledState>;
-  setSystemdUnitEnabled?(server: ServerRecord, credentials: ServerCredentials, unitName: string, enabled: boolean): Promise<SystemdUnitEnabledState>;
-  getSystemdUnitActiveState?(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitActiveState>;
-  setSystemdUnitActive?(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState>;
+export interface WindowsServiceConnector {
+  getWindowsServiceState(server: ServerRecord, credentials: ServerCredentials, serviceName: string): Promise<WindowsServiceState>;
+  setWindowsServiceState(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: WindowsServiceAction): Promise<WindowsServiceState>;
+  setWindowsServiceStartupType(server: ServerRecord, credentials: ServerCredentials, serviceName: string, startupType: WindowsServiceStartupType): Promise<WindowsServiceState>;
+}
+
+export interface WindowsFirewallConnector {
+  firewallRuleExists(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }>;
+  getFirewallRuleSnapshot(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleSnapshot>;
+  createFirewallRule(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState>;
+  updateFirewallRule(server: ServerRecord, credentials: ServerCredentials, ruleName: string, changes: FirewallRuleUpdateRequest): Promise<FirewallRuleState>;
+  deleteFirewallRule(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void>;
+  restoreFirewallRule(server: ServerRecord, credentials: ServerCredentials, snapshot: FirewallRuleSnapshot): Promise<FirewallRuleState>;
+  getFirewallRuleState(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleState>;
+  setFirewallRuleEnabled(server: ServerRecord, credentials: ServerCredentials, ruleName: string, enabled: boolean): Promise<FirewallRuleState>;
+}
+
+export interface WindowsScheduledTaskConnector {
+  getScheduledTaskState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  setScheduledTaskEnabled(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, enabled: boolean): Promise<ScheduledTaskState>;
+  getScheduledTaskRunState(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  runScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskState>;
+  getScheduledTaskSnapshot(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<ScheduledTaskSnapshot>;
+  registerScheduledTask(server: ServerRecord, credentials: ServerCredentials, definition: ScheduledTaskDefinition, force: boolean): Promise<ScheduledTaskState>;
+  unregisterScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string): Promise<void>;
+  restoreScheduledTask(server: ServerRecord, credentials: ServerCredentials, taskName: string, taskPath: string, xml: string): Promise<ScheduledTaskState>;
+}
+
+export interface WindowsIisConnector {
+  getIisSiteState(server: ServerRecord, credentials: ServerCredentials, siteName: string): Promise<IisSiteState>;
+  setIisSiteState(server: ServerRecord, credentials: ServerCredentials, siteName: string, state: IisResourceState): Promise<IisSiteState>;
+  getIisAppPoolState(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
+  setIisAppPoolState(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, state: IisResourceState): Promise<IisAppPoolState>;
+  recycleIisAppPool(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
+}
+
+export interface WindowsIdentityConnector {
+  getLocalGroupMemberState(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string): Promise<LocalGroupMemberState>;
+  setLocalGroupMember(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string, present: boolean): Promise<LocalGroupMemberState>;
+  getLocalUserEnabledState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
+  setLocalUserEnabled(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
+  getRdpEnabledState(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;
+  setRdpEnabled(server: ServerRecord, credentials: ServerCredentials, enabled: boolean): Promise<RdpEnabledState>;
+}
+
+export interface WindowsProcessConnector {
+  getWindowsProcessState(server: ServerRecord, credentials: ServerCredentials, pid: number): Promise<WindowsProcessState>;
+  terminateWindowsProcess(server: ServerRecord, credentials: ServerCredentials, pid: number, expectedName: string): Promise<WindowsProcessState>;
+}
+
+export interface WindowsUpdateConnector {
+  getWindowsUpdateStatus(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateStatus>;
+  installWindowsUpdates(server: ServerRecord, credentials: ServerCredentials, kbArticleIds: string[]): Promise<WindowsUpdateInstallResult>;
+}
+
+export interface LinuxSysctlConnector {
+  getSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string): Promise<SysctlValueState>;
+  setSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState>;
+}
+
+export interface LinuxSystemdConnector {
+  getSystemdUnitEnabledState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitEnabledState>;
+  setSystemdUnitEnabled(server: ServerRecord, credentials: ServerCredentials, unitName: string, enabled: boolean): Promise<SystemdUnitEnabledState>;
+  getSystemdUnitActiveState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitActiveState>;
+  setSystemdUnitActive(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState>;
 }
 
 export interface ServerAdminConnector {
@@ -641,6 +685,32 @@ export interface ServerTerminalConnector {
     onData: (data: string) => void,
     onClose: () => void,
   ): Promise<TerminalHandle>;
+}
+
+export interface ConnectorCapabilityMap {
+  admin: ServerAdminConnector;
+  diagnostics: ServerDiagnosticsConnector;
+  files: ServerFilesConnector;
+  inventory: ServerInventoryConnector;
+  terminal: ServerTerminalConnector;
+  "linux.sysctl": LinuxSysctlConnector;
+  "linux.systemd": LinuxSystemdConnector;
+  "windows.service": WindowsServiceConnector;
+  "windows.firewall": WindowsFirewallConnector;
+  "windows.scheduled_task": WindowsScheduledTaskConnector;
+  "windows.iis": WindowsIisConnector;
+  "windows.identity": WindowsIdentityConnector;
+  "windows.process": WindowsProcessConnector;
+  "windows.update": WindowsUpdateConnector;
+}
+
+export type CapabilityConnector<C extends ConnectorCapability> = ConnectorCapabilityMap[C];
+
+export function connectorSupports(
+  connector: { capabilities?: readonly ConnectorCapability[] } | null | undefined,
+  capability: ConnectorCapability,
+): boolean {
+  return Array.isArray(connector?.capabilities) && connector.capabilities.includes(capability);
 }
 
 export type ConnectorRegistry = Record<ServerRecord["connector"], ServerConnector>;

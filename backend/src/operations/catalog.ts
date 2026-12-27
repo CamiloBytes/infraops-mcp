@@ -1,4 +1,4 @@
-import type { ControlledOperation } from "./controlled-operation.js";
+import type { RegisteredOperation } from "./controlled-operation.js";
 import { linuxOperations } from "./linux.js";
 import { windowsFirewallOperations } from "./windows/firewall.js";
 import { windowsHostOperations } from "./windows/host.js";
@@ -18,7 +18,7 @@ const definitions = [
 ];
 
 export type OperationId = (typeof definitions)[number]["id"];
-export type OperationDefinition = ControlledOperation & { id: OperationId };
+export type OperationDefinition = RegisteredOperation<OperationId>;
 
 export const operationCatalog: readonly OperationDefinition[] = definitions;
 
@@ -30,8 +30,8 @@ export function operationSupportsRollback(id: string): boolean {
   return getOperationDefinition(id)?.supportsRollback ?? false;
 }
 
-export { OperationPreconditionError, failPrecondition, parseControlledOperationParams } from "./controlled-operation.js";
-export type { ControlledOperation, OperationApplyOptions, OperationConnectorMethod, OperationContext, OperationState, OperationStateValue } from "./controlled-operation.js";
+export { defineOperation, OperationPreconditionError, failPrecondition, parseControlledOperationParams } from "./controlled-operation.js";
+export type { CapabilityOperationDefinition, OperationApplyOptions, OperationContext, OperationRuntimeContext, OperationState, OperationStateValue, RegisteredOperation } from "./controlled-operation.js";
 export { isProtectedWindowsLocalUser, windowsLocalGroupLabels, windowsLocalGroupSids } from "./windows/identity.js";
 export { isProtectedWindowsProcess } from "./windows/host.js";
 export { isProtectedWindowsProgram } from "./windows/scheduled-tasks.js";

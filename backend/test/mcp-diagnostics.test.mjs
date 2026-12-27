@@ -56,6 +56,7 @@ const calls = [];
 const audit = [];
 let failNext = false;
 const sshConnector = {
+  capabilities: ["diagnostics"],
   async systemInfo() {
     calls.push(["ssh", "systemInfo"]);
     return { hostname: "linux-fixture", os: "Ubuntu", kernel: "Linux", architecture: "x86_64", uptime: "1d", loadAverage: "0.1", cpuCount: 2, memory: "512/1024 MiB" };
@@ -92,6 +93,7 @@ const sshConnector = {
   },
 };
 const winrmConnector = {
+  capabilities: ["diagnostics"],
   async systemInfo() {
     calls.push(["winrm", "systemInfo"]);
     return { hostname: "windows-fixture", os: "Windows", kernel: "10.0", architecture: "64-bit", uptime: "1d", loadAverage: "5%", cpuCount: 2, memory: "1/2 GiB" };

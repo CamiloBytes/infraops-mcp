@@ -8,6 +8,7 @@ const {
   operationSupportsRollback,
   parseControlledOperationParams,
 } = await import("../dist/operations/catalog.js");
+const { connectorCapabilityIds } = await import("../dist/interfaces/server-connector.js");
 
 test("catálogo controlado: cada operación expone un lifecycle uniforme y completo", () => {
   assert.equal(operationCatalog.length, 23);
@@ -28,8 +29,7 @@ test("catálogo controlado: cada operación expone un lifecycle uniforme y compl
     assert.equal(operationSupportsRollback(operation.id), operation.supportsRollback);
     assert.equal(typeof operation.schema.safeParse, "function");
     assert.equal(typeof operation.summarize, "function");
-    assert.ok(Array.isArray(operation.connectorMethods) && operation.connectorMethods.length > 0);
-    assert.equal(new Set(operation.connectorMethods).size, operation.connectorMethods.length);
+    assert.ok(typeof operation.connectorCapability === "string" && connectorCapabilityIds.includes(operation.connectorCapability));
     assert.equal(typeof operation.readState, "function");
     assert.equal(typeof operation.requestedValue, "function");
     assert.equal(typeof operation.apply, "function");

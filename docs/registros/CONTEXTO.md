@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: capacidades declaradas de conectores e invocación unificada (refactors de arquitectura, candidatos 2 y 3)
+
+### Objetivo
+
+Reemplazar `ServerOperationConnector` (espejo de métodos opcionales) por capabilities declaradas explícitamente en cada conector, con el seam de ejecución SSH atravesando diagnóstico y archivos; y unificar los cuatro runners de invocación del servicio en un module profundo con autorización, auditoría y errores comunes.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `connectorCapabilityIds`, `ConnectorCapability`, interfaces por capability (`WindowsServiceConnector`, `WindowsFirewallConnector`, `WindowsScheduledTaskConnector`, `WindowsIisConnector`, `WindowsIdentityConnector`, `WindowsProcessConnector`, `WindowsUpdateConnector`, `LinuxSysctlConnector`, `LinuxSystemdConnector`), `ConnectorCapabilityMap`, `connectorSupports` y `ServerConnector.capabilities`; se eliminó `ServerOperationConnector`.
+- `backend/src/connectors/ssh-connector.ts` y `backend/src/connectors/winrm-connector.ts`: declaran `capabilities` y se implementan contra interfaces de capability; `SshConnector` usa `this.execute` en todos los métodos (diagnóstico, archivos, inventario, salud y administración) para permitir tests sin sockets.
+- `backend/src/operations/controlled-operation.ts` y módulos de operaciones: `defineOperation<Id, Capability>` tipa el conector con su capability y reemplaza `connectorMethods` por `connectorCapability`; el orquestador valida únicamente la capability declarada.
+- `backend/src/services/errors.ts`: errores de dominio compartidos para evitar ciclos con el module de invocación.
+- `backend/src/services/connector-invocation.ts`: `ConnectorInvocation` (`authorizeServer`, `resolve`, `invoke`), presets `diagnostic`/`files`/`inventory`/`admin` y políticas `adminInvocationPolicy`/`filesInvocationPolicy`; concentra permiso, alcance, capability declarada, credenciales, auditoría y clasificación de errores.
+- `backend/src/services/infrastructure-service.ts`: eliminados los cuatro runners y resolvedores duplicados; las llamadas usan `connectorInvocation.invoke`, `executeFileChange`/`openTerminal` usan `resolve` y `operationConnector` valida `connectorCapability`.
+- `backend/test/connector-capabilities.test.mjs`: capabilities declaradas, cobertura del catálogo, seam SSH sin sockets y pruebas unitarias de `ConnectorInvocation`.
+- Mocks de pruebas (`operations`, `operations-queue`, `operations-timeout`, `admin-tools`, `mcp-diagnostics`, `mcp-files-inventory`, `network-probe`, `panel`, `terminal`, `operations-lifecycle`) actualizados con `capabilities` declaradas.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 111 pruebas totales, 106 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- `node --test backend/test/connector-capabilities.test.mjs`: 4 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: invariantes de cola y lease en module propio (refactor de arquitectura, candidato 4)
 
 ### Objetivo

@@ -40,6 +40,7 @@ test("la terminal usa la sesión humana y bloquea origen, rol y alcance", async 
     async addAudit(_actor, event, _type, _id, details) { audit.push({ event, details }); },
   };
   const connector = {
+    capabilities: ["terminal"],
     async openTerminal(_server, _credentials, onData, onClose) {
       opened += 1;
       onData("terminal lista\r\n");

@@ -6,6 +6,7 @@ import { allowedLogFiles } from "../interfaces/server-connector.js";
 import type {
   AdminCommandId,
   CertificateInfo,
+  ConnectorCapability,
   CreateFolderRequest,
   CreateSharedFolderRequest,
   DiskUsageEntry,
@@ -14,6 +15,8 @@ import type {
   FirewallRuleInfo,
   FolderUsage,
   ListeningPort,
+  LinuxSysctlConnector,
+  LinuxSystemdConnector,
   LogSearchQuery,
   LogSearchResult,
   LogSources,
@@ -41,7 +44,6 @@ import type {
   ServerDiagnosticsConnector,
   ServerFilesConnector,
   ServerInventoryConnector,
-  ServerOperationConnector,
   SysctlValueState,
   SystemdUnitAction,
   SystemdUnitActiveState,
@@ -362,7 +364,9 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, ServerOperationConnector {
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd"];
+
   constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
 
   openTerminal(server: ServerRecord, credentials: ServerCredentials, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
@@ -407,11 +411,11 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async checkConnection(server: ServerRecord, credentials: ServerCredentials): Promise<void> {
-    await runSsh(server, credentials, "hostname");
+    await this.execute(server, credentials, "hostname");
   }
 
   async health(server: ServerRecord, credentials: ServerCredentials): Promise<HealthSnapshot> {
-    const raw = await runSsh(server, credentials,
+    const raw = await this.execute(server, credentials,
       "hostname; . /etc/os-release 2>/dev/null; printf '%s\\n' \"${PRETTY_NAME:-Linux}\"; uptime -p 2>/dev/null || uptime; awk '{print $1}' /proc/loadavg; free -m 2>/dev/null | awk 'NR==2 {printf \"%s/%s MiB\\n\", $3, $2}'; df -hP / | awk 'NR==2 {printf \"%s de %s (%s)\\n\", $3, $2, $5}'",
     );
     const parts = raw.split("\n");
@@ -426,7 +430,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async listServices(server: ServerRecord, credentials: ServerCredentials): Promise<ServiceInfo[]> {
-    const raw = await runSsh(server, credentials, "systemctl list-units --type=service --all --no-legend --no-pager | head -n 100; printf '\\n--INFRAOPS-UNITFILES--\\n'; systemctl list-unit-files --type=service --no-legend --no-pager | head -n 200");
+    const raw = await this.execute(server, credentials, "systemctl list-units --type=service --all --no-legend --no-pager | head -n 100; printf '\\n--INFRAOPS-UNITFILES--\\n'; systemctl list-unit-files --type=service --no-legend --no-pager | head -n 200");
     const [unitsPart = "", filesPart = ""] = raw.split("--INFRAOPS-UNITFILES--");
     const fileStates = new Map<string, string>();
     for (const line of filesPart.split(/\r?\n/)) {
@@ -451,7 +455,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string> {
     if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new Error("Nombre de servicio no válido");
-    await runSsh(server, credentials, `sudo -n systemctl ${action} -- ${serviceName}`);
+    await this.execute(server, credentials, `sudo -n systemctl ${action} -- ${serviceName}`);
     return `${action} solicitado para ${serviceName}`;
   }
 
@@ -507,16 +511,16 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {
-    return parseSystemInfo(await runSsh(server, credentials, diagnosticCommands.systemInfo));
+    return parseSystemInfo(await this.execute(server, credentials, diagnosticCommands.systemInfo));
   }
 
   async listeningPorts(server: ServerRecord, credentials: ServerCredentials): Promise<ListeningPort[]> {
-    return parseListeningPorts(await runSsh(server, credentials, diagnosticCommands.listeningPorts));
+    return parseListeningPorts(await this.execute(server, credentials, diagnosticCommands.listeningPorts));
   }
 
   async processByPort(server: ServerRecord, credentials: ServerCredentials, port: number): Promise<PortProcessInfo | null> {
     const validPort = validatePort(port);
-    const ports = parseListeningPorts(await runSsh(server, credentials, `ss -tlnpH "sport = :${validPort}" | head -n 20`));
+    const ports = parseListeningPorts(await this.execute(server, credentials, `ss -tlnpH "sport = :${validPort}" | head -n 20`));
     const entry = ports.find((item) => item.port === validPort);
     if (!entry) return null;
     if (entry.pid === null) {
@@ -531,7 +535,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
         workingDirectory: null,
       };
     }
-    const detail = parseProcessDetail(await runSsh(
+    const detail = parseProcessDetail(await this.execute(
       server,
       credentials,
       `ps -o user=,args= -p ${entry.pid}; printf '\\n--INFRAOPS-CWD--\\n'; readlink /proc/${entry.pid}/cwd 2>/dev/null || true`,
@@ -549,7 +553,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async listProcesses(server: ServerRecord, credentials: ServerCredentials, options: ProcessQuery = {}): Promise<ProcessInfo[]> {
     const query = normalizeProcessQuery(options);
     const sortFlag = query.sortBy === "memory" ? "-rss" : "-pcpu";
-    const raw = await runSsh(
+    const raw = await this.execute(
       server,
       credentials,
       `ps -eo user=,pid=,pcpu=,pmem=,rss=,comm=,args= --sort=${sortFlag} | head -n 200`,
@@ -558,7 +562,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async diskUsage(server: ServerRecord, credentials: ServerCredentials): Promise<DiskUsageEntry[]> {
-    return parseDiskUsage(await runSsh(server, credentials, diagnosticCommands.diskUsage));
+    return parseDiskUsage(await this.execute(server, credentials, diagnosticCommands.diskUsage));
   }
 
   async tailLog(server: ServerRecord, credentials: ServerCredentials, query: LogTailQuery): Promise<LogTail> {
@@ -568,11 +572,11 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       const priority = journalPriority(logQuery.level);
       if (priority) flags.push("-p", priority);
       if (logQuery.since) flags.push("--since", shellQuote(logQuery.since));
-      const raw = await runSsh(server, credentials, `journalctl ${flags.join(" ")}`);
+      const raw = await this.execute(server, credentials, `journalctl ${flags.join(" ")}`);
       return parseLogTail(raw, `unit:${logQuery.value}`, logQuery.lines);
     }
     if (logQuery.kind === "file") {
-      const raw = await runSsh(server, credentials, `tail -n ${logQuery.lines} -- ${shellQuote(logQuery.value)}`);
+      const raw = await this.execute(server, credentials, `tail -n ${logQuery.lines} -- ${shellQuote(logQuery.value)}`);
       return parseLogTail(raw, `file:${logQuery.value}`, logQuery.lines);
     }
     throw new Error("El conector SSH no admite registros de eventos de Windows");
@@ -583,29 +587,29 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (parsed.kind === "eventlog") throw new Error("El conector SSH no admite registros de eventos de Windows");
     const pattern = shellQuote(validateSearchPattern(parsed.pattern));
     if (parsed.kind === "file") {
-      const raw = await runSsh(server, credentials, `tail -n ${parsed.lines} -- ${shellQuote(parsed.value)} | grep -n -i -m ${parsed.maxMatches} -F -e ${pattern} || true`);
+      const raw = await this.execute(server, credentials, `tail -n ${parsed.lines} -- ${shellQuote(parsed.value)} | grep -n -i -m ${parsed.maxMatches} -F -e ${pattern} || true`);
       return parseLogSearch(raw, `file:${parsed.value}`, parsed.pattern, parsed.maxMatches);
     }
     const flags = [`-u`, parsed.value, `-n`, String(parsed.lines), `--no-pager`, `-o`, `short-iso`];
     const priority = journalPriority(parsed.level);
     if (priority) flags.push("-p", priority);
     if (parsed.since) flags.push("--since", shellQuote(parsed.since));
-    const raw = await runSsh(server, credentials, `journalctl ${flags.join(" ")} | grep -n -i -m ${parsed.maxMatches} -F -e ${pattern} || true`);
+    const raw = await this.execute(server, credentials, `journalctl ${flags.join(" ")} | grep -n -i -m ${parsed.maxMatches} -F -e ${pattern} || true`);
     return parseLogSearch(raw, `unit:${parsed.value}`, parsed.pattern, parsed.maxMatches);
   }
 
   async logSources(server: ServerRecord, credentials: ServerCredentials): Promise<LogSources> {
     const files = allowedLogFiles.map((file) => shellQuote(file)).join(" ");
-    const raw = await runSsh(server, credentials, `printf '%s\\n' '--INFRAOPS-FILES--'; for f in ${files}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; printf '%s\\n' '--INFRAOPS-UNITS--'; systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}' | head -n 100`);
+    const raw = await this.execute(server, credentials, `printf '%s\\n' '--INFRAOPS-FILES--'; for f in ${files}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; printf '%s\\n' '--INFRAOPS-UNITS--'; systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}' | head -n 100`);
     return parseLogSources(raw);
   }
 
   systemUsers(server: ServerRecord, credentials: ServerCredentials): Promise<SystemAccounts> {
-    return runSsh(server, credentials, diagnosticCommands.systemUsers).then(parseSystemAccounts);
+    return this.execute(server, credentials, diagnosticCommands.systemUsers).then(parseSystemAccounts);
   }
 
   networkInfo(server: ServerRecord, credentials: ServerCredentials): Promise<NetworkInfo> {
-    return runSsh(server, credentials, diagnosticCommands.networkInfo).then(parseNetworkInfo);
+    return this.execute(server, credentials, diagnosticCommands.networkInfo).then(parseNetworkInfo);
   }
 
   async networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp"; target: string; port?: number }): Promise<NetworkProbeResult> {
@@ -738,26 +742,26 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async folderUsage(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FolderUsage> {
     const path = assertSafePathArgument(request.path);
     if (!isWithinRoot(assertSafePathArgument(request.root), path)) throw new Error("La ruta remota sale de la raíz permitida");
-    const raw = await runSsh(server, credentials, `du -sk -- ${shellQuote(path)} | head -n 1`);
+    const raw = await this.execute(server, credentials, `du -sk -- ${shellQuote(path)} | head -n 1`);
     return parseFolderUsage(raw, path);
   }
 
   async getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo> {
     const path = assertSafePathArgument(request.path);
     if (!isWithinRoot(assertSafePathArgument(request.root), path)) throw new Error("La ruta remota sale de la raíz permitida");
-    const raw = await runSsh(server, credentials, `stat -c '%U\\t%G\\t%a' -- ${shellQuote(path)}; printf '\\n--INFRAOPS-ACL--\\n'; getfacl -p -- ${shellQuote(path)} 2>/dev/null | head -n 50`);
+    const raw = await this.execute(server, credentials, `stat -c '%U\\t%G\\t%a' -- ${shellQuote(path)}; printf '\\n--INFRAOPS-ACL--\\n'; getfacl -p -- ${shellQuote(path)} 2>/dev/null | head -n 50`);
     return parsePermissions(raw, path);
   }
 
   async listShares(server: ServerRecord, credentials: ServerCredentials): Promise<SharedFolderInfo[]> {
-    return parseShares(await runSsh(server, credentials, "testparm -s 2>/dev/null || true"));
+    return parseShares(await this.execute(server, credentials, "testparm -s 2>/dev/null || true"));
   }
 
   async createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult> {
     const root = assertSafePathArgument(request.root);
     const path = assertSafePathArgument(request.path);
     if (path === root || !isWithinRoot(root, path)) throw new Error("La ruta remota sale de la raíz permitida");
-    await runSsh(server, credentials, `test -d ${shellQuote(root)} && mkdir -p -- ${shellQuote(path)}`);
+    await this.execute(server, credentials, `test -d ${shellQuote(root)} && mkdir -p -- ${shellQuote(path)}`);
     return { path, summary: "Carpeta creada" };
   }
 
@@ -770,7 +774,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const group = validateOptionalOwner(request.group);
     const commands = [`test -d ${shellQuote(root)}`, `mkdir -p -- ${shellQuote(path)}`, `chmod ${mode} -- ${shellQuote(path)}`];
     if (owner || group) commands.push(`chown ${shellQuote(`${owner ?? ""}${group ? `:${group}` : ""}`)} -- ${shellQuote(path)}`);
-    await runSsh(server, credentials, commands.join(" && "));
+    await this.execute(server, credentials, commands.join(" && "));
     return { path, summary: `Carpeta compartida preparada con modo ${mode}` };
   }
 
@@ -787,13 +791,13 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (mode) commands.push(`chmod ${recursive}${mode} -- ${shellQuote(path)}`);
     if (owner || group) commands.push(`chown ${recursive}${shellQuote(`${owner ?? ""}${group ? `:${group}` : ""}`)} -- ${shellQuote(path)}`);
     assertRemotePath(request.path);
-    await runSsh(server, credentials, commands.join(" && "));
+    await this.execute(server, credentials, commands.join(" && "));
     return { path, summary: "Permisos actualizados" };
   }
 
   async listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]> {
     const certRoots = ["/etc/ssl", "/etc/letsencrypt", "/etc/pki/tls", "/etc/nginx"];
-    const raw = await runSsh(server, credentials, "find /etc/ssl/certs /etc/letsencrypt/live /etc/pki/tls/certs /etc/nginx -maxdepth 4 -type f \\( -name '*.crt' -o -name '*.pem' \\) 2>/dev/null | head -n 50");
+    const raw = await this.execute(server, credentials, "find /etc/ssl/certs /etc/letsencrypt/live /etc/pki/tls/certs /etc/nginx -maxdepth 4 -type f \\( -name '*.crt' -o -name '*.pem' \\) 2>/dev/null | head -n 50");
     const paths = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 50);
     if (!paths.length) return [];
     return runSftp(server, credentials, async (sftp) => {
@@ -838,7 +842,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (/[\u0000-\u001f\u007f]/.test(filter) || filter.length > 100) throw new Error("El filtro de paquetes no es válido");
     const limit = Math.min(Math.max(1, options.limit), 200);
     try {
-      const raw = await runSsh(server, credentials, `{ if command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='\${Package}|\${Version}\\n' 2>/dev/null; elif command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME}|%{VERSION}-%{RELEASE}\\n' 2>/dev/null; fi; } | grep -i -F -e ${shellQuote(filter)} | head -n ${limit}`);
+      const raw = await this.execute(server, credentials, `{ if command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='\${Package}|\${Version}\\n' 2>/dev/null; elif command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME}|%{VERSION}-%{RELEASE}\\n' 2>/dev/null; fi; } | grep -i -F -e ${shellQuote(filter)} | head -n ${limit}`);
       return normalizePackages(parsePackages(raw, filter, limit), filter, limit);
     } catch (error) {
       if (error instanceof Error && /no encontró|not found/.test(error.message)) return [];
@@ -847,38 +851,38 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async pendingUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<PackageUpdate[]> {
-    const raw = await runSsh(server, credentials, `{ if command -v apt >/dev/null 2>&1; then apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && NF>1 {old=$6; sub(/\\]$/,"",old); print $1"|"old"|"$2}'; elif command -v dnf >/dev/null 2>&1; then dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security/ {print $1"|"$2"|"$2}'; fi; } | head -n 200`);
+    const raw = await this.execute(server, credentials, `{ if command -v apt >/dev/null 2>&1; then apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && NF>1 {old=$6; sub(/\\]$/,"",old); print $1"|"old"|"$2}'; elif command -v dnf >/dev/null 2>&1; then dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security/ {print $1"|"$2"|"$2}'; fi; } | head -n 200`);
     return parsePendingUpdates(raw);
   }
 
   async listFirewallRules(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<FirewallRuleInfo[]> {
-    const raw = await runSsh(server, credentials, "if command -v ufw >/dev/null 2>&1; then ufw status numbered 2>/dev/null | head -n 100; elif command -v firewall-cmd >/dev/null 2>&1; then firewall-cmd --list-all 2>/dev/null | head -n 100; elif command -v nft >/dev/null 2>&1; then nft list ruleset 2>/dev/null | head -n 100; elif command -v iptables >/dev/null 2>&1; then iptables -S 2>/dev/null | head -n 100; fi");
+    const raw = await this.execute(server, credentials, "if command -v ufw >/dev/null 2>&1; then ufw status numbered 2>/dev/null | head -n 100; elif command -v firewall-cmd >/dev/null 2>&1; then firewall-cmd --list-all 2>/dev/null | head -n 100; elif command -v nft >/dev/null 2>&1; then nft list ruleset 2>/dev/null | head -n 100; elif command -v iptables >/dev/null 2>&1; then iptables -S 2>/dev/null | head -n 100; fi");
     return parseFirewallRules(raw, Math.min(Math.max(1, limit), 200));
   }
 
   async listScheduledTasks(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<ScheduledTaskInfo[]> {
-    const raw = await runSsh(server, credentials, "printf '%s\\n' '--INFRAOPS-CRON--'; crontab -l 2>/dev/null | head -n 50; printf '%s\\n' '--INFRAOPS-TIMERS--'; systemctl list-timers --all --no-pager --no-legend 2>/dev/null | head -n 100");
+    const raw = await this.execute(server, credentials, "printf '%s\\n' '--INFRAOPS-CRON--'; crontab -l 2>/dev/null | head -n 50; printf '%s\\n' '--INFRAOPS-TIMERS--'; systemctl list-timers --all --no-pager --no-legend 2>/dev/null | head -n 100");
     return parseScheduledTasks(raw, Math.min(Math.max(1, limit), 200));
   }
 
   async rebootRequired(server: ServerRecord, credentials: ServerCredentials): Promise<RebootStatus> {
-    const raw = await runSsh(server, credentials, "if [ -f /var/run/reboot-required ]; then printf '%s\\n' 'required'; cat /var/run/reboot-required 2>/dev/null; fi; if [ -f /var/run/reboot-required.pkgs ]; then head -n 20 /var/run/reboot-required.pkgs 2>/dev/null; fi");
+    const raw = await this.execute(server, credentials, "if [ -f /var/run/reboot-required ]; then printf '%s\\n' 'required'; cat /var/run/reboot-required 2>/dev/null; fi; if [ -f /var/run/reboot-required.pkgs ]; then head -n 20 /var/run/reboot-required.pkgs 2>/dev/null; fi");
     return parseRebootStatus(raw);
   }
 
   async timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus> {
-    const raw = await runSsh(server, credentials, "timedatectl show -p NTPSynchronized -p NTP -p Timezone 2>/dev/null || timedatectl 2>/dev/null | head -n 20");
+    const raw = await this.execute(server, credentials, "timedatectl show -p NTPSynchronized -p NTP -p Timezone 2>/dev/null || timedatectl 2>/dev/null | head -n 20");
     return parseTimeSync(raw);
   }
 
   async listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]> {
-    const raw = await runSsh(server, credentials, "ss -tnpH 2>/dev/null | head -n 200");
+    const raw = await this.execute(server, credentials, "ss -tnpH 2>/dev/null | head -n 200");
     return parseConnections(raw, Math.min(Math.max(1, limit), 200));
   }
 
   runAdminCommand(server: ServerRecord, credentials: ServerCredentials, command: AdminCommandId): Promise<string> {
     if (!Object.hasOwn(adminCommands, command)) return Promise.reject(new Error("La operación administrativa no está permitida"));
-    return runSsh(server, credentials, adminCommands[command]);
+    return this.execute(server, credentials, adminCommands[command]);
   }
 
   listFiles(server: ServerRecord, credentials: ServerCredentials): Promise<RemoteFileSummary[]> {

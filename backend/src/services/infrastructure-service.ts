@@ -36,12 +36,7 @@ import {
   type RemoteFileSummary,
   type RemoteTextFile,
   type ScheduledTaskInfo,
-  type ServerAdminConnector,
-  type ServerDiagnosticsConnector,
-  type ServerFilesConnector,
-  type ServerInventoryConnector,
-  type ServerOperationConnector,
-  type ServerTerminalConnector,
+  type ServerConnector,
   type SharedFolderInfo,
   type SystemAccounts,
   type SystemInfo,
@@ -50,6 +45,7 @@ import {
   type WindowsDetails,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
+import { connectorSupports } from "../interfaces/server-connector.js";
 import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, OperationRequest, OperationWindow, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
@@ -65,6 +61,8 @@ import {
 } from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { OperationQueue, type OperationAuditDetails, type OperationExecutionOutcome } from "../operations/queue.js";
+import { adminInvocationPolicy, ConnectorInvocation, connectorInvocationPresets, filesInvocationPolicy } from "./connector-invocation.js";
+import { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 import {
   auditSearchSchema,
   diagnosticLogSchema,
@@ -84,10 +82,7 @@ import {
 } from "../validation/inputs.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
-export class AccessError extends Error {}
-export class ValidationError extends Error {}
-export class MissingEntityError extends Error {}
-export class ConnectorError extends Error {}
+export { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -329,10 +324,6 @@ function encodeUtf8(content: string): Buffer {
   return buffer;
 }
 
-function safeCorrelationId(value?: string): string {
-  return value && /^[A-Za-z0-9._:-]{1,64}$/.test(value) ? value : randomUUID();
-}
-
 function normalizeFileRoots(value: unknown, os: "linux" | "windows"): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 20) throw new ValidationError("La lista de raíces permitidas no es válida");
@@ -399,6 +390,7 @@ function normalizeServerInput(input: ServerRegistrationInput): ServerRegistratio
 
 export class InfrastructureService {
   private readonly operationQueue: OperationQueue;
+  private readonly connectorInvocation: ConnectorInvocation;
 
   constructor(
     private readonly repository: InfrastructureRepository,
@@ -414,6 +406,7 @@ export class InfrastructureService {
         maxRetryBackoffMs: config.operationMaxRetryBackoffMs,
       },
     );
+    this.connectorInvocation = new ConnectorInvocation(this.repository, this.connectors);
   }
 
   private require(user: User, permission: string): void {
@@ -431,161 +424,6 @@ export class InfrastructureService {
 
   private credentials(ciphertext: string): ServerCredentials {
     return JSON.parse(decryptSecret(ciphertext)) as ServerCredentials;
-  }
-
-  private async adminConnector(user: User, serverId: string, permission: string, elevated = false) {
-    if (elevated && user.role !== "root" && user.role !== "admin") {
-      throw new AccessError("La ejecución administrativa requiere rol Root o Admin");
-    }
-    const server = await this.authorizedServer(user, serverId, permission);
-    if (server.connector !== "ssh") throw new ConnectorError("La operación administrativa requiere un servidor SSH");
-    const connector = this.connectors.ssh as typeof this.connectors.ssh & Partial<ServerAdminConnector>;
-    return { server, connector, credentials: this.credentials(server.credentialCiphertext) };
-  }
-
-  private async runAdminOperation<T>(
-    user: User,
-    serverId: string,
-    operation: string,
-    permission: string,
-    elevated: boolean,
-    details: Record<string, string | number | boolean | null>,
-    action: (connector: Partial<ServerAdminConnector>, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
-    requestedCorrelationId?: string,
-  ): Promise<T> {
-    const startedAt = Date.now();
-    const correlationId = safeCorrelationId(requestedCorrelationId);
-    try {
-      const { server, connector, credentials } = await this.adminConnector(user, serverId, permission, elevated);
-      const result = await action(connector, server, credentials);
-      await this.repository.addAudit(user.id, "server.admin.operation", "server", server.id, {
-        operation, outcome: "succeeded", role: user.role, durationMs: Date.now() - startedAt, correlationId, ...details,
-      });
-      return result;
-    } catch (error) {
-      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
-      await this.repository.addAudit(user.id, denied ? "server.admin.denied" : "server.admin.failed", "server", serverId.slice(0, 128), {
-        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt,
-        role: user.role, correlationId, ...details,
-      });
-      if (error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError || error instanceof ConnectorError) throw error;
-      throw new ConnectorError("No se pudo completar la operación administrativa");
-    }
-  }
-
-  private async diagnosticConnector(user: User, serverId: string) {
-    const server = await this.authorizedServer(user, serverId, "servers:diagnostics:read");
-    const connector = this.connectors[server.connector] as ConnectorRegistry["ssh"] & Partial<ServerDiagnosticsConnector>;
-    if (typeof connector.systemInfo !== "function") throw new ConnectorError("El conector no admite operaciones de diagnóstico");
-    return { server, connector: connector as ServerDiagnosticsConnector, credentials: this.credentials(server.credentialCiphertext) };
-  }
-
-  private async runDiagnosticOperation<T>(
-    user: User,
-    serverId: string,
-    operation: string,
-    details: Record<string, string | number | boolean | null>,
-    action: (connector: ServerDiagnosticsConnector, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
-  ): Promise<T> {
-    const startedAt = Date.now();
-    let server: ServerRecord | undefined;
-    try {
-      const diagnostic = await this.diagnosticConnector(user, serverId);
-      server = diagnostic.server;
-      const result = await action(diagnostic.connector, diagnostic.server, diagnostic.credentials);
-      await this.repository.addAudit(user.id, "server.diagnostic.operation", "server", diagnostic.server.id, {
-        operation, outcome: "succeeded", connector: diagnostic.server.connector, durationMs: Date.now() - startedAt, ...details,
-      });
-      return result;
-    } catch (error) {
-      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
-      if (!denied && !(error instanceof ConnectorError)) {
-        const detail = error instanceof Error ? error.message : String(error);
-        console.error(`Fallo en diagnóstico (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
-      }
-      await this.repository.addAudit(user.id, denied ? "server.diagnostic.denied" : "server.diagnostic.failed", "server", serverId.slice(0, 128), {
-        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt, ...details,
-      });
-      if (denied || error instanceof ConnectorError) throw error;
-      throw new ConnectorError("No se pudo completar la operación de diagnóstico");
-    }
-  }
-
-  private async filesConnector(user: User, serverId: string, permission: string) {
-    const server = await this.authorizedServer(user, serverId, permission);
-    const connector = this.connectors[server.connector] as ConnectorRegistry["ssh"] & Partial<ServerFilesConnector>;
-    if (typeof connector.listDirectory !== "function") throw new ConnectorError("El conector no admite operaciones de archivos");
-    return { server, connector: connector as ServerFilesConnector, credentials: this.credentials(server.credentialCiphertext) };
-  }
-
-  private async runFilesOperation<T>(
-    user: User,
-    serverId: string,
-    permission: string,
-    operation: string,
-    details: Record<string, string | number | boolean | null>,
-    action: (connector: ServerFilesConnector, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
-  ): Promise<T> {
-    const startedAt = Date.now();
-    let server: ServerRecord | undefined;
-    try {
-      const files = await this.filesConnector(user, serverId, permission);
-      server = files.server;
-      const result = await action(files.connector, files.server, files.credentials);
-      await this.repository.addAudit(user.id, "server.files.operation", "server", files.server.id, {
-        operation, outcome: "succeeded", connector: files.server.connector, durationMs: Date.now() - startedAt, ...details,
-      });
-      return result;
-    } catch (error) {
-      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
-      if (!denied && !(error instanceof ConnectorError)) {
-        const detail = error instanceof Error ? error.message : String(error);
-        console.error(`Fallo en archivos (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
-      }
-      await this.repository.addAudit(user.id, denied ? "server.files.denied" : "server.files.failed", "server", serverId.slice(0, 128), {
-        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt, ...details,
-      });
-      if (denied || error instanceof ConnectorError) throw error;
-      throw new ConnectorError("No se pudo completar la operación de archivos");
-    }
-  }
-
-  private async inventoryConnector(user: User, serverId: string) {
-    const server = await this.authorizedServer(user, serverId, "servers:inventory:read");
-    const connector = this.connectors[server.connector] as ConnectorRegistry["ssh"] & Partial<ServerInventoryConnector>;
-    if (typeof connector.listCertificates !== "function") throw new ConnectorError("El conector no admite operaciones de inventario");
-    return { server, connector: connector as ServerInventoryConnector, credentials: this.credentials(server.credentialCiphertext) };
-  }
-
-  private async runInventoryOperation<T>(
-    user: User,
-    serverId: string,
-    operation: string,
-    details: Record<string, string | number | boolean | null>,
-    action: (connector: ServerInventoryConnector, server: ServerRecord, credentials: ServerCredentials) => Promise<T>,
-  ): Promise<T> {
-    const startedAt = Date.now();
-    let server: ServerRecord | undefined;
-    try {
-      const inventory = await this.inventoryConnector(user, serverId);
-      server = inventory.server;
-      const result = await action(inventory.connector, inventory.server, inventory.credentials);
-      await this.repository.addAudit(user.id, "server.inventory.operation", "server", inventory.server.id, {
-        operation, outcome: "succeeded", connector: inventory.server.connector, durationMs: Date.now() - startedAt, ...details,
-      });
-      return result;
-    } catch (error) {
-      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
-      if (!denied && !(error instanceof ConnectorError)) {
-        const detail = error instanceof Error ? error.message : String(error);
-        console.error(`Fallo en inventario (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
-      }
-      await this.repository.addAudit(user.id, denied ? "server.inventory.denied" : "server.inventory.failed", "server", serverId.slice(0, 128), {
-        operation, outcome: denied ? "denied" : "failed", durationMs: Date.now() - startedAt, ...details,
-      });
-      if (denied || error instanceof ConnectorError) throw error;
-      throw new ConnectorError("No se pudo completar la operación de inventario");
-    }
   }
 
   private async requestFileChange(user: User, serverId: string, operation: FileChangeOperation, input: FileChangeInput): Promise<FileChangeRequest> {
@@ -613,12 +451,16 @@ export class InfrastructureService {
     let server: ServerRecord | undefined;
     let pathForAudit = "";
     try {
-      server = await this.authorizedServer(user, request.serverId, permission);
+      const files = await this.connectorInvocation.resolve(user, request.serverId, {
+        permission,
+        capability: "files",
+        capabilityMessage: "El conector no admite operaciones de archivos",
+      });
+      server = files.server;
       const stored = JSON.parse(request.paramsJson) as Record<string, unknown>;
       delete stored.root;
       const params = validateFileChangeInput(server, operation, stored);
       pathForAudit = String(params.path ?? "").slice(0, 500);
-      const files = await this.filesConnector(user, request.serverId, permission);
       let result: FileOperationResult;
       if (operation === "create_folder") {
         result = await files.connector.createFolder(server, files.credentials, { root: String(params.root), path: String(params.path) });
@@ -794,10 +636,14 @@ export class InfrastructureService {
     try {
       this.require(user, "servers:read");
       this.require(user, "servers:connect");
-      const { server, connector, credentials } = await this.adminConnector(user, serverId, "servers:terminal", true);
+      if (user.role !== "root" && user.role !== "admin") throw new AccessError("La ejecución administrativa requiere rol Root o Admin");
+      const { server, connector, credentials } = await this.connectorInvocation.resolve(user, serverId, {
+        permission: "servers:terminal",
+        capability: "terminal",
+        capabilityMessage: "La terminal SSH no está disponible",
+        requiredConnector: { kind: "ssh", message: "La operación administrativa requiere un servidor SSH" },
+      });
       authorized = true;
-      const terminalConnector = connector as ServerAdminConnector & Partial<ServerTerminalConnector>;
-      if (!terminalConnector.openTerminal) throw new ConnectorError("La terminal SSH no está disponible");
       let ended = false;
       const endSession = () => {
         if (ended) return;
@@ -807,7 +653,7 @@ export class InfrastructureService {
         }).catch(() => undefined);
         onClose();
       };
-      const terminal = await terminalConnector.openTerminal(server, credentials, onData, endSession);
+      const terminal = await connector.openTerminal(server, credentials, onData, endSession);
       openedTerminal = terminal;
       await this.repository.addAudit(user.id, "server.terminal.opened", "server", server.id, { sessionId });
       return {
@@ -848,16 +694,16 @@ export class InfrastructureService {
   }
 
   async systemInfo(user: User, serverId: string): Promise<SystemInfo> {
-    return this.runDiagnosticOperation(user, serverId, "system.info", {}, (connector, server, credentials) => connector.systemInfo(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "system.info", {}, (connector, server, credentials) => connector.systemInfo(server, credentials));
   }
 
   async listeningPorts(user: User, serverId: string): Promise<ListeningPort[]> {
-    return this.runDiagnosticOperation(user, serverId, "ports.listening", {}, (connector, server, credentials) => connector.listeningPorts(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "ports.listening", {}, (connector, server, credentials) => connector.listeningPorts(server, credentials));
   }
 
   async findPort(user: User, serverId: string, port: number): Promise<PortProcessInfo | null> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runDiagnosticOperation(user, serverId, "port.process", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "port.process", details, async (connector, server, credentials) => {
       const validPort = parseDiagnostic(diagnosticPortSchema, port, "El puerto no es válido");
       details.port = validPort;
       return connector.processByPort(server, credentials, validPort);
@@ -866,7 +712,7 @@ export class InfrastructureService {
 
   async listProcesses(user: User, serverId: string, options: ProcessQuery = {}): Promise<ProcessInfo[]> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runDiagnosticOperation(user, serverId, "processes.list", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "processes.list", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(diagnosticProcessSchema, options ?? {}, "Los parámetros de procesos no son válidos");
       details.sortBy = query.sortBy ?? "cpu";
       details.limit = query.limit ?? 25;
@@ -876,12 +722,12 @@ export class InfrastructureService {
   }
 
   async diskUsage(user: User, serverId: string): Promise<DiskUsageEntry[]> {
-    return this.runDiagnosticOperation(user, serverId, "disk.usage", {}, (connector, server, credentials) => connector.diskUsage(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "disk.usage", {}, (connector, server, credentials) => connector.diskUsage(server, credentials));
   }
 
   async tailLog(user: User, serverId: string, input: TailLogInput = {}): Promise<LogTail> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runDiagnosticOperation(user, serverId, "logs.tail", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "logs.tail", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(diagnosticLogSchema, input ?? {}, "Los parámetros del registro no son válidos");
       const source = resolveLogSource(server, query);
       const lines = query.lines ?? 50;
@@ -903,7 +749,7 @@ export class InfrastructureService {
 
   async searchLogs(user: User, serverId: string, input: SearchLogsInput): Promise<LogSearchResult> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runDiagnosticOperation(user, serverId, "logs.search", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "logs.search", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(searchLogsSchema, input ?? {}, "Los parámetros de búsqueda de logs no son válidos");
       const source = resolveLogSource(server, query);
       if (source.kind === "file" && (query.level !== undefined || query.since !== undefined)) {
@@ -926,12 +772,12 @@ export class InfrastructureService {
   }
 
   async logSources(user: User, serverId: string): Promise<LogSources> {
-    return this.runDiagnosticOperation(user, serverId, "logs.sources", {}, (connector, server, credentials) => connector.logSources(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "logs.sources", {}, (connector, server, credentials) => connector.logSources(server, credentials));
   }
 
   async listDirectory(user: User, serverId: string, input: { path: string; limit?: number }): Promise<RemoteDirectoryListing> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runFilesOperation(user, serverId, "servers:files:read", "files.list", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:files:read"), "files.list", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(fileDirectorySchema, input ?? {}, "Los parámetros del listado no son válidos");
       const resolved = resolveAllowedRemotePath(server, query.path, true);
       details.path = resolved.path.slice(0, 500);
@@ -942,7 +788,7 @@ export class InfrastructureService {
 
   async readTextFile(user: User, serverId: string, input: { path: string }): Promise<RemoteTextFile> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runFilesOperation(user, serverId, "servers:files:read", "files.read", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:files:read"), "files.read", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(z.object({ path: pathInputSchema }).strict(), input ?? {}, "La ruta no es válida");
       const resolved = resolveAllowedRemotePath(server, query.path, false);
       const baseName = (server.os === "windows" ? resolved.path.split("\\") : resolved.path.split("/")).pop() ?? resolved.path;
@@ -957,7 +803,7 @@ export class InfrastructureService {
 
   async searchFiles(user: User, serverId: string, input: { path: string; pattern: string; limit?: number }): Promise<RemoteFileSearchResult> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runFilesOperation(user, serverId, "servers:files:read", "files.search", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:files:read"), "files.search", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(fileSearchSchema, input ?? {}, "Los parámetros de la búsqueda no son válidos");
       const resolved = resolveAllowedRemotePath(server, query.path, true);
       details.path = resolved.path.slice(0, 500);
@@ -969,7 +815,7 @@ export class InfrastructureService {
 
   async folderUsage(user: User, serverId: string, input: { path: string }): Promise<FolderUsage> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runFilesOperation(user, serverId, "servers:files:read", "files.folder_usage", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:files:read"), "files.folder_usage", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(z.object({ path: pathInputSchema }).strict(), input ?? {}, "La ruta no es válida");
       const resolved = resolveAllowedRemotePath(server, query.path, true);
       details.path = resolved.path.slice(0, 500);
@@ -979,7 +825,7 @@ export class InfrastructureService {
 
   async getPermissions(user: User, serverId: string, input: { path: string }): Promise<FilePermissionInfo> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runFilesOperation(user, serverId, "servers:files:read", "files.permissions", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:files:read"), "files.permissions", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(z.object({ path: pathInputSchema }).strict(), input ?? {}, "La ruta no es válida");
       const resolved = resolveAllowedRemotePath(server, query.path, true);
       details.path = resolved.path.slice(0, 500);
@@ -988,7 +834,7 @@ export class InfrastructureService {
   }
 
   async listShares(user: User, serverId: string): Promise<SharedFolderInfo[]> {
-    return this.runFilesOperation(user, serverId, "servers:files:read", "shares.list", {}, (connector, server, credentials) => connector.listShares(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:files:read"), "shares.list", {}, (connector, server, credentials) => connector.listShares(server, credentials));
   }
 
   async createFolder(user: User, serverId: string, input: { path: string }): Promise<FileChangeRequest> {
@@ -1037,12 +883,12 @@ export class InfrastructureService {
   }
 
   async listCertificates(user: User, serverId: string): Promise<CertificateInfo[]> {
-    return this.runInventoryOperation(user, serverId, "certificates.list", {}, (connector, server, credentials) => connector.listCertificates(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "certificates.list", {}, (connector, server, credentials) => connector.listCertificates(server, credentials));
   }
 
   async listPackages(user: User, serverId: string, input: { filter?: string; limit?: number } = {}): Promise<PackageInfo[]> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runInventoryOperation(user, serverId, "packages.list", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "packages.list", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(packageQuerySchema, input ?? {}, "Los parámetros de paquetes no son válidos");
       const limit = query.limit ?? 100;
       details.limit = limit;
@@ -1052,12 +898,12 @@ export class InfrastructureService {
   }
 
   async pendingUpdates(user: User, serverId: string): Promise<PackageUpdate[]> {
-    return this.runInventoryOperation(user, serverId, "packages.updates", {}, (connector, server, credentials) => connector.pendingUpdates(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "packages.updates", {}, (connector, server, credentials) => connector.pendingUpdates(server, credentials));
   }
 
   async listFirewallRules(user: User, serverId: string, input: { limit?: number } = {}): Promise<FirewallRuleInfo[]> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runInventoryOperation(user, serverId, "firewall.rules", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "firewall.rules", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(z.object({ limit: inventoryLimitSchema }).strict(), input ?? {}, "El límite no es válido");
       const limit = query.limit ?? 100;
       details.limit = limit;
@@ -1067,7 +913,7 @@ export class InfrastructureService {
 
   async listScheduledTasks(user: User, serverId: string, input: { limit?: number } = {}): Promise<ScheduledTaskInfo[]> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runInventoryOperation(user, serverId, "scheduled_tasks.list", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "scheduled_tasks.list", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(z.object({ limit: inventoryLimitSchema }).strict(), input ?? {}, "El límite no es válido");
       const limit = query.limit ?? 100;
       details.limit = limit;
@@ -1076,14 +922,14 @@ export class InfrastructureService {
   }
 
   async iisInventory(user: User, serverId: string): Promise<IisInventory> {
-    return this.runInventoryOperation(user, serverId, "iis.inventory", {}, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.inventory", {}, async (connector, server, credentials) => {
       if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [] };
       return connector.getIisInventory(server, credentials);
     });
   }
 
   async windowsDetails(user: User, serverId: string): Promise<WindowsDetails> {
-    return this.runInventoryOperation(user, serverId, "windows.details", {}, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.details", {}, async (connector, server, credentials) => {
       if (typeof connector.getWindowsDetails !== "function") {
         return { supported: false, os: null, hardware: null, bios: null, licensing: [], physicalDisks: [] };
       }
@@ -1092,16 +938,16 @@ export class InfrastructureService {
   }
 
   async rebootRequired(user: User, serverId: string): Promise<RebootStatus> {
-    return this.runInventoryOperation(user, serverId, "system.reboot_required", {}, (connector, server, credentials) => connector.rebootRequired(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "system.reboot_required", {}, (connector, server, credentials) => connector.rebootRequired(server, credentials));
   }
 
   async timeSync(user: User, serverId: string): Promise<TimeSyncStatus> {
-    return this.runInventoryOperation(user, serverId, "system.time_sync", {}, (connector, server, credentials) => connector.timeSync(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "system.time_sync", {}, (connector, server, credentials) => connector.timeSync(server, credentials));
   }
 
   async listConnections(user: User, serverId: string, input: { limit?: number } = {}): Promise<NetworkConnectionInfo[]> {
     const details: Record<string, string | number | boolean | null> = {};
-    return this.runInventoryOperation(user, serverId, "network.connections", details, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "network.connections", details, async (connector, server, credentials) => {
       const query = parseDiagnostic(z.object({ limit: inventoryLimitSchema }).strict(), input ?? {}, "El límite no es válido");
       const limit = query.limit ?? 100;
       details.limit = limit;
@@ -1271,12 +1117,13 @@ export class InfrastructureService {
     }
   }
 
-  private operationConnector(server: ServerRecord, definition: OperationDefinition): ServerOperationConnector {
-    if (!this.connectors[server.connector]) throw new ConnectorError("La operación no está disponible para este servidor");
-    const connector = this.connectors[server.connector] as unknown as Partial<ServerOperationConnector>;
-    const supported = definition.connectorMethods.every((method) => typeof connector[method] === "function");
-    if (!supported) throw new ConnectorError("El conector no admite operaciones controladas");
-    return connector as ServerOperationConnector;
+  private operationConnector(server: ServerRecord, definition: OperationDefinition): ServerConnector {
+    const connector = this.connectors[server.connector];
+    if (!connector) throw new ConnectorError("La operación no está disponible para este servidor");
+    if (!connectorSupports(connector, definition.connectorCapability)) {
+      throw new ConnectorError("El conector no admite operaciones controladas");
+    }
+    return connector;
   }
 
   async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
@@ -1467,7 +1314,7 @@ export class InfrastructureService {
     if (!definition) return failed("Operación no soportada", baseAudit);
     const server = await this.repository.getServer(operation.serverId);
     if (!server) return failed("Servidor no encontrado", baseAudit);
-    let connector: ServerOperationConnector;
+    let connector: ServerConnector;
     let credentials: ServerCredentials;
     try {
       connector = this.operationConnector(server, definition);
@@ -1590,11 +1437,11 @@ export class InfrastructureService {
   }
 
   async listSystemUsers(user: User, serverId: string): Promise<SystemAccounts> {
-    return this.runDiagnosticOperation(user, serverId, "system.users", {}, (connector, server, credentials) => connector.systemUsers(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "system.users", {}, (connector, server, credentials) => connector.systemUsers(server, credentials));
   }
 
   async networkInfo(user: User, serverId: string): Promise<NetworkInfo> {
-    return this.runDiagnosticOperation(user, serverId, "network.info", {}, (connector, server, credentials) => connector.networkInfo(server, credentials));
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.diagnostic, "network.info", {}, (connector, server, credentials) => connector.networkInfo(server, credentials));
   }
 
   async networkProbe(user: User, serverId: string, input: { mode: string; target: string; port?: number }): Promise<NetworkProbeResult> {
@@ -1604,9 +1451,10 @@ export class InfrastructureService {
     } catch (error) {
       throw new ValidationError(error instanceof Error ? error.message : "Parámetros de diagnóstico de red no válidos");
     }
-    return this.runDiagnosticOperation(
+    return this.connectorInvocation.invoke(
       user,
       serverId,
+      connectorInvocationPresets.diagnostic,
       `network.probe.${query.mode}`,
       { mode: query.mode, target: query.target, port: query.port },
       (connector, server, credentials) => connector.networkProbe(server, credentials, {
@@ -1619,7 +1467,7 @@ export class InfrastructureService {
 
   async listServerFiles(user: User, serverId: string, correlationId?: string): Promise<RemoteFileSummary[]> {
     const auditDetails: Record<string, string | number | boolean | null> = {};
-    return this.runAdminOperation(user, serverId, "files.list", "servers:read", false, auditDetails, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, adminInvocationPolicy("servers:read", false), "files.list", auditDetails, async (connector, server, credentials) => {
       if (!connector.listFiles) throw new ConnectorError("La transferencia de archivos no está disponible");
       const files = await connector.listFiles(server, credentials);
       const bounded = files.slice(0, 100);
@@ -1632,7 +1480,7 @@ export class InfrastructureService {
     const auditDetails: Record<string, string | number | boolean | null> = {
       fileName: allowedReadFileName.test(fileName) ? fileName : "rejected",
     };
-    return this.runAdminOperation(user, serverId, "files.download", "servers:read", false, auditDetails, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, adminInvocationPolicy("servers:read", false), "files.download", auditDetails, async (connector, server, credentials) => {
       assertReadFileName(fileName);
       if (!connector.downloadFile) throw new ConnectorError("La descarga no está disponible");
       const content = await connector.downloadFile(server, credentials, fileName);
@@ -1646,7 +1494,7 @@ export class InfrastructureService {
     const auditDetails: Record<string, string | number | boolean | null> = {
       fileName: fileName === "index.html" ? fileName : "rejected",
     };
-    return this.runAdminOperation(user, serverId, "files.write", "servers:write", false, auditDetails, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, adminInvocationPolicy("servers:write", false), "files.write", auditDetails, async (connector, server, credentials) => {
       if (fileName !== "index.html") throw new ValidationError("Solo se permite escribir index.html");
       const bytes = encodeUtf8(content);
       if (!connector.writeIndexFile) throw new ConnectorError("La escritura de archivos no está disponible");
@@ -1658,7 +1506,7 @@ export class InfrastructureService {
 
   async deployServerFile(user: User, serverId: string, content: string, correlationId?: string): Promise<{ fileName: "index.html"; bytesWritten: number; deployed: true }> {
     const auditDetails: Record<string, string | number | boolean | null> = { fileName: "index.html" };
-    return this.runAdminOperation(user, serverId, "files.deploy", "servers:write", false, auditDetails, async (connector, server, credentials) => {
+    return this.connectorInvocation.invoke(user, serverId, adminInvocationPolicy("servers:write", false), "files.deploy", auditDetails, async (connector, server, credentials) => {
       const bytes = encodeUtf8(content);
       if (!/<!doctype\s+html/i.test(content) || !/<html(?:\s|>)/i.test(content) || !/<\/html\s*>/i.test(content)) {
         throw new ValidationError("El despliegue requiere un documento HTML completo");
@@ -1672,7 +1520,7 @@ export class InfrastructureService {
 
   async runAdminCommand(user: User, serverId: string, command: string, correlationId?: string): Promise<{ command: AdminCommandId; output: string }> {
     const commandId = adminCommandIds.includes(command as AdminCommandId) ? command : "rejected";
-    return this.runAdminOperation(user, serverId, "command.execute", "servers:exec", true, {
+    return this.connectorInvocation.invoke(user, serverId, adminInvocationPolicy("servers:exec", true), "command.execute", {
       command: commandId,
     }, async (connector, server, credentials) => {
       if (!adminCommandIds.includes(command as AdminCommandId)) throw new ValidationError("La operación administrativa no está permitida");

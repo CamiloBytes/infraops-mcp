@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { failPrecondition, type ControlledOperation } from "../controlled-operation.js";
+import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
 const windowsIisResourceNameSchema = z.string().trim().min(1, "Indica el nombre del recurso IIS.").max(200)
@@ -18,7 +18,7 @@ const windowsIisAppPoolRecycleSchema = z.object({
 }).strict();
 
 export const windowsIisOperations = [
-  {
+  defineOperation({
     id: "windows.iis.site.set_state",
     version: 1,
     title: "Iniciar o detener sitio IIS",
@@ -35,10 +35,10 @@ export const windowsIisOperations = [
     supportsRollback: true,
     schema: windowsIisSiteSchema,
     summarize: (params: { siteName: string; state: string }) => `${params.state === "started" ? "Iniciar" : "Detener"} sitio IIS "${params.siteName}"`,
-    connectorMethods: ["getIisSiteState", "setIisSiteState"],
+    connectorCapability: "windows.iis",
     async readState({ connector, server, credentials, params }) {
       const siteName = String(params.siteName);
-      const state = await connector.getIisSiteState!(server, credentials, siteName);
+      const state = await connector.getIisSiteState(server, credentials, siteName);
       if (!["started", "stopped"].includes(state.state)) {
         throw new Error(`El sitio IIS ${siteName} está en estado ${state.state} y no se puede operar de forma reversible`);
       }
@@ -48,10 +48,10 @@ export const windowsIisOperations = [
     async apply({ connector, server, credentials, params }, value) {
       const state = String(value);
       if (state !== "started" && state !== "stopped") throw new Error("Estado de sitio IIS no válido");
-      await connector.setIisSiteState!(server, credentials, String(params.siteName), state);
+      await connector.setIisSiteState(server, credentials, String(params.siteName), state);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.iis.app_pool.set_state",
     version: 1,
     title: "Iniciar o detener pool de aplicaciones IIS",
@@ -68,10 +68,10 @@ export const windowsIisOperations = [
     supportsRollback: true,
     schema: windowsIisAppPoolSchema,
     summarize: (params: { appPoolName: string; state: string }) => `${params.state === "started" ? "Iniciar" : "Detener"} pool IIS "${params.appPoolName}"`,
-    connectorMethods: ["getIisAppPoolState", "setIisAppPoolState"],
+    connectorCapability: "windows.iis",
     async readState({ connector, server, credentials, params }) {
       const appPoolName = String(params.appPoolName);
-      const state = await connector.getIisAppPoolState!(server, credentials, appPoolName);
+      const state = await connector.getIisAppPoolState(server, credentials, appPoolName);
       if (!["started", "stopped"].includes(state.state)) {
         throw new Error(`El pool IIS ${appPoolName} está en estado ${state.state} y no se puede operar de forma reversible`);
       }
@@ -81,10 +81,10 @@ export const windowsIisOperations = [
     async apply({ connector, server, credentials, params }, value) {
       const state = String(value);
       if (state !== "started" && state !== "stopped") throw new Error("Estado de pool IIS no válido");
-      await connector.setIisAppPoolState!(server, credentials, String(params.appPoolName), state);
+      await connector.setIisAppPoolState(server, credentials, String(params.appPoolName), state);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.iis.app_pool.recycle",
     version: 1,
     title: "Reciclar pool de aplicaciones IIS",
@@ -101,10 +101,10 @@ export const windowsIisOperations = [
     supportsRollback: false,
     schema: windowsIisAppPoolRecycleSchema,
     summarize: (params: { appPoolName: string }) => `Reciclar pool IIS "${params.appPoolName}"`,
-    connectorMethods: ["getIisAppPoolState", "recycleIisAppPool"],
+    connectorCapability: "windows.iis",
     async readState({ connector, server, credentials, params }) {
       const appPoolName = String(params.appPoolName);
-      const state = await connector.getIisAppPoolState!(server, credentials, appPoolName);
+      const state = await connector.getIisAppPoolState(server, credentials, appPoolName);
       if (!["started", "stopped"].includes(state.state)) {
         throw new Error(`El pool IIS ${appPoolName} está en estado ${state.state} y no se puede operar de forma reversible`);
       }
@@ -116,7 +116,7 @@ export const windowsIisOperations = [
     },
     async apply({ connector, server, credentials, params }, _value, options) {
       if (options.revert) return;
-      await connector.recycleIisAppPool!(server, credentials, String(params.appPoolName));
+      await connector.recycleIisAppPool(server, credentials, String(params.appPoolName));
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];

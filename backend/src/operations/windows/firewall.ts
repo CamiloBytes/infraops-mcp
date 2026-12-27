@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { FirewallRuleSnapshot } from "../../interfaces/server-connector.js";
-import { failPrecondition, type ControlledOperation } from "../controlled-operation.js";
+import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
 const noWildcards = (value: string) => !/[\u0000-\u001f\u007f*?]/.test(value);
 const firewallRuleNameSchema = z.string().trim().min(1, "Indica el nombre de la regla de firewall.").max(200)
@@ -71,7 +71,7 @@ function isCriticalFirewallAllowRule(snapshot: FirewallRuleSnapshot, serverPort:
 }
 
 function assertSafeFirewallOperation(
-  operationId: ControlledOperation["id"],
+  operationId: string,
   params: Record<string, unknown>,
   state: { snapshot?: unknown },
   serverPort: number,
@@ -112,7 +112,7 @@ function assertSafeFirewallOperation(
 }
 
 export const windowsFirewallOperations = [
-  {
+  defineOperation({
     id: "windows.firewall.rule.set_enabled",
     version: 1,
     title: "Activar o desactivar regla de firewall",
@@ -129,11 +129,11 @@ export const windowsFirewallOperations = [
     supportsRollback: true,
     schema: firewallRuleSchema,
     summarize: (params: { ruleName: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} regla de firewall "${params.ruleName}"`,
-    connectorMethods: ["getFirewallRuleState", "setFirewallRuleEnabled", "getFirewallRuleSnapshot"],
+    connectorCapability: "windows.firewall",
     async readState({ connector, server, credentials, params }) {
       const ruleName = String(params.ruleName);
-      const state = await connector.getFirewallRuleState!(server, credentials, ruleName);
-      const snapshot = await connector.getFirewallRuleSnapshot!(server, credentials, ruleName);
+      const state = await connector.getFirewallRuleState(server, credentials, ruleName);
+      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
       return { value: state.enabled, target: `firewall:${ruleName}`, snapshot };
     },
     requestedValue: (params) => Boolean(params.enabled),
@@ -141,10 +141,10 @@ export const windowsFirewallOperations = [
       assertSafeFirewallOperation("windows.firewall.rule.set_enabled", params, state, server.port);
     },
     async apply({ connector, server, credentials, params }, value) {
-      await connector.setFirewallRuleEnabled!(server, credentials, String(params.ruleName), value === true);
+      await connector.setFirewallRuleEnabled(server, credentials, String(params.ruleName), value === true);
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.firewall.rule.delete",
     version: 1,
     title: "Eliminar regla de firewall",
@@ -161,13 +161,13 @@ export const windowsFirewallOperations = [
     supportsRollback: true,
     schema: firewallRuleDeleteSchema,
     summarize: (params: { ruleName: string }) => `Eliminar regla de firewall "${params.ruleName}"`,
-    connectorMethods: ["firewallRuleExists", "getFirewallRuleSnapshot", "deleteFirewallRule", "restoreFirewallRule"],
+    connectorCapability: "windows.firewall",
     async readState({ connector, server, credentials, params }) {
       const ruleName = String(params.ruleName);
-      const state = await connector.firewallRuleExists!(server, credentials, ruleName);
+      const state = await connector.firewallRuleExists(server, credentials, ruleName);
       if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
       if (!state.exists) return { value: "absent", target: `firewall:${ruleName}` };
-      const snapshot = await connector.getFirewallRuleSnapshot!(server, credentials, ruleName);
+      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
       return { value: "present", target: `firewall:${ruleName}`, snapshot };
     },
     requestedValue: () => "absent",
@@ -178,13 +178,13 @@ export const windowsFirewallOperations = [
     async apply({ connector, server, credentials, params }, _value, options) {
       if (options.revert) {
         if (!options.snapshot || typeof options.snapshot !== "object") throw new Error("No hay snapshot para revertir la regla de firewall");
-        await connector.restoreFirewallRule!(server, credentials, options.snapshot as FirewallRuleSnapshot);
+        await connector.restoreFirewallRule(server, credentials, options.snapshot as FirewallRuleSnapshot);
         return;
       }
-      await connector.deleteFirewallRule!(server, credentials, String(params.ruleName));
+      await connector.deleteFirewallRule(server, credentials, String(params.ruleName));
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.firewall.rule.update",
     version: 1,
     title: "Modificar acción o perfil de regla de firewall",
@@ -201,13 +201,13 @@ export const windowsFirewallOperations = [
     supportsRollback: true,
     schema: firewallRuleUpdateSchema,
     summarize: (params: { ruleName: string; action?: string; profile?: string }) => `Modificar regla de firewall "${params.ruleName}"${params.action ? ` a acción ${params.action}` : ""}${params.profile ? ` con perfil ${params.profile}` : ""}`,
-    connectorMethods: ["firewallRuleExists", "getFirewallRuleSnapshot", "updateFirewallRule", "restoreFirewallRule"],
+    connectorCapability: "windows.firewall",
     async readState({ connector, server, credentials, params }) {
       const ruleName = String(params.ruleName);
-      const state = await connector.firewallRuleExists!(server, credentials, ruleName);
+      const state = await connector.firewallRuleExists(server, credentials, ruleName);
       if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
       if (!state.exists) return { value: "absent", target: `firewall:${ruleName}` };
-      const snapshot = await connector.getFirewallRuleSnapshot!(server, credentials, ruleName);
+      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
       const action = (snapshot.action ?? "").toLowerCase();
       const profile = (snapshot.profile ?? "").toLowerCase();
       return { value: `${action}|${profile}`, target: `firewall:${ruleName}`, snapshot };
@@ -226,16 +226,16 @@ export const windowsFirewallOperations = [
       const ruleName = String(params.ruleName);
       if (options.revert) {
         if (!options.snapshot || typeof options.snapshot !== "object") throw new Error("No hay snapshot para revertir la regla de firewall");
-        await connector.restoreFirewallRule!(server, credentials, options.snapshot as FirewallRuleSnapshot);
+        await connector.restoreFirewallRule(server, credentials, options.snapshot as FirewallRuleSnapshot);
         return;
       }
-      await connector.updateFirewallRule!(server, credentials, ruleName, {
+      await connector.updateFirewallRule(server, credentials, ruleName, {
         ...(params.action !== undefined ? { action: params.action as "allow" | "block" } : {}),
         ...(params.profile !== undefined ? { profile: params.profile as "any" | "domain" | "private" | "public" } : {}),
       });
     },
-  },
-  {
+  }),
+  defineOperation({
     id: "windows.firewall.rule.create",
     version: 1,
     title: "Crear regla de firewall",
@@ -252,10 +252,10 @@ export const windowsFirewallOperations = [
     supportsRollback: true,
     schema: firewallRuleCreateSchema,
     summarize: (params: { ruleName: string; direction: string; action: string; protocol: string; localPort?: string; profile: string }) => `Crear regla de firewall "${params.ruleName}" (${params.direction}/${params.action} ${params.protocol}${params.localPort ? ` ${params.localPort}` : ""}, perfil ${params.profile})`,
-    connectorMethods: ["firewallRuleExists", "createFirewallRule", "deleteFirewallRule"],
+    connectorCapability: "windows.firewall",
     async readState({ connector, server, credentials, params }) {
       const ruleName = String(params.ruleName);
-      const state = await connector.firewallRuleExists!(server, credentials, ruleName);
+      const state = await connector.firewallRuleExists(server, credentials, ruleName);
       if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
       return { value: state.exists ? "present" : "absent", target: `firewall:${ruleName}` };
     },
@@ -268,10 +268,10 @@ export const windowsFirewallOperations = [
       const ruleName = String(params.ruleName);
       if (options.revert) {
         if (value === "present") return;
-        await connector.deleteFirewallRule!(server, credentials, ruleName);
+        await connector.deleteFirewallRule(server, credentials, ruleName);
         return;
       }
-      await connector.createFirewallRule!(server, credentials, {
+      await connector.createFirewallRule(server, credentials, {
         ruleName,
         direction: String(params.direction) as "inbound" | "outbound",
         action: String(params.action) as "allow" | "block",
@@ -280,5 +280,5 @@ export const windowsFirewallOperations = [
         profile: String(params.profile) as "any" | "domain" | "private" | "public",
       });
     },
-  },
-] as const satisfies readonly ControlledOperation[];
+  }),
+];

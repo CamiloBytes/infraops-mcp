@@ -36,6 +36,7 @@ const adminWithoutExec = { ...admin, id: randomUUID(), permissionOverrides: { "s
 const calls = [];
 const audit = [];
 const connector = {
+  capabilities: ["admin"],
   async listFiles() {
     calls.push(["list"]);
     return [{ fileName: "index.html", size: 31, modifiedAt: new Date(0).toISOString() }];
