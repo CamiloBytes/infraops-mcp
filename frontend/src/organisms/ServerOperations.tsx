@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { OperationCatalogEntry, OperationParamsProperty, PublicServer, PublicUser } from "@infraops/contracts";
 import { ApiError, request } from "../api";
-import { Button, Field, Input, Panel, Select } from "../atoms";
+import { Button, Field, Input, Panel, Select, TextArea } from "../atoms";
 import { can } from "../permissions";
 import { useFeedback } from "../providers/FeedbackProvider";
 
@@ -92,6 +92,8 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
   const [catalogError, setCatalogError] = useState<string>();
   const [selectedId, setSelectedId] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
+  const [justification, setJustification] = useState("");
+  const [ticket, setTicket] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [lastRequestId, setLastRequestId] = useState<string>();
 
@@ -139,10 +141,18 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
     try {
       const response = await request<{ operation: { id: string } }>("/api/operations", {
         method: "POST",
-        body: JSON.stringify({ operationId: selected.id, serverId: server.id, params }),
+        body: JSON.stringify({
+          operationId: selected.id,
+          serverId: server.id,
+          params,
+          ...(justification.trim() ? { justification: justification.trim() } : {}),
+          ...(ticket.trim() ? { ticket: ticket.trim() } : {}),
+        }),
       });
       setLastRequestId(response.operation.id);
       setValues(initialValues(selected));
+      setJustification("");
+      setTicket("");
       toast("Solicitud de operación enviada para aprobación", { tone: "success" });
     } catch (error) {
       if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
@@ -177,6 +187,14 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
             {inputFor(name, property, values[name] ?? "", required, (value) => setValues((current) => ({ ...current, [name]: value })))}
           </Field>;
         })}
+      </div>}
+      {selected && <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+        <Field label="Justificación (opcional)" hint="Motivo del cambio para quien debe aprobarlo.">
+          <TextArea maxLength={500} value={justification} onChange={(event) => setJustification(event.target.value)} placeholder="Describe el objetivo y el alcance del cambio" />
+        </Field>
+        <Field label="Ticket o referencia (opcional)" hint="Letras, números, guiones, puntos, barras o guion bajo.">
+          <Input maxLength={100} value={ticket} onChange={(event) => setTicket(event.target.value)} placeholder="INC-1234" />
+        </Field>
       </div>}
       {lastRequestId && <p role="status" className="m-0 rounded-lg bg-brand-soft px-3.5 py-3 text-[13px] text-ink">Solicitud creada y pendiente en <strong>Aprobaciones</strong> (referencia {lastRequestId.slice(0, 8)}).</p>}
       <div><Button type="submit" disabled={submitting || !selected}>{submitting ? "Enviando…" : "Solicitar aprobación"}</Button></div>

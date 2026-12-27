@@ -171,6 +171,8 @@ model OperationRequest {
   createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   finishedAt   DateTime?       @map("finished_at") @db.Timestamptz(6)
   result       String?         @db.Text
+  justification String?        @db.Text
+  ticket       String?         @db.VarChar(120)
   server       Server          @relation(fields: [serverId], references: [id], onDelete: Cascade)
   requester    User            @relation("OperationRequester", fields: [requestedBy], references: [id])
   approver     User?           @relation("OperationApprover", fields: [approvedBy], references: [id])

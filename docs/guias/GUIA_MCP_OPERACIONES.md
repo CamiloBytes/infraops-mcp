@@ -55,7 +55,7 @@ Operaciones incluidas en el catálogo:
 
 Cada operación declara `timeoutMs` en el catálogo y el motor aplica un timeout duro configurable con `OPERATION_TIMEOUT_MS` (por defecto 30 s). Solo puede haber una operación aprobada/en ejecución por servidor; las demás solicitudes pendientes deben esperar o reciben un error claro al intentar aprobarse mientras exista otra activa.
 
-El catálogo expone `paramsSchema` (JSON Schema generado desde Zod) para que el panel, en el detalle de cada servidor, muestre solo las operaciones compatibles con su SO/conector y genere dinámicamente los campos del formulario de solicitud. La solicitud queda pendiente en **Aprobaciones** para otra persona.
+El catálogo expone `paramsSchema` (JSON Schema generado desde Zod) para que el panel, en el detalle de cada servidor, muestre solo las operaciones compatibles con su SO/conector y genere dinámicamente los campos del formulario de solicitud. La solicitud admite `justification` (máximo 500 caracteres) y `ticket` (máximo 100 caracteres, `[A-Za-z0-9_.\/-]`) opcionales por REST, MCP y panel; se guardan en la solicitud, se muestran en **Aprobaciones** y el ticket queda en la auditoría de `operation.requested`. La solicitud queda pendiente en **Aprobaciones** para otra persona.
 
 ### Diagnóstico de solo lectura
 

@@ -99,6 +99,8 @@ const repository = {
       createdAt: new Date().toISOString(),
       finishedAt: null,
       result: null,
+      justification: input.justification ?? null,
+      ticket: input.ticket ?? null,
     };
     operations.set(id, operation);
     return structuredClone(operation);
@@ -315,6 +317,11 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.firewall.rule.set_enabled", serverId: linuxServer.id, params: { ruleName: "Regla", enabled: false } },
     });
     assert.equal(wrongOs.status, 400);
+    const invalidTicket = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false }, ticket: "INC 2048!" },
+    });
+    assert.equal(invalidTicket.status, 400);
     const readerRequest = await request("/api/operations", {
       method: "POST", cookie: readerCookie,
       body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla", enabled: false } },
@@ -323,22 +330,30 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const created = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
-      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Mi Regla", enabled: false } },
+      body: {
+        operationId: "windows.firewall.rule.set_enabled",
+        serverId: windowsServer.id,
+        params: { ruleName: "Mi Regla", enabled: false },
+        justification: "Abrir solo lo necesario para el mantenimiento",
+        ticket: "INC-2048",
+      },
     });
     assert.equal(created.status, 201);
     const operation = created.json.operation;
     assert.equal(operation.status, "pending");
+    assert.equal(operation.justification, "Abrir solo lo necesario para el mantenimiento");
+    assert.equal(operation.ticket, "INC-2048");
     const plan = JSON.parse(operation.planJson);
     assert.equal(plan.before, true);
     assert.equal(plan.requested, false);
-    assert.ok(audits.some((event) => event.eventType === "operation.requested" && event.targetId === operation.id));
+    assert.ok(audits.some((event) => event.eventType === "operation.requested" && event.targetId === operation.id && event.details.ticket === "INC-2048"));
     assert.ok(connector.calls.some((call) => call[0] === "getFirewallRuleState"));
     const graphqlOperations = await request("/graphql", {
       method: "POST", cookie: admin1Cookie,
-      body: { query: "query { operations { id operationId status } }" },
+      body: { query: "query { operations { id operationId status justification ticket } }" },
     });
     assert.equal(graphqlOperations.status, 200);
-    assert.ok(graphqlOperations.json.data?.operations?.some((entry) => entry.id === operation.id && entry.status === "pending"), JSON.stringify(graphqlOperations.json));
+    assert.ok(graphqlOperations.json.data?.operations?.some((entry) => entry.id === operation.id && entry.status === "pending" && entry.ticket === "INC-2048" && entry.justification === "Abrir solo lo necesario para el mantenimiento"), JSON.stringify(graphqlOperations.json));
 
     const ownApproval = await request(`/api/operations/${operation.id}/approve`, { method: "POST", cookie: admin1Cookie });
     assert.equal(ownApproval.status, 403);

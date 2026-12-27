@@ -250,7 +250,12 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
       <div className={table.wrap}><table className={table.root}>
         <thead><tr><th className={table.th}>Operación</th><th className={table.th}>Servidor</th><th className={table.th}>Solicitó</th><th className={table.th}>Estado</th><th className={table.th}>Fecha</th><th className={table.th} /></tr></thead>
         <tbody>{operations.map((item) => <tr key={item.id}>
-          <td className={table.td}><div className="font-semibold text-ink">{operationSummary(item)}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div></td>
+          <td className={table.td}><div className="font-semibold text-ink">{operationSummary(item)}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div>
+            {(item.ticket || item.justification) && <div className="mt-1 max-w-[320px] break-words text-[11px] text-muted">
+              {item.ticket && <span className="font-medium text-ink">Ticket {item.ticket}</span>}
+              {item.ticket && item.justification ? " · " : ""}
+              {item.justification}
+            </div>}</td>
           <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
           <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
           <td className={table.td}>{item.status === "pending" && canApprove && item.requestedBy !== user.id

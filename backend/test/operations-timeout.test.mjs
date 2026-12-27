@@ -51,6 +51,8 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
         createdAt: new Date().toISOString(),
         finishedAt: null,
         result: null,
+        justification: input.justification ?? null,
+        ticket: input.ticket ?? null,
       };
       operations.set(id, operation);
       return structuredClone(operation);

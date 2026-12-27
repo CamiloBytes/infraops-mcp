@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: justificación y ticket en solicitudes de operación (bloque 2F)
+
+### Objetivo
+
+Añadir contexto de negocio a las solicitudes de operaciones controladas mediante justificación y ticket/referencia opcionales, visibles para aprobadores y trazables en auditoría.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/prisma/schema.prisma` y `backend/prisma/migrations/20261227030000_operation_request_metadata/migration.sql`: columnas `justification` y `ticket` en `operation_requests`.
+- `backend/src/types/domain.ts`, `contracts/src/index.ts`, GraphQL `OperationRequest` y repositorio Prisma: DTO, mapeo y persistencia de `justification`/`ticket`.
+- `backend/src/services/infrastructure-service.ts`: validación de longitud/formato y persistencia; `operation.requested` incluye el ticket en detalles.
+- `backend/src/controllers/operations-controller.ts` y `backend/src/controllers/mcp-controller.ts`: aceptan `justification` y `ticket` opcionales en REST y MCP.
+- `frontend/src/organisms/ServerOperations.tsx`: campos de justificación y ticket en el formulario de solicitud.
+- `frontend/src/hooks/useApprovals.ts` y `frontend/src/pages/DashboardPages.tsx`: consulta GraphQL y visualización en la tabla de operaciones controladas de **Aprobaciones**.
+- `backend/test/operations.test.mjs` y `backend/test/operations-timeout.test.mjs`: pruebas de metadatos, GraphQL, auditoría y validación de ticket.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs`: 6 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: formulario dinámico de solicitud en el panel (bloque 2E)
 
 ### Objetivo

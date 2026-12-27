@@ -29,6 +29,8 @@ export interface OperationRequest {
   createdAt: string;
   finishedAt: string | null;
   result: string | null;
+  justification: string | null;
+  ticket: string | null;
 }
 
 export interface ServerRegistrationInput extends Pick<PublicServer, "name" | "host" | "os" | "connector" | "port"> {

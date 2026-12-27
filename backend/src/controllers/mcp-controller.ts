@@ -455,9 +455,11 @@ export function registerMcpController(
         operationId: z.string().min(1).max(120),
         serverId: z.string().uuid(),
         params: z.record(z.string(), z.unknown()),
+        justification: z.string().trim().max(500).optional(),
+        ticket: z.string().trim().max(100).regex(/^[A-Za-z0-9_.\/-]*$/).optional(),
       },
-    }, async ({ operationId, serverId, params }) => {
-      try { return textResult(await infrastructure.requestOperation(user, { operationId, serverId, params })); }
+    }, async ({ operationId, serverId, params, justification, ticket }) => {
+      try { return textResult(await infrastructure.requestOperation(user, { operationId, serverId, params, justification, ticket })); }
       catch (error) { return toolError(error, "No se pudo solicitar la operación controlada"); }
     });
 

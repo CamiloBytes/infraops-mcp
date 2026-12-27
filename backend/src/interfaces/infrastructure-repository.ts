@@ -72,7 +72,7 @@ export interface InfrastructureRepository {
   addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details?: AuditDetails): Promise<void>;
   listAudit(limit?: number, filter?: AuditFilter): Promise<AuditEntry[]>;
   listAuditForExport?(filter?: AuditFilter, limit?: number): Promise<AuditEntry[]>;
-  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User }): Promise<OperationRequest>;
+  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null }): Promise<OperationRequest>;
   listOperations(filter: ActionFilter): Promise<OperationRequest[]>;
   getOperation(id: string, filter: ActionFilter): Promise<OperationRequest | null>;
   decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">): Promise<OperationRequest | null>;

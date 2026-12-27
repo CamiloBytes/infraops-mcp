@@ -97,6 +97,8 @@ function mapOperation(row: Prisma.OperationRequestGetPayload<{ include: typeof o
     createdAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
     result: row.result,
+    justification: row.justification ?? null,
+    ticket: row.ticket ?? null,
   };
 }
 
@@ -332,7 +334,7 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     await prisma.fileChangeRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }
 
-  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User }): Promise<OperationRequest> {
+  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null }): Promise<OperationRequest> {
     const row = await prisma.operationRequest.create({
       data: {
         operationId: input.operationId,
@@ -340,6 +342,8 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
         params: input.params as Prisma.InputJsonValue,
         plan: input.plan as Prisma.InputJsonValue,
         requestedBy: input.requestedBy.id,
+        justification: input.justification ?? null,
+        ticket: input.ticket ?? null,
       },
       include: operationRelations,
     });
