@@ -1295,6 +1295,10 @@ export class InfrastructureService {
         && typeof connector.deleteFirewallRule === "function";
     } else if (operationId === "windows.local_group.member.add" || operationId === "windows.local_group.member.remove") {
       supported = typeof connector.getLocalGroupMemberState === "function" && typeof connector.setLocalGroupMember === "function";
+    } else if (operationId === "windows.local_user.set_enabled") {
+      supported = typeof connector.getLocalUserEnabledState === "function" && typeof connector.setLocalUserEnabled === "function";
+    } else if (operationId === "windows.rdp.set_enabled") {
+      supported = typeof connector.getRdpEnabledState === "function" && typeof connector.setRdpEnabled === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
@@ -1322,6 +1326,17 @@ export class InfrastructureService {
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.local_user.set_enabled") {
+      const userName = String(params.userName);
+      if (typeof connector.getLocalUserEnabledState !== "function") throw new ConnectorError("El conector no admite usuarios locales de Windows");
+      const state = await connector.getLocalUserEnabledState(server, credentials, userName);
+      return { value: state.enabled as string | boolean, target: `local_user:${userName}` };
+    }
+    if (operationId === "windows.rdp.set_enabled") {
+      if (typeof connector.getRdpEnabledState !== "function") throw new ConnectorError("El conector no admite configuración RDP");
+      const state = await connector.getRdpEnabledState(server, credentials);
+      return { value: state.enabled as string | boolean, target: "rdp" };
+    }
     if (operationId === "windows.firewall.rule.create") {
       const ruleName = String(params.ruleName);
       if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite creación de reglas de firewall");
@@ -1400,6 +1415,16 @@ export class InfrastructureService {
   }
 
   private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
+    if (operationId === "windows.local_user.set_enabled") {
+      if (typeof connector.setLocalUserEnabled !== "function") throw new ConnectorError("El conector no admite usuarios locales de Windows");
+      await connector.setLocalUserEnabled(server, credentials, String(params.userName), value === true);
+      return;
+    }
+    if (operationId === "windows.rdp.set_enabled") {
+      if (typeof connector.setRdpEnabled !== "function") throw new ConnectorError("El conector no admite configuración RDP");
+      await connector.setRdpEnabled(server, credentials, value === true);
+      return;
+    }
     if (operationId === "windows.firewall.rule.create") {
       const ruleName = String(params.ruleName);
       if (revert) {

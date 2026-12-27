@@ -15,6 +15,7 @@ import type {
   FolderUsage,
   ListeningPort,
   LocalGroupMemberState,
+  LocalUserEnabledState,
   LogSearchQuery,
   LogSearchResult,
   LogSources,
@@ -27,6 +28,7 @@ import type {
   PortProcessInfo,
   ProcessInfo,
   ProcessQuery,
+  RdpEnabledState,
   RebootStatus,
   RemoteDirectoryListing,
   RemoteFileSearchRequest,
@@ -51,7 +53,7 @@ import type {
   WindowsServiceState,
 } from "../interfaces/server-connector.js";
 import { config } from "../config.js";
-import { isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
+import { isProtectedWindowsLocalUser, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
 import {
   applyProcessQuery,
   normalizeDiskUsage,
@@ -94,7 +96,8 @@ export type WinRmMode =
   | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "createFirewallRule" | "deleteFirewallRule"
   | "scheduledTaskState" | "setScheduledTask"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
-  | "localGroupMemberState" | "setLocalGroupMember";
+  | "localGroupMemberState" | "setLocalGroupMember"
+  | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -660,6 +663,23 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       $present = @($members | Where-Object { ([string]$_.Name).Split('\')[-1] -ieq $member }).Count -gt 0
     }
     [pscustomobject]@{ groupSid = $sid; member = $member; present = $present }
+  } elseif ($mode -eq 'localUserState' -or $mode -eq 'setLocalUserEnabled') {
+    $userName = [string]$req.userName
+    if ($mode -eq 'setLocalUserEnabled') {
+      $want = [bool]$req.enabled
+      if ($want) { Enable-LocalUser -Name $userName -ErrorAction Stop }
+      else { Disable-LocalUser -Name $userName -ErrorAction Stop }
+    }
+    $user = Get-LocalUser -Name $userName -ErrorAction Stop
+    [pscustomobject]@{ userName = [string]$user.Name; enabled = [bool]$user.Enabled }
+  } elseif ($mode -eq 'rdpState' -or $mode -eq 'setRdpEnabled') {
+    $rdpPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    if ($mode -eq 'setRdpEnabled') {
+      $deny = if ([bool]$req.enabled) { 0 } else { 1 }
+      Set-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -Type DWord -Value $deny -ErrorAction Stop
+    }
+    $verify = Get-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -ErrorAction Stop
+    [pscustomobject]@{ enabled = ([int]$verify.fDenyTSConnections -eq 0) }
   } elseif ($mode -eq 'firewallRuleState') {
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
@@ -928,6 +948,47 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
   async deleteFirewallRule(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void> {
     this.validateOperationName(ruleName, "El nombre de la regla de firewall");
     await this.run(server, credentials, "deleteFirewallRule", { ruleName });
+  }
+
+  private validateWindowsLocalUserName(userName: string): void {
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(userName) || isProtectedWindowsLocalUser(userName)) {
+      throw new Error("El usuario local de Windows no es válido");
+    }
+  }
+
+  private normalizeLocalUserEnabledState(result: Record<string, unknown>, userName: string): LocalUserEnabledState {
+    return {
+      userName: String(result.userName ?? userName),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+    };
+  }
+
+  async getLocalUserEnabledState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState> {
+    this.validateWindowsLocalUserName(userName);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "localUserState", { userName }), {});
+    return this.normalizeLocalUserEnabledState(result, userName);
+  }
+
+  async setLocalUserEnabled(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState> {
+    this.validateWindowsLocalUserName(userName);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setLocalUserEnabled", { userName, enabled }), {});
+    return this.normalizeLocalUserEnabledState(result, userName);
+  }
+
+  private normalizeRdpEnabledState(result: Record<string, unknown>): RdpEnabledState {
+    const value = String(result.enabled).toLowerCase();
+    return { enabled: result.enabled === true || value === "true" || value === "1" };
+  }
+
+  async getRdpEnabledState(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "rdpState"), {});
+    return this.normalizeRdpEnabledState(result);
+  }
+
+  async setRdpEnabled(server: ServerRecord, credentials: ServerCredentials, enabled: boolean): Promise<RdpEnabledState> {
+    if (typeof enabled !== "boolean") throw new Error("El estado de RDP no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setRdpEnabled", { enabled }), {});
+    return this.normalizeRdpEnabledState(result);
   }
 
   private validateLocalGroupInput(groupSid: string, member: string): void {

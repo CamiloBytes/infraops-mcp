@@ -65,6 +65,21 @@ const windowsLocalGroupSchema = z.object({
   member: z.string().trim().min(1, "Indica el usuario local.").max(64).regex(/^[A-Za-z0-9_.-]{1,64}$/, "Usa un nombre de usuario local válido sin dominio, rutas ni comodines."),
 }).strict();
 
+const protectedWindowsLocalUsers = new Set(["administrator", "guest", "defaultaccount", "wdagutilityaccount"]);
+export function isProtectedWindowsLocalUser(name: string): boolean {
+  return protectedWindowsLocalUsers.has(name.trim().toLowerCase());
+}
+const windowsLocalUserSchema = z.object({
+  userName: z.string().trim().min(1, "Indica el nombre del usuario local.").max(64)
+    .regex(/^[A-Za-z0-9_.-]{1,64}$/, "Usa un nombre de usuario local válido sin dominio, rutas ni comodines.")
+    .refine((value) => !isProtectedWindowsLocalUser(value), "No se puede operar sobre una cuenta integrada protegida."),
+  enabled: z.boolean(),
+}).strict();
+
+const windowsRdpSchema = z.object({
+  enabled: z.boolean(),
+}).strict();
+
 const sysctlAllowlist = {
   "net.ipv4.ip_forward": { min: 0, max: 1 },
   "net.ipv4.tcp_syncookies": { min: 0, max: 1 },
@@ -214,6 +229,40 @@ export const operationCatalog = [
     maxAttempts: 2,
     schema: windowsLocalGroupSchema,
     summarize: (params: { group: keyof typeof windowsLocalGroupSids; member: string }) => `Quitar "${params.member}" de ${windowsLocalGroupLabels[params.group]}`,
+  },
+  {
+    id: "windows.local_user.set_enabled",
+    version: 1,
+    title: "Habilitar o deshabilitar usuario local",
+    description: "Habilita o deshabilita una cuenta de usuario local existente, con verificación y rollback. Bloquea cuentas integradas protegidas. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 2,
+    schema: windowsLocalUserSchema,
+    summarize: (params: { userName: string; enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} usuario local "${params.userName}"`,
+  },
+  {
+    id: "windows.rdp.set_enabled",
+    version: 1,
+    title: "Habilitar o deshabilitar Escritorio remoto (RDP)",
+    description: "Modifica el valor allowlist fDenyTSConnections del Registro de Windows para habilitar o deshabilitar RDP, con verificación y rollback. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 2,
+    schema: windowsRdpSchema,
+    summarize: (params: { enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} Escritorio remoto (RDP)`,
   },
   {
     id: "linux.sysctl.set",

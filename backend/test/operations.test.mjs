@@ -246,6 +246,8 @@ function makeConnector() {
   let windowsServiceStartMode = "automatic";
   let firewallRuleCreated = false;
   let localGroupMemberPresent = false;
+  let localUserEnabled = true;
+  let rdpEnabled = true;
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -296,6 +298,24 @@ function makeConnector() {
       calls.push(["setLocalGroupMember", groupSid, member, present]);
       localGroupMemberPresent = present;
       return { groupSid, member, present };
+    },
+    async getLocalUserEnabledState(_server, _credentials, userName) {
+      calls.push(["getLocalUserEnabledState", userName]);
+      return { userName, enabled: localUserEnabled };
+    },
+    async setLocalUserEnabled(_server, _credentials, userName, enabled) {
+      calls.push(["setLocalUserEnabled", userName, enabled]);
+      localUserEnabled = enabled;
+      return { userName, enabled };
+    },
+    async getRdpEnabledState() {
+      calls.push(["getRdpEnabledState"]);
+      return { enabled: rdpEnabled };
+    },
+    async setRdpEnabled(_server, _credentials, enabled) {
+      calls.push(["setRdpEnabled", enabled]);
+      rdpEnabled = enabled;
+      return { enabled: rdpEnabled };
     },
     async getFirewallRuleState(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleState", ruleName]);
@@ -409,8 +429,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 10);
+    assert.equal(catalog.json.operations.length, 12);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && entry.paramsSchema?.type === "object"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.set_start_mode" && entry.connector === "winrm"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.create" && entry.os === "windows"));
@@ -731,6 +753,45 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(groupRemoved.json.operation.status, "succeeded");
     assert.equal(JSON.parse(groupRemoved.json.operation.result).observed, false);
 
+    const protectedLocalUser = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_enabled", serverId: windowsServer.id, params: { userName: "Administrator", enabled: false } },
+    });
+    assert.equal(protectedLocalUser.status, 400);
+    const invalidLocalUser = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_enabled", serverId: windowsServer.id, params: { userName: "operador*", enabled: false } },
+    });
+    assert.equal(invalidLocalUser.status, 400);
+    const localUserDisable = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.local_user.set_enabled", serverId: windowsServer.id, params: { userName: "operador", enabled: false } },
+    });
+    assert.equal(localUserDisable.status, 201);
+    assert.equal(JSON.parse(localUserDisable.json.operation.planJson).before, true);
+    const localUserDisabled = await request(`/api/operations/${localUserDisable.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(localUserDisabled.status, 200);
+    assert.equal(localUserDisabled.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(localUserDisabled.json.operation.result).observed, false);
+    assert.ok(connector.calls.some((call) => call[0] === "setLocalUserEnabled" && call[1] === "operador" && call[2] === false));
+
+    const invalidRdp = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.rdp.set_enabled", serverId: windowsServer.id, params: { enabled: "no" } },
+    });
+    assert.equal(invalidRdp.status, 400);
+    const rdpDisable = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.rdp.set_enabled", serverId: windowsServer.id, params: { enabled: false } },
+    });
+    assert.equal(rdpDisable.status, 201);
+    assert.equal(JSON.parse(rdpDisable.json.operation.planJson).before, true);
+    const rdpDisabled = await request(`/api/operations/${rdpDisable.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(rdpDisabled.status, 200);
+    assert.equal(rdpDisabled.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(rdpDisabled.json.operation.result).observed, false);
+    assert.ok(connector.calls.some((call) => call[0] === "setRdpEnabled" && call[1] === false));
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -915,6 +976,32 @@ test("WinRM: creación de reglas de firewall y membresía de grupos locales usan
   await assert.rejects(() => connector.createFirewallRule(serverRecord, credentials, {
     ruleName: "Mala", direction: "inbound", action: "allow", protocol: "tcp", localPort: "70000", profile: "any",
   }), /no es válido/);
+});
+
+test("WinRM: usuario local y RDP normalizan estado y validan entradas", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "localUserState") return { userName: "operador", enabled: "True" };
+    if (mode === "setLocalUserEnabled") return { userName: "operador", enabled: extra.enabled };
+    if (mode === "rdpState") return { enabled: 1 };
+    if (mode === "setRdpEnabled") return { enabled: extra.enabled };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const userState = await connector.getLocalUserEnabledState(serverRecord, credentials, "operador");
+  assert.deepEqual(userState, { userName: "operador", enabled: true });
+  const disabled = await connector.setLocalUserEnabled(serverRecord, credentials, "operador", false);
+  assert.equal(disabled.enabled, false);
+  const rdpState = await connector.getRdpEnabledState(serverRecord, credentials);
+  assert.equal(rdpState.enabled, true);
+  const rdpDisabled = await connector.setRdpEnabled(serverRecord, credentials, false);
+  assert.equal(rdpDisabled.enabled, false);
+  assert.deepEqual(modes.map((entry) => entry.mode), ["localUserState", "setLocalUserEnabled", "rdpState", "setRdpEnabled"]);
+  await assert.rejects(() => connector.getLocalUserEnabledState(serverRecord, credentials, "Administrator"), /no es válido/);
+  await assert.rejects(() => connector.setLocalUserEnabled(serverRecord, credentials, "operador*", false), /no es válido/);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

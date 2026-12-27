@@ -421,7 +421,20 @@ export interface LocalGroupMemberState {
   present: boolean;
 }
 
+export interface LocalUserEnabledState {
+  userName: string;
+  enabled: boolean;
+}
+
+export interface RdpEnabledState {
+  enabled: boolean;
+}
+
 export interface ServerOperationConnector {
+  getLocalUserEnabledState?(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
+  setLocalUserEnabled?(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
+  getRdpEnabledState?(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;
+  setRdpEnabled?(server: ServerRecord, credentials: ServerCredentials, enabled: boolean): Promise<RdpEnabledState>;
   firewallRuleExists?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }>;
   createFirewallRule?(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState>;
   deleteFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void>;

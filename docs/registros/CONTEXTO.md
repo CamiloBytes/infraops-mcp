@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: cuentas locales y RDP en allowlist (bloque 2J)
+
+### Objetivo
+
+Ampliar cobertura Windows con habilitación/deshabilitación de cuentas locales y control reversible de RDP mediante una clave de Registro en allowlist.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operaciones `windows.local_user.set_enabled` y `windows.rdp.set_enabled` (riesgo crítico), validación de cuentas locales y bloqueo de cuentas integradas protegidas.
+- `backend/src/interfaces/server-connector.ts`: tipos `LocalUserEnabledState`, `RdpEnabledState` y métodos opcionales de operación.
+- `backend/src/connectors/winrm-connector.ts`: modos `localUserState`, `setLocalUserEnabled`, `rdpState`, `setRdpEnabled`; `Get-LocalUser`/`Enable-LocalUser`/`Disable-LocalUser` y única clave `fDenyTSConnections` con `Get-ItemProperty`/`Set-ItemProperty`.
+- `backend/src/services/infrastructure-service.ts`: preflight/ejecución/verificación/rollback para ambas operaciones.
+- `backend/test/operations.test.mjs`: catálogo ampliado a 12 operaciones, pruebas de cuentas protegidas, cuenta local, RDP en allowlist y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 11 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: ventanas de mantenimiento, congelamiento y break-glass (bloque 2I)
 
 ### Objetivo
