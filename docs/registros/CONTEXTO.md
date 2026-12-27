@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Corrección de estrategia: una sola rama por plan maestro
+
+### Objetivo
+
+Corregir la regla de ramas: el plan maestro es un solo plan dividido en subplanes/archivos, por lo que se trabaja en una única rama para todo el plan y no se crean ramas por cada subplan o archivo.
+
+### Archivos involucrados y rama
+
+- Rama consolidada y activa: **`feature/cobertura-empresarial`**, creada desde `7f1976c` con todo el historial de `origin/develop`, auditoría y motor de operaciones del Subplan 02.
+- `AGENTS.md`: regla actualizada para una única rama por plan principal; los subplanes y archivos derivados permanecen en la misma rama.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- Se retiraron las ramas temporales `feature/subplan-01-plataforma-seguridad-escala` y `feature/subplan-02-operaciones-controladas-windows` (locales y remotas); su contenido está incluido en `feature/cobertura-empresarial`.
+- La rama previa `feature/mcp-diagnostico` se conserva.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: motor de operaciones controladas (bloque 2A)
 
 ### Objetivo
