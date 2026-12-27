@@ -244,7 +244,8 @@ function makeConnector() {
   let systemdActive = true;
   let windowsServiceStatus = "running";
   let windowsServiceStartMode = "automatic";
-  let firewallRuleCreated = false;
+  let failNextFirewallDelete = false;
+  const firewallRuleSnapshots = new Map();
   let localGroupMemberPresent = false;
   let localUserEnabled = true;
   let rdpEnabled = true;
@@ -257,6 +258,7 @@ function makeConnector() {
     failNextSystemdSet(value) { failNextSystemdSet = value; },
     failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
+    failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     setScheduledTaskEnabledState(value) { scheduledTaskEnabled = value; },
     async checkConnection() {},
     async health() { return {}; },
@@ -283,16 +285,45 @@ function makeConnector() {
     },
     async firewallRuleExists(_server, _credentials, ruleName) {
       calls.push(["firewallRuleExists", ruleName]);
-      return { exists: firewallRuleCreated, count: firewallRuleCreated ? 1 : 0 };
+      const exists = firewallRuleSnapshots.has(ruleName);
+      return { exists, count: exists ? 1 : 0 };
+    },
+    async getFirewallRuleSnapshot(_server, _credentials, ruleName) {
+      calls.push(["getFirewallRuleSnapshot", ruleName]);
+      const snapshot = firewallRuleSnapshots.get(ruleName);
+      if (!snapshot) throw new Error("Regla de firewall no encontrada");
+      return structuredClone(snapshot);
     },
     async createFirewallRule(_server, _credentials, input) {
       calls.push(["createFirewallRule", input.ruleName, input.direction, input.action, input.protocol, input.localPort, input.profile]);
-      firewallRuleCreated = true;
+      const snapshot = {
+        name: input.ruleName,
+        enabled: true,
+        profile: input.profile,
+        direction: input.direction,
+        action: input.action,
+        protocol: input.protocol,
+        localPort: input.localPort ?? null,
+        remoteAddress: "Any",
+        program: "Any",
+        service: "Any",
+        description: "",
+      };
+      firewallRuleSnapshots.set(input.ruleName, snapshot);
       return { name: input.ruleName, enabled: true, profile: input.profile, direction: input.direction, action: input.action };
     },
     async deleteFirewallRule(_server, _credentials, ruleName) {
       calls.push(["deleteFirewallRule", ruleName]);
-      firewallRuleCreated = false;
+      if (failNextFirewallDelete) {
+        failNextFirewallDelete = false;
+        throw new Error("fallo al eliminar regla de prueba");
+      }
+      firewallRuleSnapshots.delete(ruleName);
+    },
+    async restoreFirewallRule(_server, _credentials, snapshot) {
+      calls.push(["restoreFirewallRule", snapshot.name]);
+      firewallRuleSnapshots.set(snapshot.name, structuredClone(snapshot));
+      return { name: snapshot.name, enabled: snapshot.enabled, profile: snapshot.profile, direction: snapshot.direction, action: snapshot.action };
     },
     async getLocalGroupMemberState(_server, _credentials, groupSid, member) {
       calls.push(["getLocalGroupMemberState", groupSid, member]);
@@ -460,9 +491,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 15);
+    assert.equal(catalog.json.operations.length, 16);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
@@ -777,6 +809,44 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(duplicateFirewall.status, 400);
     assert.match(duplicateFirewall.json.error, /Ya existe/);
+
+    const firewallDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.delete", serverId: windowsServer.id, params: { ruleName: "Abrir HTTPS" } },
+    });
+    assert.equal(firewallDelete.status, 201);
+    const deletePlan = JSON.parse(firewallDelete.json.operation.planJson);
+    assert.equal(deletePlan.before, "present");
+    assert.equal(deletePlan.requested, "absent");
+    assert.equal(deletePlan.snapshot.protocol, "tcp");
+    assert.equal(deletePlan.snapshot.localPort, "443");
+    const firewallDeleted = await request(`/api/operations/${firewallDelete.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(firewallDeleted.status, 200);
+    assert.equal(firewallDeleted.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(firewallDeleted.json.operation.result).observed, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "deleteFirewallRule" && call[1] === "Abrir HTTPS"));
+    const missingFirewallDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.delete", serverId: windowsServer.id, params: { ruleName: "Abrir HTTPS" } },
+    });
+    assert.equal(missingFirewallDelete.status, 400);
+    assert.match(missingFirewallDelete.json.error, /no existe/);
+
+    const rollbackFirewallCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.create", serverId: windowsServer.id, params: { ruleName: "Regla Rollback", direction: "outbound", action: "block", protocol: "udp", localPort: "514", profile: "domain" } },
+    });
+    await request(`/api/operations/${rollbackFirewallCreate.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    const failingFirewallDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.delete", serverId: windowsServer.id, params: { ruleName: "Regla Rollback" } },
+    });
+    connector.failNextFirewallDelete(true);
+    const failedFirewallDelete = await request(`/api/operations/${failingFirewallDelete.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(failedFirewallDelete.status, 200);
+    assert.equal(failedFirewallDelete.json.operation.status, "failed");
+    assert.equal(JSON.parse(failedFirewallDelete.json.operation.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "restoreFirewallRule" && call[1] === "Regla Rollback"));
 
     const invalidGroupMember = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -1132,6 +1202,47 @@ test("WinRM: ejecución de tarea programada normaliza estado y valida ruta", asy
   assert.deepEqual(modes.map((entry) => entry.mode), ["scheduledTaskRunState", "runScheduledTask"]);
   await assert.rejects(() => connector.runScheduledTask(serverRecord, credentials, "Tarea*", "\\"), /no es válido/);
   await assert.rejects(() => connector.runScheduledTask(serverRecord, credentials, "Tarea", "no-absoluta"), /no es válida/);
+});
+
+test("WinRM: snapshot y restauración de regla de firewall normalizan campos", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "firewallRuleSnapshot") {
+      return {
+        name: extra.ruleName,
+        enabled: true,
+        direction: "Inbound",
+        action: "Allow",
+        profile: "Any",
+        protocol: "TCP",
+        localPort: "443",
+        remoteAddress: "Any",
+        program: "Any",
+        service: "Any",
+        description: "HTTPS",
+      };
+    }
+    if (mode === "restoreFirewallRule") {
+      return { name: extra.snapshot.name, enabled: extra.snapshot.enabled, profile: extra.snapshot.profile, direction: extra.snapshot.direction, action: extra.snapshot.action };
+    }
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const snapshot = await connector.getFirewallRuleSnapshot(serverRecord, credentials, "Abrir HTTPS");
+  assert.equal(snapshot.name, "Abrir HTTPS");
+  assert.equal(snapshot.enabled, true);
+  assert.equal(snapshot.protocol, "TCP");
+  assert.equal(snapshot.localPort, "443");
+  const restored = await connector.restoreFirewallRule(serverRecord, credentials, snapshot);
+  assert.equal(restored.name, "Abrir HTTPS");
+  assert.equal(restored.enabled, true);
+  assert.equal(restored.action, "Allow");
+  assert.deepEqual(modes.map((entry) => entry.mode), ["firewallRuleSnapshot", "restoreFirewallRule"]);
+  await assert.rejects(() => connector.getFirewallRuleSnapshot(serverRecord, credentials, "Regla*"), /no es válido/);
+  await assert.rejects(() => connector.restoreFirewallRule(serverRecord, credentials, { name: "Regla", enabled: true, direction: null, action: null, profile: null, protocol: null, localPort: null, remoteAddress: null, program: null, service: null, description: null }), /no es válido/);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

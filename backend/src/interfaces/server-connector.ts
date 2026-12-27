@@ -406,6 +406,20 @@ export interface WindowsServiceState {
 export type WindowsServiceAction = "start" | "stop" | "restart";
 export type WindowsServiceStartupType = "automatic" | "manual" | "disabled";
 
+export interface FirewallRuleSnapshot {
+  name: string;
+  enabled: boolean;
+  direction: string | null;
+  action: string | null;
+  profile: string | null;
+  protocol: string | null;
+  localPort: string | null;
+  remoteAddress: string | null;
+  program: string | null;
+  service: string | null;
+  description: string | null;
+}
+
 export interface FirewallRuleCreateRequest {
   ruleName: string;
   direction: "inbound" | "outbound";
@@ -454,8 +468,10 @@ export interface ServerOperationConnector {
   getRdpEnabledState?(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;
   setRdpEnabled?(server: ServerRecord, credentials: ServerCredentials, enabled: boolean): Promise<RdpEnabledState>;
   firewallRuleExists?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<{ exists: boolean; count: number }>;
+  getFirewallRuleSnapshot?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleSnapshot>;
   createFirewallRule?(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState>;
   deleteFirewallRule?(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<void>;
+  restoreFirewallRule?(server: ServerRecord, credentials: ServerCredentials, snapshot: FirewallRuleSnapshot): Promise<FirewallRuleState>;
   getLocalGroupMemberState?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string): Promise<LocalGroupMemberState>;
   setLocalGroupMember?(server: ServerRecord, credentials: ServerCredentials, groupSid: string, member: string, present: boolean): Promise<LocalGroupMemberState>;
   getWindowsServiceState?(server: ServerRecord, credentials: ServerCredentials, serviceName: string): Promise<WindowsServiceState>;

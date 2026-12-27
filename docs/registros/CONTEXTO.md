@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: eliminación de reglas de firewall con snapshot y rollback (bloque 2M)
+
+### Objetivo
+
+Completar la eliminación controlada de reglas de Windows Firewall guardando un snapshot previo que permita recrear la regla si la operación falla.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operación `windows.firewall.rule.delete` (catálogo con 16 operaciones, `maxAttempts: 1`, reversible).
+- `backend/src/interfaces/server-connector.ts`: tipo `FirewallRuleSnapshot` y métodos `getFirewallRuleSnapshot`/`restoreFirewallRule`.
+- `backend/src/connectors/winrm-connector.ts`: modos `firewallRuleSnapshot` y `restoreFirewallRule`; snapshot de dirección/acción/perfil/protocolo/puerto/remoto/programa/servicio/descripción y recreación idempotente con `New-NetFirewallRule`.
+- `backend/src/services/infrastructure-service.ts`: preflight exige regla existente, guarda snapshot en el plan, elimina, verifica ausencia y restaura snapshot en rollback; `applyOperationState` acepta snapshot previo.
+- `backend/test/operations.test.mjs`: catálogo de 16 operaciones, eliminación correcta, rechazo si no existe, rollback con `restoreFirewallRule` y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 14 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: ejecución controlada de tareas programadas (bloque 2L)
 
 ### Objetivo

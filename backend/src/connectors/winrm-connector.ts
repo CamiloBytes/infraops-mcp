@@ -12,6 +12,7 @@ import type {
   FilePermissionInfo,
   FirewallRuleCreateRequest,
   FirewallRuleInfo,
+  FirewallRuleSnapshot,
   FolderUsage,
   IisAppPoolState,
   IisResourceState,
@@ -96,7 +97,7 @@ export type WinRmMode =
   | "systemInfo" | "ports" | "processByPort" | "processes" | "diskUsage" | "tailLog" | "searchLogs" | "logSources" | "users" | "network"
   | "listDirectory" | "readTextFile" | "searchFiles" | "folderUsage" | "getPermissions" | "listShares" | "createFolder" | "createSharedFolder" | "setPermissions"
   | "listCertificates" | "listPackages" | "pendingUpdates" | "listFirewallRules" | "listScheduledTasks" | "rebootRequired" | "timeSync" | "listConnections"
-  | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "createFirewallRule" | "deleteFirewallRule"
+  | "firewallRuleState" | "setFirewallRule" | "firewallRuleExists" | "firewallRuleSnapshot" | "createFirewallRule" | "deleteFirewallRule" | "restoreFirewallRule"
   | "scheduledTaskState" | "setScheduledTask" | "scheduledTaskRunState" | "runScheduledTask"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
@@ -626,6 +627,59 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
     [pscustomobject]@{ exists = ($rules.Count -gt 0); count = [int]$rules.Count }
+  } elseif ($mode -eq 'firewallRuleSnapshot') {
+    $ruleName = [string]$req.ruleName
+    $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($rules.Count -eq 0) { throw 'Regla de firewall no encontrada' }
+    if ($rules.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    $rule = $rules[0]
+    $port = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue | Select-Object -First 1
+    $addr = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue | Select-Object -First 1
+    $app = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue | Select-Object -First 1
+    $svc = Get-NetFirewallServiceFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue | Select-Object -First 1
+    [pscustomobject]@{
+      name = [string]$rule.DisplayName
+      enabled = ([string]$rule.Enabled -eq 'True')
+      direction = [string]$rule.Direction
+      action = [string]$rule.Action
+      profile = [string]$rule.Profile
+      protocol = if ($port) { [string]$port.Protocol } else { $null }
+      localPort = if ($port) { (@($port.LocalPort) -join ',') } else { $null }
+      remoteAddress = if ($addr) { (@($addr.RemoteAddress) -join ',') } else { $null }
+      program = if ($app) { [string]$app.Program } else { $null }
+      service = if ($svc) { [string]$svc.Service } else { $null }
+      description = ([string]$rule.Description)
+    }
+  } elseif ($mode -eq 'restoreFirewallRule') {
+    $snap = $req.snapshot
+    $ruleName = [string]$snap.name
+    $existing = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 1) { throw 'El nombre de la regla de firewall es ambiguo' }
+    if ($existing.Count -eq 0) {
+      $ruleParams = @{
+        DisplayName = $ruleName
+        Direction = [string]$snap.direction
+        Action = [string]$snap.action
+        Enabled = $(if ([bool]$snap.enabled) { 'True' } else { 'False' })
+      }
+      if ($snap.profile) { $ruleParams['Profile'] = [string]$snap.profile }
+      if ($snap.protocol) { $ruleParams['Protocol'] = [string]$snap.protocol }
+      if ($snap.localPort -and [string]$snap.localPort -ne '*' -and [string]$snap.localPort -ne 'Any') { $ruleParams['LocalPort'] = [string]$snap.localPort }
+      if ($snap.remoteAddress -and [string]$snap.remoteAddress -ne '*' -and [string]$snap.remoteAddress -ne 'Any') { $ruleParams['RemoteAddress'] = [string]$snap.remoteAddress }
+      if ($snap.program -and [string]$snap.program -ne 'Any') { $ruleParams['Program'] = [string]$snap.program }
+      if ($snap.service -and [string]$snap.service -ne 'Any') { $ruleParams['Service'] = [string]$snap.service }
+      if ($snap.description) { $ruleParams['Description'] = [string]$snap.description }
+      New-NetFirewallRule @ruleParams -ErrorAction Stop | Out-Null
+    }
+    $verify = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
+    if ($verify.Count -ne 1) { throw 'No se pudo verificar la regla de firewall restaurada' }
+    [pscustomobject]@{
+      name = [string]$verify[0].DisplayName
+      enabled = ([string]$verify[0].Enabled -eq 'True')
+      profile = [string]$verify[0].Profile
+      direction = [string]$verify[0].Direction
+      action = [string]$verify[0].Action
+    }
   } elseif ($mode -eq 'createFirewallRule') {
     $ruleName = [string]$req.ruleName
     $existing = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
@@ -956,6 +1010,40 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "firewallRuleExists", { ruleName }), {});
     const count = Number(result.count ?? (result.exists ? 1 : 0));
     return { exists: count > 0 || result.exists === true, count: Number.isFinite(count) ? count : 0 };
+  }
+
+  async getFirewallRuleSnapshot(server: ServerRecord, credentials: ServerCredentials, ruleName: string): Promise<FirewallRuleSnapshot> {
+    this.validateOperationName(ruleName, "El nombre de la regla de firewall");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "firewallRuleSnapshot", { ruleName }), {});
+    const optionalText = (key: string) => result[key] === null || result[key] === undefined ? null : String(result[key]);
+    return {
+      name: String(result.name ?? ruleName),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+      direction: optionalText("direction"),
+      action: optionalText("action"),
+      profile: optionalText("profile"),
+      protocol: optionalText("protocol"),
+      localPort: optionalText("localPort"),
+      remoteAddress: optionalText("remoteAddress"),
+      program: optionalText("program"),
+      service: optionalText("service"),
+      description: optionalText("description"),
+    };
+  }
+
+  async restoreFirewallRule(server: ServerRecord, credentials: ServerCredentials, snapshot: FirewallRuleSnapshot): Promise<FirewallRuleState> {
+    if (!snapshot || typeof snapshot !== "object" || typeof snapshot.name !== "string" || !snapshot.direction || !snapshot.action) {
+      throw new Error("El snapshot de la regla de firewall no es válido");
+    }
+    this.validateOperationName(snapshot.name, "El nombre de la regla de firewall");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "restoreFirewallRule", { snapshot }), {});
+    return {
+      name: String(result.name ?? snapshot.name),
+      enabled: result.enabled === true || String(result.enabled).toLowerCase() === "true",
+      profile: result.profile === null || result.profile === undefined ? snapshot.profile : String(result.profile),
+      direction: result.direction === null || result.direction === undefined ? snapshot.direction : String(result.direction),
+      action: result.action === null || result.action === undefined ? snapshot.action : String(result.action),
+    };
   }
 
   async createFirewallRule(server: ServerRecord, credentials: ServerCredentials, input: FirewallRuleCreateRequest): Promise<FirewallRuleState> {

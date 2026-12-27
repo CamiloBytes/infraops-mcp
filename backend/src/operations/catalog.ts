@@ -17,6 +17,9 @@ const firewallRuleSchema = z.object({
   ruleName: firewallRuleNameSchema,
   enabled: z.boolean(),
 }).strict();
+const firewallRuleDeleteSchema = z.object({
+  ruleName: firewallRuleNameSchema,
+}).strict();
 const firewallRuleCreateSchema = z.object({
   ruleName: firewallRuleNameSchema,
   direction: z.enum(["inbound", "outbound"], { message: "La dirección debe ser inbound o outbound." }),
@@ -143,6 +146,23 @@ export const operationCatalog = [
     maxAttempts: 2,
     schema: firewallRuleSchema,
     summarize: (params: { ruleName: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} regla de firewall "${params.ruleName}"`,
+  },
+  {
+    id: "windows.firewall.rule.delete",
+    version: 1,
+    title: "Eliminar regla de firewall",
+    description: "Elimina una regla existente de Windows Firewall guardando un snapshot previo para recrearla si falla la verificación. Requiere aprobación de otra persona.",
+    os: "windows" as const,
+    connector: "winrm" as const,
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible" as const,
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    schema: firewallRuleDeleteSchema,
+    summarize: (params: { ruleName: string }) => `Eliminar regla de firewall "${params.ruleName}"`,
   },
   {
     id: "windows.scheduled_task.set_enabled",

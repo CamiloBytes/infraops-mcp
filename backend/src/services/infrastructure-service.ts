@@ -13,6 +13,7 @@ import {
   type FileOperationResult,
   type FilePermissionInfo,
   type FirewallRuleInfo,
+  type FirewallRuleSnapshot,
   type FolderUsage,
   type ListeningPort,
   type LogLevel,
@@ -1290,6 +1291,11 @@ export class InfrastructureService {
         && (operationId === "windows.service.control"
           ? typeof connector.setWindowsServiceState === "function"
           : typeof connector.setWindowsServiceStartupType === "function");
+    } else if (operationId === "windows.firewall.rule.delete") {
+      supported = typeof connector.firewallRuleExists === "function"
+        && typeof connector.getFirewallRuleSnapshot === "function"
+        && typeof connector.deleteFirewallRule === "function"
+        && typeof connector.restoreFirewallRule === "function";
     } else if (operationId === "windows.firewall.rule.create") {
       supported = typeof connector.firewallRuleExists === "function"
         && typeof connector.createFirewallRule === "function"
@@ -1327,6 +1333,7 @@ export class InfrastructureService {
     if (operationId === "windows.service.control") return String(params.action) === "stop" ? "stopped" : "running";
     if (operationId === "windows.service.set_start_mode") return String(params.startupType);
     if (operationId === "windows.firewall.rule.create") return "present";
+    if (operationId === "windows.firewall.rule.delete") return "absent";
     if (operationId === "windows.local_group.member.add") return true;
     if (operationId === "windows.local_group.member.remove") return false;
     if (operationId === "windows.scheduled_task.run") return "available";
@@ -1335,6 +1342,16 @@ export class InfrastructureService {
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.firewall.rule.delete") {
+      const ruleName = String(params.ruleName);
+      if (typeof connector.firewallRuleExists !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
+      const state = await connector.firewallRuleExists(server, credentials, ruleName);
+      if (state.count > 1) throw new Error(`El nombre de la regla de firewall "${ruleName}" es ambiguo`);
+      if (!state.exists) return { value: "absent", target: `firewall:${ruleName}` };
+      if (typeof connector.getFirewallRuleSnapshot !== "function") throw new ConnectorError("El conector no admite snapshots de firewall");
+      const snapshot = await connector.getFirewallRuleSnapshot(server, credentials, ruleName);
+      return { value: "present", target: `firewall:${ruleName}`, snapshot };
+    }
     if (operationId === "windows.scheduled_task.run") {
       const taskName = String(params.taskName);
       const taskPath = String(params.taskPath);
@@ -1445,7 +1462,19 @@ export class InfrastructureService {
     throw new ConnectorError("Operación no soportada");
   }
 
-  private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
+  private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false, stateSnapshot?: unknown) {
+    if (operationId === "windows.firewall.rule.delete") {
+      const ruleName = String(params.ruleName);
+      if (revert) {
+        if (!stateSnapshot || typeof stateSnapshot !== "object") throw new ConnectorError("No hay snapshot para revertir la regla de firewall");
+        if (typeof connector.restoreFirewallRule !== "function") throw new ConnectorError("El conector no admite restauración de reglas de firewall");
+        await connector.restoreFirewallRule(server, credentials, stateSnapshot as FirewallRuleSnapshot);
+        return;
+      }
+      if (typeof connector.deleteFirewallRule !== "function") throw new ConnectorError("El conector no admite eliminación de reglas de firewall");
+      await connector.deleteFirewallRule(server, credentials, ruleName);
+      return;
+    }
     if (operationId === "windows.scheduled_task.run") {
       if (revert) return;
       if (typeof connector.runScheduledTask !== "function") throw new ConnectorError("El conector no admite ejecución de tareas programadas");
@@ -1571,7 +1600,7 @@ export class InfrastructureService {
     const connector = this.operationConnector(server, definition.id);
     const credentials = this.credentials(server.credentialCiphertext);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
-    let state: { value: string | boolean; target: string };
+    let state: { value: string | boolean; target: string; snapshot?: unknown };
     try {
       state = await withTimeout(
         this.readOperationState(connector, server, credentials, definition.id, params),
@@ -1586,6 +1615,9 @@ export class InfrastructureService {
     if (definition.id === "windows.firewall.rule.create" && state.value === "present") {
       throw new ValidationError("Ya existe una regla de firewall con ese nombre");
     }
+    if (definition.id === "windows.firewall.rule.delete" && state.value !== "present") {
+      throw new ValidationError("La regla de firewall no existe");
+    }
     if (definition.id === "windows.scheduled_task.run" && state.value !== "available") {
       throw new ValidationError("La tarea programada no está habilitada");
     }
@@ -1598,6 +1630,7 @@ export class InfrastructureService {
       target: state.target,
       before: state.value,
       requested: requestedValue,
+      ...(state.snapshot !== undefined ? { snapshot: state.snapshot } : {}),
     };
     const pending = await this.repository.createOperation({
       operationId: definition.id,
@@ -1799,6 +1832,7 @@ export class InfrastructureService {
     const requestedValue = this.operationRequestedValue(definition.id, params);
     const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
     let previousValue: string | boolean | undefined;
+    let previousSnapshot: unknown;
     let target = "";
     let rollback: "not_needed" | "not_supported" | "succeeded" | "failed" = "not_needed";
     try {
@@ -1808,6 +1842,7 @@ export class InfrastructureService {
         "Tiempo de lectura del estado inicial agotado",
       );
       previousValue = before.value;
+      previousSnapshot = before.snapshot;
       target = before.target;
       await withTimeout(
         this.applyOperationState(connector, server, credentials, definition.id, params, requestedValue),
@@ -1840,7 +1875,7 @@ export class InfrastructureService {
         if (operationSupportsRollback(definition.id)) {
           try {
             await withTimeout(
-              this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true),
+              this.applyOperationState(connector, server, credentials, definition.id, params, previousValue, true, previousSnapshot),
               timeoutMs,
               "Tiempo de rollback de la operación agotado",
             );
