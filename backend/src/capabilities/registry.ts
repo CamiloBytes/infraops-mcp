@@ -402,6 +402,22 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsDetails(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_features",
+    description: "Lista roles y características de Windows con su estado (instalado, disponible, etc.) y origen de la consulta. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar las características de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsFeatures(user, serverId),
+  }),
+  defineCapability({
+    name: "servers.windows_volumes",
+    description: "Lista volúmenes lógicos de Windows con tamaño, espacio libre, uso, estado de salud y estado de BitLocker cuando está disponible. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar los volúmenes de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsVolumes(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",

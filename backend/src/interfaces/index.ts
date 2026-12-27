@@ -71,11 +71,13 @@ export type {
   SystemUser,
   TerminalHandle,
   TimeSyncStatus,
+  WindowsFeaturesInventory,
   WindowsPowerAction,
   WindowsPowerConnector,
   WindowsRegistryConnector,
   WindowsRegistrySetting,
   WindowsRegistryValueState,
+  WindowsVolumesInventory,
 } from "./server-connector.js";
 
 export type {

@@ -43,6 +43,8 @@ import {
   type TerminalHandle,
   type TimeSyncStatus,
   type WindowsDetails,
+  type WindowsFeaturesInventory,
+  type WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
 import { connectorSupports } from "../interfaces/server-connector.js";
@@ -934,6 +936,20 @@ export class InfrastructureService {
         return { supported: false, os: null, hardware: null, bios: null, licensing: [], physicalDisks: [] };
       }
       return connector.getWindowsDetails(server, credentials);
+    });
+  }
+
+  async windowsFeatures(user: User, serverId: string): Promise<WindowsFeaturesInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.features", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsFeatures !== "function") return { supported: false, source: null, features: [] };
+      return connector.getWindowsFeatures(server, credentials);
+    });
+  }
+
+  async windowsVolumes(user: User, serverId: string): Promise<WindowsVolumesInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.volumes", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsVolumes !== "function") return { supported: false, bitLockerAvailable: false, volumes: [] };
+      return connector.getWindowsVolumes(server, credentials);
     });
   }
 

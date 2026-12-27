@@ -54,15 +54,12 @@ import type {
   ServerFilesConnector,
   ServerInventoryConnector,
   WindowsBiosDetails,
+  WindowsDetails,
+  WindowsFeaturesInventory,
   WindowsFirewallConnector,
+  WindowsHardwareDetails,
   WindowsIdentityConnector,
   WindowsIisConnector,
-  WindowsProcessConnector,
-  WindowsScheduledTaskConnector,
-  WindowsServiceConnector,
-  WindowsUpdateConnector,
-  WindowsDetails,
-  WindowsHardwareDetails,
   WindowsLicenseInfo,
   WindowsOsDetails,
   WindowsPhysicalDiskInfo,
@@ -71,7 +68,11 @@ import type {
   WindowsRegistryConnector,
   WindowsRegistrySetting,
   WindowsRegistryValueState,
+  WindowsProcessConnector,
   WindowsProcessState,
+  WindowsScheduledTaskConnector,
+  WindowsServiceConnector,
+  WindowsUpdateConnector,
   WindowsUpdateInstallResult,
   WindowsUpdateStatus,
   WindowsUpdateStatusEntry,
@@ -85,6 +86,7 @@ import type {
   WindowsServiceAction,
   WindowsServiceStartupType,
   WindowsServiceState,
+  WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { config } from "../config.js";
@@ -136,6 +138,7 @@ export type WinRmMode =
   | "windowsUpdateStatus" | "installWindowsUpdates"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
+  | "windowsFeatures" | "windowsVolumes"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -1038,6 +1041,71 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       try { if ($info.NextRunTime) { $scheduledAt = ([datetime]$info.NextRunTime).ToUniversalTime().ToString('o') } } catch {}
       [pscustomobject]@{ scheduled = $true; action = $scheduledAction; scheduledAt = $scheduledAt }
     }
+  } elseif ($mode -eq 'windowsFeatures') {
+    $source = $null
+    $features = @()
+    try {
+      $features = @(Get-WindowsFeature -ErrorAction Stop | Select-Object -First 200 | ForEach-Object {
+        [pscustomobject]@{ name = [string]$_.Name; displayName = [string]$_.DisplayName; state = [string]$_.InstallState }
+      })
+      $source = 'windows_feature'
+    } catch {
+      try {
+        $features = @(Get-WindowsOptionalFeature -Online -ErrorAction Stop | Select-Object -First 200 | ForEach-Object {
+          [pscustomobject]@{ name = [string]$_.FeatureName; displayName = [string]$_.FeatureName; state = [string]$_.State }
+        })
+        $source = 'optional_feature'
+      } catch {
+        throw 'No se pudieron consultar las características de Windows'
+      }
+    }
+    [pscustomobject]@{ supported = $true; source = $source; features = @($features) }
+  } elseif ($mode -eq 'windowsVolumes') {
+    $bitLockerAvailable = $false
+    $bitLocker = @{}
+    try {
+      foreach ($bv in @(Get-BitLockerVolume -ErrorAction Stop)) {
+        $mount = ([string]$bv.MountPoint).TrimEnd('\')
+        if ($mount) { $bitLocker[$mount] = $bv }
+      }
+      $bitLockerAvailable = $true
+    } catch { $bitLockerAvailable = $false }
+    try {
+      $volumes = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter } | Select-Object -First 50 | ForEach-Object {
+        $letter = ([string]$_.DriveLetter).TrimEnd(':')
+        $mount = $letter + ':'
+        $bl = $bitLocker[$mount]
+        [pscustomobject]@{
+          driveLetter = $letter
+          label = if ($_.FileSystemLabel) { [string]$_.FileSystemLabel } else { $null }
+          fileSystem = if ($_.FileSystem) { [string]$_.FileSystem } else { $null }
+          healthStatus = if ($_.HealthStatus) { [string]$_.HealthStatus } else { $null }
+          sizeBytes = [int64]$_.Size
+          freeBytes = [int64]$_.SizeRemaining
+          bitLockerStatus = if ($bl) { [string]$bl.VolumeStatus } else { $null }
+          bitLockerProtectionStatus = if ($bl) { [string]$bl.ProtectionStatus } else { $null }
+          encryptedPercent = if ($bl) { [int]$bl.EncryptionPercentage } else { $null }
+        }
+      })
+    } catch {
+      $volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction Stop | Select-Object -First 50 | ForEach-Object {
+        $letter = ([string]$_.DeviceID).TrimEnd(':')
+        $mount = $letter + ':'
+        $bl = $bitLocker[$mount]
+        [pscustomobject]@{
+          driveLetter = $letter
+          label = if ($_.VolumeName) { [string]$_.VolumeName } else { $null }
+          fileSystem = if ($_.FileSystem) { [string]$_.FileSystem } else { $null }
+          healthStatus = $null
+          sizeBytes = [int64]$_.Size
+          freeBytes = [int64]$_.FreeSpace
+          bitLockerStatus = if ($bl) { [string]$bl.VolumeStatus } else { $null }
+          bitLockerProtectionStatus = if ($bl) { [string]$bl.ProtectionStatus } else { $null }
+          encryptedPercent = if ($bl) { [int]$bl.EncryptionPercentage } else { $null }
+        }
+      })
+    }
+    [pscustomobject]@{ supported = $true; bitLockerAvailable = $bitLockerAvailable; volumes = @($volumes) }
   } elseif ($mode -eq 'windowsRegistryValue') {
     Read-AllowedRegistrySetting ([string]$req.setting)
   } elseif ($mode -eq 'setWindowsRegistryValue') {
@@ -1731,6 +1799,55 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       };
     }).filter((pool) => pool.name.length > 0);
     return { supported: raw.supported !== false, sites, appPools };
+  }
+
+  async getWindowsFeatures(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsFeatures"), {});
+    const source = result.source === "windows_feature" || result.source === "optional_feature" ? result.source : null;
+    const features = (Array.isArray(result.features) ? result.features : []).slice(0, 200).map((item) => {
+      const feature = asObject<Record<string, unknown>>(item, {});
+      return {
+        name: String(feature.name ?? "").slice(0, 200),
+        displayName: String(feature.displayName ?? feature.name ?? "").slice(0, 200),
+        state: String(feature.state ?? "Unknown").slice(0, 64),
+      };
+    }).filter((feature) => feature.name.length > 0);
+    return { supported: result.supported === true || String(result.supported).toLowerCase() === "true", source, features };
+  }
+
+  async getWindowsVolumes(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsVolumes"), {});
+    const toNumber = (value: unknown): number | null => {
+      const numeric = Number(value);
+      return Number.isFinite(numeric) ? numeric : null;
+    };
+    const toText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, 128);
+    const volumes = (Array.isArray(result.volumes) ? result.volumes : []).slice(0, 50).map((item) => {
+      const volume = asObject<Record<string, unknown>>(item, {});
+      const sizeBytes = toNumber(volume.sizeBytes);
+      const freeBytes = toNumber(volume.freeBytes);
+      const usedPercent = sizeBytes !== null && freeBytes !== null && sizeBytes > 0
+        ? Math.round(((sizeBytes - Math.max(0, freeBytes)) / sizeBytes) * 1000) / 10
+        : null;
+      const encrypted = toNumber(volume.encryptedPercent);
+      return {
+        driveLetter: String(volume.driveLetter ?? "").replace(/:$/, "").slice(0, 1).toUpperCase(),
+        label: toText(volume.label),
+        fileSystem: toText(volume.fileSystem),
+        healthStatus: toText(volume.healthStatus),
+        sizeBytes,
+        freeBytes,
+        usedPercent,
+        bitLockerStatus: toText(volume.bitLockerStatus),
+        bitLockerProtectionStatus: toText(volume.bitLockerProtectionStatus),
+        encryptedPercent: encrypted !== null && encrypted >= 0 && encrypted <= 100 ? Math.round(encrypted) : null,
+      };
+    }).filter((volume) => volume.driveLetter.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      bitLockerAvailable: result.bitLockerAvailable === true || String(result.bitLockerAvailable).toLowerCase() === "true",
+      volumes,
+    };
   }
 
   private normalizeLocalUserEnabledState(result: Record<string, unknown>, userName: string): LocalUserEnabledState {

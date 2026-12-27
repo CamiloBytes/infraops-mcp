@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { test } from "node:test";
+
+Object.assign(process.env, {
+  NODE_ENV: "test",
+  PUBLIC_URL: "http://localhost:5173",
+  DATABASE_URL: "postgresql://localhost:5432/infraops_test",
+  SESSION_SECRET: randomBytes(32).toString("hex"),
+  CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+});
+
+const { InfrastructureService } = await import("../dist/services/infrastructure-service.js");
+const { WinRmConnector } = await import("../dist/connectors/winrm-connector.js");
+const { encryptSecret } = await import("../dist/crypto.js");
+
+function makeServer(connector, host) {
+  return {
+    id: randomUUID(),
+    name: `Server ${host}`,
+    host,
+    os: connector === "winrm" ? "windows" : "linux",
+    connector,
+    port: connector === "winrm" ? 5986 : 22,
+    location: "on_premise",
+    tags: [],
+    fileRoots: [],
+    credentialConfigured: true,
+    credentialCiphertext: encryptSecret(JSON.stringify({ username: "fixture", password: "fixture-secret" })),
+    createdAt: new Date(0).toISOString(),
+  };
+}
+
+test("inventario Windows: roles/features y volúmenes/BitLocker usan capability declarada, auditan y normalizan", async () => {
+  const windows = makeServer("winrm", "windows.inventory.test");
+  const linux = makeServer("ssh", "linux.inventory.test");
+  const modes = [];
+  const audits = [];
+  const winrm = new WinRmConnector(async (_server, _credentials, mode) => {
+    modes.push(mode);
+    if (mode === "windowsFeatures") {
+      return {
+        supported: true,
+        source: "windows_feature",
+        features: [{ name: "Web-Server", displayName: "Web Server (IIS)", state: "Installed" }],
+      };
+    }
+    if (mode === "windowsVolumes") {
+      return {
+        supported: true,
+        bitLockerAvailable: true,
+        volumes: [{
+          driveLetter: "c:",
+          label: "System",
+          fileSystem: "NTFS",
+          healthStatus: "Healthy",
+          sizeBytes: 100_000,
+          freeBytes: 40_000,
+          bitLockerStatus: "FullyDecrypted",
+          bitLockerProtectionStatus: "Off",
+          encryptedPercent: 0,
+        }],
+      };
+    }
+    throw new Error(`modo no esperado: ${mode}`);
+  });
+  const repository = {
+    async getServer(id) { return [windows, linux].find((server) => server.id === id) ?? null; },
+    async addAudit(actorId, eventType, targetType, targetId, details) {
+      audits.push({ actorId, eventType, targetType, targetId, details });
+    },
+  };
+  const service = new InfrastructureService(repository, { winrm, ssh: { capabilities: ["inventory"] } });
+  const admin = { id: randomUUID(), email: "admin@inventory.test", displayName: "Admin", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
+
+  const features = await service.windowsFeatures(admin, windows.id);
+  assert.deepEqual(features, {
+    supported: true,
+    source: "windows_feature",
+    features: [{ name: "Web-Server", displayName: "Web Server (IIS)", state: "Installed" }],
+  });
+  const volumes = await service.windowsVolumes(admin, windows.id);
+  assert.equal(volumes.supported, true);
+  assert.equal(volumes.bitLockerAvailable, true);
+  assert.deepEqual(volumes.volumes, [{
+    driveLetter: "C",
+    label: "System",
+    fileSystem: "NTFS",
+    healthStatus: "Healthy",
+    sizeBytes: 100_000,
+    freeBytes: 40_000,
+    usedPercent: 60,
+    bitLockerStatus: "FullyDecrypted",
+    bitLockerProtectionStatus: "Off",
+    encryptedPercent: 0,
+  }]);
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes"]);
+
+  const featureAudit = audits.find((event) => event.details.operation === "windows.features");
+  assert.equal(featureAudit.eventType, "server.inventory.operation");
+  assert.equal(featureAudit.targetId, windows.id);
+  assert.equal(featureAudit.details.connector, "winrm");
+  const volumeAudit = audits.find((event) => event.details.operation === "windows.volumes");
+  assert.equal(volumeAudit.eventType, "server.inventory.operation");
+  assert.equal(volumeAudit.details.connector, "winrm");
+
+  assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
+  assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
+  assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
+  assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
+});

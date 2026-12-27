@@ -453,6 +453,37 @@ export interface WindowsDetails {
   physicalDisks: WindowsPhysicalDiskInfo[];
 }
 
+export interface WindowsFeatureInfo {
+  name: string;
+  displayName: string;
+  state: string;
+}
+
+export interface WindowsFeaturesInventory {
+  supported: boolean;
+  source: "windows_feature" | "optional_feature" | null;
+  features: WindowsFeatureInfo[];
+}
+
+export interface WindowsVolumeInfo {
+  driveLetter: string;
+  label: string | null;
+  fileSystem: string | null;
+  healthStatus: string | null;
+  sizeBytes: number | null;
+  freeBytes: number | null;
+  usedPercent: number | null;
+  bitLockerStatus: string | null;
+  bitLockerProtectionStatus: string | null;
+  encryptedPercent: number | null;
+}
+
+export interface WindowsVolumesInventory {
+  supported: boolean;
+  bitLockerAvailable: boolean;
+  volumes: WindowsVolumeInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -464,6 +495,8 @@ export interface ServerInventoryConnector {
   listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]>;
   getIisInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory>;
   getWindowsDetails?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails>;
+  getWindowsFeatures?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory>;
+  getWindowsVolumes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {

@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario de roles/features y volúmenes/BitLocker de Windows (bloque 2AA)
+
+### Objetivo
+
+Ampliar el inventario de solo lectura de Windows con roles/features instalados y volúmenes lógicos con uso, salud y estado de BitLocker, reutilizando la capability de inventario y `ConnectorInvocation`.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts` e `backend/src/interfaces/index.ts`: tipos `WindowsFeaturesInventory`/`WindowsVolumesInventory` y métodos opcionales `getWindowsFeatures`/`getWindowsVolumes` en `ServerInventoryConnector`.
+- `backend/src/connectors/winrm-connector.ts`: modos `windowsFeatures` (`Get-WindowsFeature` con fallback `Get-WindowsOptionalFeature`, máximo 200 features) y `windowsVolumes` (`Get-Volume`/`Win32_LogicalDisk` y `Get-BitLockerVolume`, máximo 50 volúmenes) con normalización de tamaños, porcentaje usado y BitLocker.
+- `backend/src/services/infrastructure-service.ts`: métodos `windowsFeatures` y `windowsVolumes` mediante `ConnectorInvocation.invoke` con preset `inventory`; en conectores sin soporte devuelven `supported=false`.
+- `backend/src/capabilities/registry.ts`: nuevas tools `servers.windows_features` y `servers.windows_volumes` con permiso `servers:inventory:read`.
+- `backend/test/windows-inventory.test.mjs` y `backend/test/capabilities.test.mjs`: normalización, auditoría `server.inventory.operation`, `supported=false` en SSH y registro de las nuevas tools.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 121 pruebas totales, 116 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: valores allowlisted del Registro de Windows (bloque 2Z)
 
 ### Objetivo
