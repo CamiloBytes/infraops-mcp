@@ -486,11 +486,19 @@ export function registerMcpController(
     });
 
     server.registerTool("operations.cancel", {
-      description: "Cancela una solicitud de operación controlada pendiente propia (o visible para un aprobador). Las solicitudes ya aprobadas o ejecutadas no se pueden cancelar.",
+      description: "Cancela una solicitud de operación controlada pendiente o en cola propia (o visible para un aprobador). Las solicitudes ya en ejecución o finalizadas no se pueden cancelar.",
       inputSchema: { id: z.string().uuid() },
     }, async ({ id }) => {
       try { return textResult(await infrastructure.cancelOperation(user, id)); }
       catch (error) { return toolError(error, "No se pudo cancelar la operación controlada"); }
+    });
+
+    server.registerTool("operations.retry", {
+      description: "Crea una nueva solicitud pendiente a partir de una operación fallida, conservando parámetros, justificación y ticket. Requiere nueva aprobación.",
+      inputSchema: { id: z.string().uuid() },
+    }, async ({ id }) => {
+      try { return textResult(await infrastructure.retryOperation(user, id)); }
+      catch (error) { return toolError(error, "No se pudo reintentar la operación controlada"); }
     });
 
     const transport = new StreamableHTTPServerTransport({

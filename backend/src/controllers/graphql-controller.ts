@@ -66,6 +66,8 @@ export function createGraphqlResolvers(infrastructure: InfrastructureService, au
         infrastructure.rejectOperation(currentUser(), args.id)),
       cancelOperation: guardResolver((_root: unknown, args: { id: string }) =>
         infrastructure.cancelOperation(currentUser(), args.id)),
+      retryOperation: guardResolver((_root: unknown, args: { id: string }) =>
+        infrastructure.retryOperation(currentUser(), args.id)),
       createOperationWindow: guardResolver((_root: unknown, args: { input: { name: string; kind: string; serverId?: string | null; startsAt: string; endsAt: string } }) =>
         infrastructure.createOperationWindow(currentUser(), args.input)),
       deleteOperationWindow: guardResolver((_root: unknown, args: { id: string }) =>

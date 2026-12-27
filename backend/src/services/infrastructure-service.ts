@@ -1825,7 +1825,7 @@ export class InfrastructureService {
       ...(canReviewAny ? {} : { requestedBy: user.id }),
     });
     if (!current) throw new MissingEntityError("Solicitud de operación no encontrada");
-    if (current.status !== "pending") throw new ValidationError("Solo se puede cancelar una solicitud pendiente");
+    if (current.status !== "pending" && current.status !== "queued") throw new ValidationError("Solo se puede cancelar una solicitud pendiente o en cola");
     const cancelled = await this.repository.cancelOperation(
       id,
       { id: user.id, allowedServerIds: user.allowedServerIds },
@@ -1838,6 +1838,40 @@ export class InfrastructureService {
       requestedBy: current.requestedBy,
     });
     return cancelled;
+  }
+
+  async retryOperation(user: User, id: string): Promise<OperationRequest> {
+    this.require(user, "actions:request");
+    const canReviewAny = can(user, "actions:approve");
+    const original = await this.repository.getOperation(id, {
+      allowedServerIds: user.allowedServerIds,
+      ...(canReviewAny ? {} : { requestedBy: user.id }),
+    });
+    if (!original) throw new MissingEntityError("Solicitud de operación no encontrada");
+    if (original.status !== "failed") throw new ValidationError("Solo se pueden reintentar operaciones fallidas");
+    if (!original.justification || !original.ticket) {
+      throw new ValidationError("La solicitud original no tiene justificación y ticket completos; crea una nueva solicitud");
+    }
+    let params: Record<string, unknown>;
+    try {
+      params = JSON.parse(original.paramsJson) as Record<string, unknown>;
+    } catch {
+      throw new ValidationError("La solicitud original no tiene parámetros válidos");
+    }
+    const created = await this.requestOperation(user, {
+      operationId: original.operationId,
+      serverId: original.serverId,
+      params,
+      justification: original.justification,
+      ticket: original.ticket,
+      breakGlass: original.breakGlass,
+    });
+    await this.repository.addAudit(user.id, "operation.retry.requested", "operation", created.id, {
+      operationId: created.operationId,
+      serverId: created.serverId,
+      retryOf: original.id,
+    });
+    return created;
   }
 
   async rejectOperation(user: User, id: string): Promise<OperationRequest> {

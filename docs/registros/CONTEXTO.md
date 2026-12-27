@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: cancelación en cola y reintento manual seguro (bloque 2S)
+
+### Objetivo
+
+Permitir cancelar solicitudes antes de que el worker las reclame y reintentar operaciones fallidas sin reejecutar el mismo registro de forma insegura.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/models/prisma-infrastructure-repository.ts`: cancelación atómica ampliada a estados `pending` y `queued`; si el worker ya reclamó, no afecta.
+- `backend/src/services/infrastructure-service.ts`: `cancelOperation` acepta `queued`; nuevo `retryOperation` que exige operación `failed`, visibilidad y `actions:request`, clona parámetros/justificación/ticket/break-glass creando una nueva solicitud `pending` con preflight y política, y audita `operation.retry.requested`.
+- `backend/src/controllers/operations-controller.ts`, GraphQL y MCP: `POST /api/operations/:id/retry`, mutation `retryOperation`, tool `operations.retry`.
+- `frontend/src/hooks/useApprovals.ts`, `frontend/src/pages/DashboardPages.tsx` y `frontend/src/routes/panel.tsx`: botón **Cancelar en cola** para solicitudes propias encoladas y **Reintentar** para fallidas propias (con confirmación y nueva solicitud).
+- `backend/test/operations.test.mjs`: pruebas de cancelación `queued`, rechazo de reintento no fallido, clonado de parámetros/metadatos, auditoría `operation.retry.requested` y cancelación de la nueva solicitud.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 15 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: administración de ventanas de operación en el panel (bloque 2R)
 
 ### Objetivo

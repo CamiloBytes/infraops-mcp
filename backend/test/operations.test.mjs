@@ -165,7 +165,7 @@ const repository = {
   },
   async cancelOperation(id, actor, allowAnyRequester) {
     const operation = operations.get(id);
-    if (!operation || operation.status !== "pending") return null;
+    if (!operation || (operation.status !== "pending" && operation.status !== "queued")) return null;
     if (!allowAnyRequester && operation.requestedBy !== actor.id) return null;
     if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
     operation.status = "cancelled";
@@ -746,6 +746,21 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(cancellingByApprover.status, 200);
     assert.equal(cancellingByApprover.json.data.cancelOperation.status, "cancelled");
 
+    const queuedCancelRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla En Cola", enabled: false } },
+    });
+    const queuedApprove = await request("/graphql", {
+      method: "POST", cookie: admin2Cookie,
+      body: { query: "mutation($id: ID!) { approveOperation(id: $id) { status } }", variables: { id: queuedCancelRequest.json.operation.id } },
+    });
+    assert.equal(queuedApprove.status, 200);
+    assert.equal(queuedApprove.json.data.approveOperation.status, "queued");
+    const cancelledQueued = await request(`/api/operations/${queuedCancelRequest.json.operation.id}/cancel`, { method: "POST", cookie: admin1Cookie });
+    assert.equal(cancelledQueued.status, 200);
+    assert.equal(cancelledQueued.json.operation.status, "cancelled");
+    assert.equal(await app.locals.infrastructure.processNextQueuedOperation("test-worker"), false);
+
     connector.failNextFirewallSet(true);
     const failing = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -959,6 +974,20 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedFirewallUpdate.json.operation.status, "failed");
     assert.equal(JSON.parse(failedFirewallUpdate.json.operation.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "restoreFirewallRule" && call[1] === "Regla Update"));
+
+    const retryNonFailed = await request(`/api/operations/${firewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
+    assert.equal(retryNonFailed.status, 400);
+    assert.match(retryNonFailed.json.error, /operaciones fallidas/);
+    const retried = await request(`/api/operations/${failedFirewallDelete.json.operation.id}/retry`, { method: "POST", cookie: admin1Cookie });
+    assert.equal(retried.status, 201);
+    assert.equal(retried.json.operation.status, "pending");
+    assert.notEqual(retried.json.operation.id, failedFirewallDelete.json.operation.id);
+    assert.equal(retried.json.operation.paramsJson, failedFirewallDelete.json.operation.paramsJson);
+    assert.equal(retried.json.operation.justification, failedFirewallDelete.json.operation.justification);
+    assert.equal(retried.json.operation.ticket, failedFirewallDelete.json.operation.ticket);
+    assert.ok(audits.some((event) => event.eventType === "operation.retry.requested" && event.targetId === retried.json.operation.id && event.details.retryOf === failedFirewallDelete.json.operation.id));
+    const cancelRetry = await request(`/api/operations/${retried.json.operation.id}/cancel`, { method: "POST", cookie: admin1Cookie });
+    assert.equal(cancelRetry.status, 200);
 
     const invalidGroupMember = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,

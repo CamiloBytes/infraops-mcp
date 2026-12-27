@@ -81,6 +81,7 @@ export const infraTypeDefs = /* GraphQL */ `
     approveOperation(id: ID!): OperationRequest!
     rejectOperation(id: ID!): OperationRequest!
     cancelOperation(id: ID!): OperationRequest!
+    retryOperation(id: ID!): OperationRequest!
     createOperationWindow(input: OperationWindowInput!): OperationWindow!
     deleteOperationWindow(id: ID!): Boolean!
     updateUserPolicy(id: ID!, role: Role!, allowedServerIds: [ID!], permissionOverridesJson: String = "{}"): User!

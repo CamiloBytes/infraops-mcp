@@ -87,6 +87,15 @@ export function registerOperationsController(router: Router, repository: Infrast
     }
   });
 
+  router.post("/api/operations/:id/retry", requireAuth, rateLimit(60, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const id = operationIdSchema.parse(request.params.id);
+      response.status(201).json({ operation: await infrastructure.retryOperation(request.user!, id) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
   router.post("/api/operations/:id/approve", requireAuth, rateLimit(40, 15 * 60 * 1000), async (request, response, next) => {
     try {
       const id = operationIdSchema.parse(request.params.id);

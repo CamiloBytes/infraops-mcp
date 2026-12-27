@@ -468,7 +468,7 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     const result = await prisma.operationRequest.updateMany({
       where: {
         id,
-        status: "pending",
+        status: { in: ["pending", "queued"] },
         ...(allowAnyRequester ? {} : { requestedBy: actor.id }),
         ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
       },

@@ -105,5 +105,22 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
     } catch (error) { handleError(error); }
   }
 
-  return { result, refresh, request, decide, decideFileChange, decideOperation, cancelOperation };
+  async function retryOperation(id: string) {
+    const confirmed = await confirm({
+      title: "¿Reintentar operación fallida?",
+      description: "Se creará una nueva solicitud pendiente con los mismos parámetros, justificación y ticket. Requerirá una nueva aprobación y se ejecutará en la cola.",
+      confirmLabel: "Crear nueva solicitud",
+      cancelLabel: "Cancelar",
+    });
+    if (!confirmed) return;
+    try {
+      const response = await gql<{ retryOperation: { id: string; status: OperationStatus } }>(
+        "mutation($id: ID!) { retryOperation(id: $id) { id status } }", { id },
+      );
+      showToast(response.retryOperation.status === "pending" ? "Nueva solicitud creada y pendiente de aprobación" : "Solicitud de reintento creada");
+      refresh();
+    } catch (error) { handleError(error); }
+  }
+
+  return { result, refresh, request, decide, decideFileChange, decideOperation, cancelOperation, retryOperation };
 }
