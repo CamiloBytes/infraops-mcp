@@ -62,6 +62,12 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
         }],
       };
     }
+    if (mode === "windowsHotfixes") {
+      return {
+        supported: true,
+        hotfixes: [{ hotfixId: "KB5031234", description: "Security Update", caption: "http://support.microsoft.com/?kbid=5031234", installedBy: "NT AUTHORITY\\SYSTEM", installedOn: "2026-12-01T10:00:00.000Z" }],
+      };
+    }
     throw new Error(`modo no esperado: ${mode}`);
   });
   const repository = {
@@ -94,7 +100,12 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
     bitLockerProtectionStatus: "Off",
     encryptedPercent: 0,
   }]);
-  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes"]);
+  const hotfixes = await service.windowsHotfixes(admin, windows.id);
+  assert.deepEqual(hotfixes, {
+    supported: true,
+    hotfixes: [{ hotfixId: "KB5031234", description: "Security Update", caption: "http://support.microsoft.com/?kbid=5031234", installedBy: "NT AUTHORITY\\SYSTEM", installedOn: "2026-12-01T10:00:00.000Z" }],
+  });
+  assert.deepEqual(modes, ["windowsFeatures", "windowsVolumes", "windowsHotfixes"]);
 
   const featureAudit = audits.find((event) => event.details.operation === "windows.features");
   assert.equal(featureAudit.eventType, "server.inventory.operation");
@@ -103,9 +114,14 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
   const volumeAudit = audits.find((event) => event.details.operation === "windows.volumes");
   assert.equal(volumeAudit.eventType, "server.inventory.operation");
   assert.equal(volumeAudit.details.connector, "winrm");
+  const hotfixAudit = audits.find((event) => event.details.operation === "windows.hotfixes");
+  assert.equal(hotfixAudit.eventType, "server.inventory.operation");
+  assert.equal(hotfixAudit.details.connector, "winrm");
 
   assert.deepEqual(await service.windowsFeatures(admin, linux.id), { supported: false, source: null, features: [] });
   assert.deepEqual(await service.windowsVolumes(admin, linux.id), { supported: false, bitLockerAvailable: false, volumes: [] });
+  assert.deepEqual(await service.windowsHotfixes(admin, linux.id), { supported: false, hotfixes: [] });
   assert.ok(audits.some((event) => event.details.operation === "windows.volumes" && event.details.connector === "ssh"));
+  assert.ok(audits.some((event) => event.details.operation === "windows.hotfixes" && event.details.connector === "ssh"));
   assert.doesNotMatch(JSON.stringify(audits), /fixture-secret/);
 });

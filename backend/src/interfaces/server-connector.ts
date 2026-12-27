@@ -484,6 +484,19 @@ export interface WindowsVolumesInventory {
   volumes: WindowsVolumeInfo[];
 }
 
+export interface WindowsHotfixInfo {
+  hotfixId: string;
+  description: string | null;
+  caption: string | null;
+  installedBy: string | null;
+  installedOn: string | null;
+}
+
+export interface WindowsHotfixesInventory {
+  supported: boolean;
+  hotfixes: WindowsHotfixInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -497,6 +510,7 @@ export interface ServerInventoryConnector {
   getWindowsDetails?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails>;
   getWindowsFeatures?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory>;
   getWindowsVolumes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory>;
+  getWindowsHotfixes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {

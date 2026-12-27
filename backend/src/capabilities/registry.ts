@@ -418,6 +418,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsVolumes(user, serverId),
   }),
   defineCapability({
+    name: "servers.windows_hotfixes",
+    description: "Lista los hotfixes instalados en Windows (KB, descripción, fecha e instalador cuando está disponible), ordenados del más reciente al más antiguo. En servidores no Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar los hotfixes de Windows",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsHotfixes(user, serverId),
+  }),
+  defineCapability({
     name: "servers.reboot_required",
     description: "Indica si el servidor requiere reinicio y los motivos detectados.",
     permission: "servers:inventory:read",

@@ -58,6 +58,7 @@ import type {
   WindowsFeaturesInventory,
   WindowsFirewallConnector,
   WindowsHardwareDetails,
+  WindowsHotfixesInventory,
   WindowsIdentityConnector,
   WindowsIisConnector,
   WindowsLicenseInfo,
@@ -138,7 +139,7 @@ export type WinRmMode =
   | "windowsUpdateStatus" | "installWindowsUpdates"
   | "scheduledPowerAction" | "schedulePowerAction" | "cancelScheduledPowerAction"
   | "windowsRegistryValue" | "setWindowsRegistryValue"
-  | "windowsFeatures" | "windowsVolumes"
+  | "windowsFeatures" | "windowsVolumes" | "windowsHotfixes"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
@@ -191,6 +192,11 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $message = if ($evt.Message) { ($evt.Message -replace '\r?\n', ' ') } else { '' }
     if ($message.Length -gt 500) { $message = $message.Substring(0, 500) }
     return ('{0:o} [{1}] {2} {3}: {4}' -f $evt.TimeCreated, $evt.LevelDisplayName, $evt.ProviderName, $evt.Id, $message)
+  }
+
+  function Format-DateTimeIso($value) {
+    if ($null -eq $value) { return $null }
+    try { return ([datetime]$value).ToUniversalTime().ToString('o') } catch { return [string]$value }
   }
 
   function Get-AllowedRegistrySetting($setting) {
@@ -1106,6 +1112,34 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       })
     }
     [pscustomobject]@{ supported = $true; bitLockerAvailable = $bitLockerAvailable; volumes = @($volumes) }
+  } elseif ($mode -eq 'windowsHotfixes') {
+    $hotfixes = @()
+    try {
+      $hotfixes = @(Get-HotFix -ErrorAction Stop | Sort-Object InstalledOn -Descending | Select-Object -First 100 | ForEach-Object {
+        [pscustomobject]@{
+          hotfixId = [string]$_.HotFixID
+          description = if ($_.Description) { [string]$_.Description } else { $null }
+          caption = if ($_.Caption) { [string]$_.Caption } else { $null }
+          installedBy = if ($_.InstalledBy) { [string]$_.InstalledBy } else { $null }
+          installedOn = Format-DateTimeIso $_.InstalledOn
+        }
+      })
+    } catch {
+      try {
+        $hotfixes = @(Get-CimInstance Win32_QuickFixEngineering -ErrorAction Stop | Sort-Object InstalledOn -Descending | Select-Object -First 100 | ForEach-Object {
+          [pscustomobject]@{
+            hotfixId = [string]$_.HotFixID
+            description = if ($_.Description) { [string]$_.Description } else { $null }
+            caption = if ($_.Caption) { [string]$_.Caption } else { $null }
+            installedBy = if ($_.InstalledBy) { [string]$_.InstalledBy } else { $null }
+            installedOn = Format-DateTimeIso $_.InstalledOn
+          }
+        })
+      } catch {
+        throw 'No se pudieron consultar los hotfixes de Windows'
+      }
+    }
+    [pscustomobject]@{ supported = $true; hotfixes = @($hotfixes) }
   } elseif ($mode -eq 'windowsRegistryValue') {
     Read-AllowedRegistrySetting ([string]$req.setting)
   } elseif ($mode -eq 'setWindowsRegistryValue') {
@@ -1847,6 +1881,25 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       supported: result.supported === true || String(result.supported).toLowerCase() === "true",
       bitLockerAvailable: result.bitLockerAvailable === true || String(result.bitLockerAvailable).toLowerCase() === "true",
       volumes,
+    };
+  }
+
+  async getWindowsHotfixes(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory> {
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsHotfixes"), {});
+    const toText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value).slice(0, 200);
+    const hotfixes = (Array.isArray(result.hotfixes) ? result.hotfixes : []).slice(0, 100).map((item) => {
+      const hotfix = asObject<Record<string, unknown>>(item, {});
+      return {
+        hotfixId: String(hotfix.hotfixId ?? "").slice(0, 100),
+        description: toText(hotfix.description),
+        caption: toText(hotfix.caption),
+        installedBy: toText(hotfix.installedBy),
+        installedOn: toText(hotfix.installedOn),
+      };
+    }).filter((hotfix) => hotfix.hotfixId.length > 0);
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      hotfixes,
     };
   }
 

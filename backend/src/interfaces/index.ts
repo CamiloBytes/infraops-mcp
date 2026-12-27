@@ -72,6 +72,7 @@ export type {
   TerminalHandle,
   TimeSyncStatus,
   WindowsFeaturesInventory,
+  WindowsHotfixesInventory,
   WindowsPowerAction,
   WindowsPowerConnector,
   WindowsRegistryConnector,

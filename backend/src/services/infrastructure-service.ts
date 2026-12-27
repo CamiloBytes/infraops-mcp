@@ -44,6 +44,7 @@ import {
   type TimeSyncStatus,
   type WindowsDetails,
   type WindowsFeaturesInventory,
+  type WindowsHotfixesInventory,
   type WindowsVolumesInventory,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
@@ -950,6 +951,13 @@ export class InfrastructureService {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.volumes", {}, async (connector, server, credentials) => {
       if (typeof connector.getWindowsVolumes !== "function") return { supported: false, bitLockerAvailable: false, volumes: [] };
       return connector.getWindowsVolumes(server, credentials);
+    });
+  }
+
+  async windowsHotfixes(user: User, serverId: string): Promise<WindowsHotfixesInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.hotfixes", {}, async (connector, server, credentials) => {
+      if (typeof connector.getWindowsHotfixes !== "function") return { supported: false, hotfixes: [] };
+      return connector.getWindowsHotfixes(server, credentials);
     });
   }
 
