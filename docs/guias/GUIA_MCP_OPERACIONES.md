@@ -88,7 +88,7 @@ Las ventanas de mantenimiento y congelamiento viven en `operation_windows`; se c
 | `servers.network_probe` | Ping acotado (3 intentos), resolución DNS, conexión TCP a un puerto concreto o traceroute controlado (máximo 15 saltos y 20 líneas). | `servers:diagnostics:read`; destino IP/hostname validado, puerto 1-65535 solo en TCP, sin escaneo masivo. |
 | `servers.windows_event_export` | Exportación acotada de eventos de `Application`, `System` o `Security` (máximo 100, 50 por defecto) en `jsonl` o `csv`, con filtros de nivel y fecha; contenido máximo 128 KiB. | `servers:diagnostics:read`; `supported=false` en no Windows. |
 
-Las consultas de diagnóstico tienen tiempo máximo (15 s en SSH y 25 s en WinRM) y salida acotada (64 KiB en SSH y 256 KiB en WinRM). Las operaciones quedan auditadas como `server.diagnostic.operation`, `server.diagnostic.denied` o `server.diagnostic.failed` sin guardar la salida ni credenciales.
+Las consultas de diagnóstico tienen tiempo máximo (15 s en SSH y 45 s en WinRM) y salida acotada (64 KiB en SSH y 256 KiB en WinRM). Las instalaciones de Windows Update permiten hasta 900 s. Las operaciones quedan auditadas como `server.diagnostic.operation`, `server.diagnostic.denied` o `server.diagnostic.failed` sin guardar la salida ni credenciales.
 
 ### Archivos, permisos y recursos compartidos
 

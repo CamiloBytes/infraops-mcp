@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: ajustes tras re-verificación MCP Windows (bloque 2AP)
+
+### Objetivo
+
+Corregir los hallazgos residuales de la segunda prueba real: truncado falso en archivos UTF-16, IIS no instalado, cuotas de disco, fallback de volúmenes y timeout WinRM bajo carga concurrente.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/operations-parsers.ts`: `normalizeTextFile` usa el `truncated` declarado por PowerShell y solo compara bytes si falta; corrige `truncated=true` en archivos UTF-16LE pequeños con contenido completo.
+- `backend/src/connectors/winrm-connector.ts`: `iisInventory` devuelve `supported=false` con listas vacías si no existe el módulo `WebAdministration` o el servicio `W3SVC`; `windowsVolumes` hace fallback a `Win32_LogicalDisk` también cuando `Get-Volume` devuelve vacío; `windowsDiskQuotas` resuelve `Volume.DeviceID`/`Volume.Name` y `User.Domain\\Name`, deduplica entradas y ordena; timeout de PowerShell de 45 s para consultas (900 s para `installWindowsUpdates`/`installWindowsUpdatesByCategory`).
+- `backend/test/diagnostics.test.mjs`: regresión de `readTextFile` UTF-16 con `truncated=false`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`: timeout WinRM documentado en 45 s y actualizaciones en 900 s.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 132 pruebas totales, 127 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Observaciones de entorno no corregidas en código: resolución DNS de `example.com` depende del DNS del laboratorio; contadores SMART `PowerOnHours`/errores pueden ser nulos según firmware NVMe; el muestreo de `PercentProcessorTime` puede devolver 0 en reposo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: correcciones de diagnóstico MCP Windows (bloque 2AO)
 
 ### Objetivo

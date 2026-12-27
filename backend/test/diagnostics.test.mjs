@@ -378,3 +378,16 @@ test("WinRM: búsqueda de logs, búsqueda de archivos con comodines, raíz y hue
   const certificates = await connector.listCertificates(server, credentials);
   assert.equal(certificates[0].thumbprint, "A".repeat(40));
 });
+
+test("WinRM: readTextFile respeta el truncado real para archivos UTF-16/ANSI", async () => {
+  const connector = new WinRmConnector(async (_server, _credentials, mode) => {
+    if (mode !== "readTextFile") return null;
+    return { path: "C:\\users\\desktop.ini", size: 174, content: "[.ShellClassInfo]\r\nIconResource=C:\\Windows\\System32\\imageres.dll", truncated: false };
+  });
+  const server = { host: "win-srv.invalid", port: 5986 };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const file = await connector.readTextFile(server, credentials, { root: "C:\\users", path: "C:\\users\\desktop.ini", maxBytes: 65536 });
+  assert.equal(file.size, 174);
+  assert.equal(file.truncated, false);
+  assert.match(file.content, /ShellClassInfo/);
+});

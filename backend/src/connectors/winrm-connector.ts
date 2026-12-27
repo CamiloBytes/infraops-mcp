@@ -1279,6 +1279,11 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $verify = Get-WebAppPoolState -Name $appPoolName -ErrorAction Stop
     [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
   } elseif ($mode -eq 'iisInventory') {
+    $webAdminModule = Get-Module -ListAvailable -Name WebAdministration -ErrorAction SilentlyContinue
+    $w3svcService = Get-Service -Name W3SVC -ErrorAction SilentlyContinue
+    if ($null -eq $webAdminModule -or $null -eq $w3svcService) {
+      return [pscustomobject]@{ supported = $false; sites = @(); appPools = @(); applications = @() }
+    }
     Import-Module WebAdministration -ErrorAction Stop
     $sites = @(Get-Website -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
       $site = $_
@@ -1627,23 +1632,26 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
           encryptedPercent = if ($bl) { [int]$bl.EncryptionPercentage } else { $null }
         }
       })
-    } catch {
-      $volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction Stop | Select-Object -First 50 | ForEach-Object {
-        $letter = ([string]$_.DeviceID).TrimEnd(':')
-        $mount = $letter + ':'
-        $bl = $bitLocker[$mount]
-        [pscustomobject]@{
-          driveLetter = $letter
-          label = if ($_.VolumeName) { [string]$_.VolumeName } else { $null }
-          fileSystem = if ($_.FileSystem) { [string]$_.FileSystem } else { $null }
-          healthStatus = $null
-          sizeBytes = [int64]$_.Size
-          freeBytes = [int64]$_.FreeSpace
-          bitLockerStatus = if ($bl) { [string]$bl.VolumeStatus } else { $null }
-          bitLockerProtectionStatus = if ($bl) { [string]$bl.ProtectionStatus } else { $null }
-          encryptedPercent = if ($bl) { [int]$bl.EncryptionPercentage } else { $null }
-        }
-      })
+    } catch { $volumes = @() }
+    if ($volumes.Count -eq 0) {
+      try {
+        $volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction Stop | Select-Object -First 50 | ForEach-Object {
+          $letter = ([string]$_.DeviceID).TrimEnd(':')
+          $mount = $letter + ':'
+          $bl = $bitLocker[$mount]
+          [pscustomobject]@{
+            driveLetter = $letter
+            label = if ($_.VolumeName) { [string]$_.VolumeName } else { $null }
+            fileSystem = if ($_.FileSystem) { [string]$_.FileSystem } else { $null }
+            healthStatus = $null
+            sizeBytes = [int64]$_.Size
+            freeBytes = [int64]$_.FreeSpace
+            bitLockerStatus = if ($bl) { [string]$bl.VolumeStatus } else { $null }
+            bitLockerProtectionStatus = if ($bl) { [string]$bl.ProtectionStatus } else { $null }
+            encryptedPercent = if ($bl) { [int]$bl.EncryptionPercentage } else { $null }
+          }
+        })
+      } catch { $volumes = @() }
     }
     [pscustomobject]@{ supported = $true; bitLockerAvailable = $bitLockerAvailable; volumes = @($volumes) }
   } elseif ($mode -eq 'windowsHotfixes') {
@@ -1794,8 +1802,10 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $quotasAvailable = $true
     $quotas = @()
     try {
-      $quotas = @(Get-CimInstance Win32_DiskQuota -ErrorAction Stop | Sort-Object Volume, User | Select-Object -First 200 | ForEach-Object {
-        $item = $_
+      $rawQuotas = @(Get-CimInstance Win32_DiskQuota -ErrorAction Stop | Select-Object -First 400)
+      $seenQuotas = @{}
+      $rows = @()
+      foreach ($item in $rawQuotas) {
         $limitValue = $null
         $warningValue = $null
         $usedValue = $null
@@ -1805,15 +1815,51 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         if ($null -eq $warningValue) { try { if ($null -ne $item.QuotaWarningLimit) { $warningValue = [int64]$item.QuotaWarningLimit } } catch {} }
         try { if ($null -ne $item.DiskSpaceUsed) { $usedValue = [int64]$item.DiskSpaceUsed } } catch {}
         if ($null -eq $usedValue) { try { if ($null -ne $item.Usage) { $usedValue = [int64]$item.Usage } } catch {} }
-        [pscustomobject]@{
-          volume = if ($item.Volume) { [string]$item.Volume } else { $null }
-          user = if ($item.User) { [string]$item.User } else { $null }
+
+        $volumeName = $null
+        $volumeObj = $item.Volume
+        if ($null -ne $volumeObj) {
+          try {
+            $deviceProp = $volumeObj.PSObject.Properties['DeviceID']
+            $volumeNameProp = $volumeObj.PSObject.Properties['Name']
+            if ($null -ne $deviceProp -and $deviceProp.Value) { $volumeName = [string]$deviceProp.Value }
+            elseif ($null -ne $volumeNameProp -and $volumeNameProp.Value) { $volumeName = [string]$volumeNameProp.Value }
+            else { $volumeName = [string]$volumeObj }
+          } catch { $volumeName = [string]$volumeObj }
+        }
+        if (-not $volumeName) {
+          try { if ($item.Caption) { $volumeName = [string]$item.Caption } } catch {}
+        }
+
+        $userName = $null
+        $userObj = $item.User
+        if ($null -ne $userObj) {
+          try {
+            $userNameProp = $userObj.PSObject.Properties['Name']
+            $userDomainProp = $userObj.PSObject.Properties['Domain']
+            if ($null -ne $userNameProp -and $userNameProp.Value) {
+              $userName = if ($null -ne $userDomainProp -and $userDomainProp.Value) { ([string]$userDomainProp.Value + '\' + [string]$userNameProp.Value) } else { [string]$userNameProp.Value }
+            } else { $userName = [string]$userObj }
+          } catch { $userName = [string]$userObj }
+        }
+
+        $statusValue = $null
+        if ($null -ne $item.Status) { $statusValue = [string]$item.Status }
+        elseif ($null -ne $item.QuotaStatus) { $statusValue = [string]$item.QuotaStatus }
+
+        $key = ([string]$volumeName + '|' + [string]$userName + '|' + [string]$usedValue + '|' + [string]$limitValue + '|' + [string]$warningValue + '|' + [string]$statusValue)
+        if ($seenQuotas.ContainsKey($key)) { continue }
+        $seenQuotas[$key] = $true
+        $rows += [pscustomobject]@{
+          volume = $volumeName
+          user = $userName
           usedBytes = $usedValue
           limitBytes = $limitValue
           warningLimitBytes = $warningValue
-          status = if ($null -ne $item.Status) { [string]$item.Status } elseif ($null -ne $item.QuotaStatus) { [string]$item.QuotaStatus } else { $null }
+          status = $statusValue
         }
-      })
+      }
+      $quotas = @($rows | Sort-Object volume, user | Select-Object -First 200)
     } catch { $quotasAvailable = $false }
     [pscustomobject]@{ supported = $true; quotasAvailable = $quotasAvailable; quotas = @($quotas) }
   } elseif ($mode -eq 'windowsVolumeExtendState' -or $mode -eq 'extendWindowsVolume') {
@@ -2209,10 +2255,11 @@ function runPowerShell(server: ServerRecord, credentials: ServerCredentials, mod
       if (error) reject(error);
       else resolve(value);
     };
+    const commandTimeoutMs = mode === "installWindowsUpdates" || mode === "installWindowsUpdatesByCategory" ? 900_000 : 45_000;
     const timeout = setTimeout(() => {
       child.kill();
       finish(new Error("La conexión WinRM excedió el tiempo límite"));
-    }, 25_000);
+    }, commandTimeoutMs);
     const acceptOutput = (chunk: Buffer, target: "stdout" | "stderr"): boolean => {
       outputBytes += chunk.length;
       if (outputBytes > MAX_WINRM_OUTPUT_BYTES) {

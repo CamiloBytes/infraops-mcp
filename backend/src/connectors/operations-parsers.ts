@@ -171,11 +171,12 @@ export function normalizeTextFile(raw: unknown, path: string, maxBytes: number):
   const data = asRecord(raw);
   const content = typeof data.content === "string" ? data.content.slice(0, maxBytes) : "";
   const size = toNumber(data.size) ?? Buffer.byteLength(content, "utf8");
+  const declaredTruncated = typeof data.truncated === "boolean" ? data.truncated : undefined;
   return {
     path,
     size,
     content,
-    truncated: data.truncated === true || size > Buffer.byteLength(content, "utf8") || content.length >= maxBytes,
+    truncated: declaredTruncated === true || (declaredTruncated === undefined && size > maxBytes),
   };
 }
 
