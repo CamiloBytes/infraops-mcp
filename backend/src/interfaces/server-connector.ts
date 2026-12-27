@@ -430,7 +430,23 @@ export interface RdpEnabledState {
   enabled: boolean;
 }
 
+export interface IisSiteState {
+  siteName: string;
+  state: string;
+}
+
+export interface IisAppPoolState {
+  appPoolName: string;
+  state: string;
+}
+
+export type IisResourceState = "started" | "stopped";
+
 export interface ServerOperationConnector {
+  getIisSiteState?(server: ServerRecord, credentials: ServerCredentials, siteName: string): Promise<IisSiteState>;
+  setIisSiteState?(server: ServerRecord, credentials: ServerCredentials, siteName: string, state: IisResourceState): Promise<IisSiteState>;
+  getIisAppPoolState?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState>;
+  setIisAppPoolState?(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, state: IisResourceState): Promise<IisAppPoolState>;
   getLocalUserEnabledState?(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LocalUserEnabledState>;
   setLocalUserEnabled?(server: ServerRecord, credentials: ServerCredentials, userName: string, enabled: boolean): Promise<LocalUserEnabledState>;
   getRdpEnabledState?(server: ServerRecord, credentials: ServerCredentials): Promise<RdpEnabledState>;

@@ -248,6 +248,8 @@ function makeConnector() {
   let localGroupMemberPresent = false;
   let localUserEnabled = true;
   let rdpEnabled = true;
+  let iisSiteState = "started";
+  let iisAppPoolState = "started";
   return {
     calls,
     failNextFirewallSet(value) { failNextFirewallSet = value; },
@@ -316,6 +318,24 @@ function makeConnector() {
       calls.push(["setRdpEnabled", enabled]);
       rdpEnabled = enabled;
       return { enabled: rdpEnabled };
+    },
+    async getIisSiteState(_server, _credentials, siteName) {
+      calls.push(["getIisSiteState", siteName]);
+      return { siteName, state: iisSiteState };
+    },
+    async setIisSiteState(_server, _credentials, siteName, state) {
+      calls.push(["setIisSiteState", siteName, state]);
+      iisSiteState = state;
+      return { siteName, state: iisSiteState };
+    },
+    async getIisAppPoolState(_server, _credentials, appPoolName) {
+      calls.push(["getIisAppPoolState", appPoolName]);
+      return { appPoolName, state: iisAppPoolState };
+    },
+    async setIisAppPoolState(_server, _credentials, appPoolName, state) {
+      calls.push(["setIisAppPoolState", appPoolName, state]);
+      iisAppPoolState = state;
+      return { appPoolName, state: iisAppPoolState };
     },
     async getFirewallRuleState(_server, _credentials, ruleName) {
       calls.push(["getFirewallRuleState", ruleName]);
@@ -429,10 +449,12 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 12);
+    assert.equal(catalog.json.operations.length, 14);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.local_user.set_enabled" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.rdp.set_enabled" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.site.set_state" && entry.os === "windows"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.app_pool.set_state" && entry.connector === "winrm"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.os === "windows"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.set_start_mode" && entry.connector === "winrm"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.create" && entry.os === "windows"));
@@ -792,6 +814,37 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(JSON.parse(rdpDisabled.json.operation.result).observed, false);
     assert.ok(connector.calls.some((call) => call[0] === "setRdpEnabled" && call[1] === false));
 
+    const invalidIisName = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.site.set_state", serverId: windowsServer.id, params: { siteName: "Default Web Site*", state: "stopped" } },
+    });
+    assert.equal(invalidIisName.status, 400);
+    const invalidIisState = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.app_pool.set_state", serverId: windowsServer.id, params: { appPoolName: "DefaultAppPool", state: "recycled" } },
+    });
+    assert.equal(invalidIisState.status, 400);
+    const iisSiteStop = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.site.set_state", serverId: windowsServer.id, params: { siteName: "Default Web Site", state: "stopped" } },
+    });
+    assert.equal(iisSiteStop.status, 201);
+    assert.equal(JSON.parse(iisSiteStop.json.operation.planJson).before, "started");
+    const iisSiteStopped = await request(`/api/operations/${iisSiteStop.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(iisSiteStopped.status, 200);
+    assert.equal(iisSiteStopped.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(iisSiteStopped.json.operation.result).observed, "stopped");
+    assert.ok(connector.calls.some((call) => call[0] === "setIisSiteState" && call[1] === "Default Web Site" && call[2] === "stopped"));
+    const iisPoolStop = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "windows.iis.app_pool.set_state", serverId: windowsServer.id, params: { appPoolName: "DefaultAppPool", state: "stopped" } },
+    });
+    const iisPoolStopped = await request(`/api/operations/${iisPoolStop.json.operation.id}/approve`, { method: "POST", cookie: admin2Cookie });
+    assert.equal(iisPoolStopped.status, 200);
+    assert.equal(iisPoolStopped.json.operation.status, "succeeded");
+    assert.equal(JSON.parse(iisPoolStopped.json.operation.result).observed, "stopped");
+    assert.ok(connector.calls.some((call) => call[0] === "setIisAppPoolState" && call[1] === "DefaultAppPool" && call[2] === "stopped"));
+
     const invalidSysctl = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.sysctl.set", serverId: linuxServer.id, params: { key: "kernel.randomize_va_space", value: "1" } },
@@ -1002,6 +1055,32 @@ test("WinRM: usuario local y RDP normalizan estado y validan entradas", async ()
   assert.deepEqual(modes.map((entry) => entry.mode), ["localUserState", "setLocalUserEnabled", "rdpState", "setRdpEnabled"]);
   await assert.rejects(() => connector.getLocalUserEnabledState(serverRecord, credentials, "Administrator"), /no es válido/);
   await assert.rejects(() => connector.setLocalUserEnabled(serverRecord, credentials, "operador*", false), /no es válido/);
+});
+
+test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () => {
+  const modes = [];
+  const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {
+    modes.push({ mode, extra });
+    if (mode === "iisSiteState") return { siteName: extra.siteName, state: "Started" };
+    if (mode === "setIisSiteState") return { siteName: extra.siteName, state: extra.state };
+    if (mode === "iisAppPoolState") return { appPoolName: extra.appPoolName, state: "Stopped" };
+    if (mode === "setIisAppPoolState") return { appPoolName: extra.appPoolName, state: extra.state };
+    return null;
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const site = await connector.getIisSiteState(serverRecord, credentials, "Default Web Site");
+  assert.deepEqual(site, { siteName: "Default Web Site", state: "started" });
+  const stoppedSite = await connector.setIisSiteState(serverRecord, credentials, "Default Web Site", "stopped");
+  assert.equal(stoppedSite.state, "stopped");
+  const pool = await connector.getIisAppPoolState(serverRecord, credentials, "DefaultAppPool");
+  assert.deepEqual(pool, { appPoolName: "DefaultAppPool", state: "stopped" });
+  const startedPool = await connector.setIisAppPoolState(serverRecord, credentials, "DefaultAppPool", "started");
+  assert.equal(startedPool.state, "started");
+  assert.deepEqual(modes.map((entry) => entry.mode), ["iisSiteState", "setIisSiteState", "iisAppPoolState", "setIisAppPoolState"]);
+  await assert.rejects(() => connector.getIisSiteState(serverRecord, credentials, "Default Web Site*"), /no es válido/);
+  await assert.rejects(() => connector.setIisAppPoolState(serverRecord, credentials, "DefaultAppPool", "recycled"), /no es válido/);
 });
 
 test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan parámetros", async () => {

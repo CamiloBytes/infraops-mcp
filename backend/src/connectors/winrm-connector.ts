@@ -13,6 +13,9 @@ import type {
   FirewallRuleCreateRequest,
   FirewallRuleInfo,
   FolderUsage,
+  IisAppPoolState,
+  IisResourceState,
+  IisSiteState,
   ListeningPort,
   LocalGroupMemberState,
   LocalUserEnabledState,
@@ -97,7 +100,8 @@ export type WinRmMode =
   | "scheduledTaskState" | "setScheduledTask"
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
-  | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled";
+  | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
+  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -680,6 +684,28 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     }
     $verify = Get-ItemProperty -Path $rdpPath -Name 'fDenyTSConnections' -ErrorAction Stop
     [pscustomobject]@{ enabled = ([int]$verify.fDenyTSConnections -eq 0) }
+  } elseif ($mode -eq 'iisSiteState' -or $mode -eq 'setIisSiteState') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $siteName = [string]$req.siteName
+    if ($mode -eq 'setIisSiteState') {
+      $state = [string]$req.state
+      if ($state -eq 'started') { Start-Website -Name $siteName -ErrorAction Stop }
+      elseif ($state -eq 'stopped') { Stop-Website -Name $siteName -ErrorAction Stop }
+      else { throw 'Estado de sitio IIS no vǭlido' }
+    }
+    $site = Get-Website -Name $siteName -ErrorAction Stop
+    [pscustomobject]@{ siteName = [string]$site.Name; state = ([string]$site.State).ToLower() }
+  } elseif ($mode -eq 'iisAppPoolState' -or $mode -eq 'setIisAppPoolState') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $appPoolName = [string]$req.appPoolName
+    if ($mode -eq 'setIisAppPoolState') {
+      $state = [string]$req.state
+      if ($state -eq 'started') { Start-WebAppPool -Name $appPoolName -ErrorAction Stop }
+      elseif ($state -eq 'stopped') { Stop-WebAppPool -Name $appPoolName -ErrorAction Stop }
+      else { throw 'Estado de pool IIS no vǭlido' }
+    }
+    $verify = Get-WebAppPoolState -Name $appPoolName -ErrorAction Stop
+    [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
   } elseif ($mode -eq 'firewallRuleState') {
     $ruleName = [string]$req.ruleName
     $rules = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop)
@@ -954,6 +980,42 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     if (!/^[A-Za-z0-9_.-]{1,64}$/.test(userName) || isProtectedWindowsLocalUser(userName)) {
       throw new Error("El usuario local de Windows no es válido");
     }
+  }
+
+  private validateIisResourceName(name: string, label: string): void {
+    if (!/^[A-Za-z0-9_.() -]{1,200}$/.test(name) || /[\u0000-\u001f\u007f*?]/.test(name)) {
+      throw new Error(`${label} no es válido`);
+    }
+  }
+
+  private validateIisState(state: IisResourceState): void {
+    if (state !== "started" && state !== "stopped") throw new Error("El estado del recurso IIS no es válido");
+  }
+
+  async getIisSiteState(server: ServerRecord, credentials: ServerCredentials, siteName: string): Promise<IisSiteState> {
+    this.validateIisResourceName(siteName, "El nombre del sitio IIS");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "iisSiteState", { siteName }), {});
+    return { siteName: String(result.siteName ?? siteName), state: String(result.state ?? "unknown").toLowerCase() };
+  }
+
+  async setIisSiteState(server: ServerRecord, credentials: ServerCredentials, siteName: string, state: IisResourceState): Promise<IisSiteState> {
+    this.validateIisResourceName(siteName, "El nombre del sitio IIS");
+    this.validateIisState(state);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setIisSiteState", { siteName, state }), {});
+    return { siteName: String(result.siteName ?? siteName), state: String(result.state ?? "unknown").toLowerCase() };
+  }
+
+  async getIisAppPoolState(server: ServerRecord, credentials: ServerCredentials, appPoolName: string): Promise<IisAppPoolState> {
+    this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "iisAppPoolState", { appPoolName }), {});
+    return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
+  }
+
+  async setIisAppPoolState(server: ServerRecord, credentials: ServerCredentials, appPoolName: string, state: IisResourceState): Promise<IisAppPoolState> {
+    this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
+    this.validateIisState(state);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "setIisAppPoolState", { appPoolName, state }), {});
+    return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
   }
 
   private normalizeLocalUserEnabledState(result: Record<string, unknown>, userName: string): LocalUserEnabledState {

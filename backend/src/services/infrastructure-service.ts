@@ -1299,6 +1299,10 @@ export class InfrastructureService {
       supported = typeof connector.getLocalUserEnabledState === "function" && typeof connector.setLocalUserEnabled === "function";
     } else if (operationId === "windows.rdp.set_enabled") {
       supported = typeof connector.getRdpEnabledState === "function" && typeof connector.setRdpEnabled === "function";
+    } else if (operationId === "windows.iis.site.set_state") {
+      supported = typeof connector.getIisSiteState === "function" && typeof connector.setIisSiteState === "function";
+    } else if (operationId === "windows.iis.app_pool.set_state") {
+      supported = typeof connector.getIisAppPoolState === "function" && typeof connector.setIisAppPoolState === "function";
     } else if (operationId === "windows.firewall.rule.set_enabled") {
       supported = typeof connector.getFirewallRuleState === "function" && typeof connector.setFirewallRuleEnabled === "function";
     } else if (operationId === "windows.scheduled_task.set_enabled") {
@@ -1322,10 +1326,25 @@ export class InfrastructureService {
     if (operationId === "windows.firewall.rule.create") return "present";
     if (operationId === "windows.local_group.member.add") return true;
     if (operationId === "windows.local_group.member.remove") return false;
+    if (operationId === "windows.iis.site.set_state" || operationId === "windows.iis.app_pool.set_state") return String(params.state);
     return Boolean(params.enabled);
   }
 
   private async readOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>) {
+    if (operationId === "windows.iis.site.set_state") {
+      const siteName = String(params.siteName);
+      if (typeof connector.getIisSiteState !== "function") throw new ConnectorError("El conector no admite sitios IIS");
+      const state = await connector.getIisSiteState(server, credentials, siteName);
+      if (!["started", "stopped"].includes(state.state)) throw new Error(`El sitio IIS ${siteName} está en estado ${state.state} y no se puede operar de forma reversible`);
+      return { value: state.state as string | boolean, target: `iis_site:${siteName}` };
+    }
+    if (operationId === "windows.iis.app_pool.set_state") {
+      const appPoolName = String(params.appPoolName);
+      if (typeof connector.getIisAppPoolState !== "function") throw new ConnectorError("El conector no admite pools IIS");
+      const state = await connector.getIisAppPoolState(server, credentials, appPoolName);
+      if (!["started", "stopped"].includes(state.state)) throw new Error(`El pool IIS ${appPoolName} está en estado ${state.state} y no se puede operar de forma reversible`);
+      return { value: state.state as string | boolean, target: `iis_app_pool:${appPoolName}` };
+    }
     if (operationId === "windows.local_user.set_enabled") {
       const userName = String(params.userName);
       if (typeof connector.getLocalUserEnabledState !== "function") throw new ConnectorError("El conector no admite usuarios locales de Windows");
@@ -1415,6 +1434,20 @@ export class InfrastructureService {
   }
 
   private async applyOperationState(connector: ServerOperationConnector, server: ServerRecord, credentials: ServerCredentials, operationId: OperationId, params: Record<string, unknown>, value: string | boolean, revert = false) {
+    if (operationId === "windows.iis.site.set_state") {
+      if (typeof connector.setIisSiteState !== "function") throw new ConnectorError("El conector no admite sitios IIS");
+      const state = String(value);
+      if (state !== "started" && state !== "stopped") throw new ConnectorError("Estado de sitio IIS no válido");
+      await connector.setIisSiteState(server, credentials, String(params.siteName), state);
+      return;
+    }
+    if (operationId === "windows.iis.app_pool.set_state") {
+      if (typeof connector.setIisAppPoolState !== "function") throw new ConnectorError("El conector no admite pools IIS");
+      const state = String(value);
+      if (state !== "started" && state !== "stopped") throw new ConnectorError("Estado de pool IIS no válido");
+      await connector.setIisAppPoolState(server, credentials, String(params.appPoolName), state);
+      return;
+    }
     if (operationId === "windows.local_user.set_enabled") {
       if (typeof connector.setLocalUserEnabled !== "function") throw new ConnectorError("El conector no admite usuarios locales de Windows");
       await connector.setLocalUserEnabled(server, credentials, String(params.userName), value === true);

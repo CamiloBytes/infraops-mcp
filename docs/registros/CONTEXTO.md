@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: control de sitios y pools IIS (bloque 2K)
+
+### Objetivo
+
+Ampliar cobertura Windows Server con inicio/detención controlada de sitios y pools de aplicaciones IIS mediante operaciones enumeradas, verificadas y reversibles.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog.ts`: operaciones `windows.iis.site.set_state` y `windows.iis.app_pool.set_state` con validación estricta de nombres y estados `started`/`stopped` (catálogo con 14 operaciones).
+- `backend/src/interfaces/server-connector.ts`: tipos `IisSiteState`, `IisAppPoolState`, `IisResourceState` y métodos opcionales de operación.
+- `backend/src/connectors/winrm-connector.ts`: modos `iisSiteState`, `setIisSiteState`, `iisAppPoolState`, `setIisAppPoolState`; PowerShell con `WebAdministration` (`Get-Website`, `Start-Website`, `Stop-Website`, `Get-WebAppPoolState`, `Start-WebAppPool`, `Stop-WebAppPool`).
+- `backend/src/services/infrastructure-service.ts`: preflight/ejecución/verificación/rollback de estado IIS.
+- `backend/test/operations.test.mjs`: catálogo de 14 operaciones, validaciones, solicitud/aprobación de sitio y pool IIS y normalización WinRM.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs backend/test/operations-timeout.test.mjs backend/test/operations-queue.test.mjs`: 12 pruebas aprobadas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Corrección de Docker Compose en modo desarrollo
 
 ### Objetivo
