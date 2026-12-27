@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: administración de ventanas de operación en el panel (bloque 2R)
+
+### Objetivo
+
+Permitir a administradores crear, listar y eliminar ventanas de mantenimiento y congelamiento desde el panel sin usar REST manualmente.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `frontend/src/pages/OperationWindowsPage.tsx` (nuevo): formulario y tabla de ventanas globales/por servidor, tipos mantenimiento/congelamiento, fechas `datetime-local` convertidas a UTC, estado activa/programada, confirmación propia y feedback global.
+- `frontend/src/routes/settings.tsx` y `frontend/src/routes/Router.tsx`: nueva pestaña **Ventanas de operación** en **Configuración** y ruta `/configuracion/ventanas` protegida por `settings:manage`.
+- `frontend/test/ui-standards.test.mjs`: comprobación de la nueva sección y formulario.
+- Documentación actualizada en README, guía MCP y reglas de desarrollo.
+
+### Resultado y validación
+
+- `pnpm build`: correcto (contracts, backend y frontend).
+- `pnpm test`: suite completa en verde.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: modificación controlada de reglas de firewall (bloque 2Q)
 
 ### Objetivo

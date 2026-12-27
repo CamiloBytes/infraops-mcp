@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useOutletContext } from "react-router-dom
 import { motion } from "motion/react";
 import { CertificatesPage } from "../pages/CertificatesPage";
 import { FileRootsPage } from "../pages/FileRootsPage";
+import { OperationWindowsPage } from "../pages/OperationWindowsPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
 import { RolePermissionsPage } from "../pages/RolePermissionsPage";
 import { ApiError } from "../api";
@@ -42,6 +43,7 @@ export function SettingsRoute() {
   const tabs = [
     { to: "/configuracion", label: "Certificados", end: true, allowed: can(user, "settings:manage") },
     { to: "/configuracion/archivos", label: "Carpetas permitidas", end: false, allowed: can(user, "settings:manage") && can(user, "servers:write") },
+    { to: "/configuracion/ventanas", label: "Ventanas de operación", end: false, allowed: can(user, "settings:manage") },
     { to: "/configuracion/roles", label: "Roles y permisos", end: false, allowed: can(user, "permissions:manage") },
     { to: "/configuracion/permisos", label: "Permisos por usuario", end: false, allowed: can(user, "permissions:manage") },
   ].filter((tab) => tab.allowed);
@@ -92,4 +94,9 @@ export function PermissionsRoute() {
 export function FileRootsRoute() {
   const context = useOutletContext<SettingsContext>();
   return <FileRootsPage user={context.user} feedback={context.feedback} />;
+}
+
+export function OperationWindowsRoute() {
+  const context = useOutletContext<SettingsContext>();
+  return <OperationWindowsPage user={context.user} feedback={context.feedback} />;
 }

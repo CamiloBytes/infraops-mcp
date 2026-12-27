@@ -56,3 +56,15 @@ test("el formulario de operaciones controladas se genera desde paramsSchema del 
   assert.match(operations, /useFeedback/);
   assert.match(details, /<ServerOperations/);
 });
+
+test("la configuración permite administrar ventanas de mantenimiento y congelamiento", () => {
+  const page = readFileSync(join(sourceRoot, "pages", "OperationWindowsPage.tsx"), "utf8");
+  const settings = readFileSync(join(sourceRoot, "routes", "settings.tsx"), "utf8");
+  const router = readFileSync(join(sourceRoot, "routes", "Router.tsx"), "utf8");
+  assert.match(page, /\/api\/operations\/windows/);
+  assert.match(page, /datetime-local/);
+  assert.match(page, /Congelamiento/);
+  assert.match(page, /Mantenimiento/);
+  assert.match(settings, /Ventanas de operación/);
+  assert.match(router, /OperationWindowsRoute/);
+});
