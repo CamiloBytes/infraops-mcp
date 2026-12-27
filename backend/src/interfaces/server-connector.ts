@@ -362,6 +362,30 @@ export interface ServerFilesConnector {
   setPermissions(server: ServerRecord, credentials: ServerCredentials, request: SetPermissionsRequest): Promise<FileOperationResult>;
 }
 
+export interface IisSiteBinding {
+  protocol: string;
+  bindingInformation: string;
+}
+
+export interface IisSiteInfo {
+  name: string;
+  state: string;
+  physicalPath: string | null;
+  bindings: IisSiteBinding[];
+}
+
+export interface IisAppPoolInfo {
+  name: string;
+  state: string;
+  managedRuntimeVersion: string | null;
+}
+
+export interface IisInventory {
+  supported: boolean;
+  sites: IisSiteInfo[];
+  appPools: IisAppPoolInfo[];
+}
+
 export interface ServerInventoryConnector {
   listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]>;
   listPackages(server: ServerRecord, credentials: ServerCredentials, options: { filter?: string; limit: number }): Promise<PackageInfo[]>;
@@ -371,6 +395,7 @@ export interface ServerInventoryConnector {
   rebootRequired(server: ServerRecord, credentials: ServerCredentials): Promise<RebootStatus>;
   timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus>;
   listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]>;
+  getIisInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory>;
 }
 
 export interface FirewallRuleState {

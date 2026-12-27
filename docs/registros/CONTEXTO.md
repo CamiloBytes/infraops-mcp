@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: inventario IIS de sitios, bindings y pools (bloque 2P)
+
+### Objetivo
+
+Exponer inventario de solo lectura de IIS en Windows (sitios, bindings, ruta física y pools con estado) para operar con contexto antes de reciclar o detener recursos.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: tipos `IisSiteBinding`, `IisSiteInfo`, `IisAppPoolInfo`, `IisInventory` y método opcional `getIisInventory`.
+- `backend/src/connectors/winrm-connector.ts`: modo `iisInventory` con `Get-Website`/bindings y `Get-ChildItem IIS:\AppPools`/`Get-WebAppPoolState`, límites de 100 sitios/pools y 50 bindings, normalización a minúsculas.
+- `backend/src/services/infrastructure-service.ts`: `iisInventory` con permiso `servers:inventory:read`, alcance y auditoría `server.inventory.operation` (`iis.inventory`); en conectores sin IIS devuelve `supported=false`.
+- `backend/src/controllers/mcp-controller.ts`: herramienta `servers.iis_inventory`.
+- `backend/test/operations.test.mjs`: prueba de normalización del inventario IIS.
+- Documentación actualizada en README, guía MCP y reglas de desarrollo.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `node --test backend/test/operations.test.mjs`: 10 pruebas aprobadas en el archivo.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: reciclaje controlado de pools IIS (bloque 2O)
 
 ### Objetivo

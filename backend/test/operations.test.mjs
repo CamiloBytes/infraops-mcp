@@ -1262,6 +1262,33 @@ test("WinRM: sitios y pools IIS normalizan estado y validan nombres", async () =
   await assert.rejects(() => connector.recycleIisAppPool(serverRecord, credentials, "DefaultAppPool\\x"), /no es válido/);
 });
 
+test("WinRM: inventario IIS normaliza sitios, bindings y pools", async () => {
+  const connector = new WinRmConnector(async (_server, _credentials, mode) => {
+    if (mode !== "iisInventory") return null;
+    return {
+      supported: true,
+      sites: [{
+        name: "Default Web Site",
+        state: "Started",
+        physicalPath: "C:\\inetpub\\wwwroot",
+        bindings: [{ protocol: "http", bindingInformation: "*:80:" }, { protocol: "https", bindingInformation: "*:443:" }],
+      }],
+      appPools: [{ name: "DefaultAppPool", state: "Started", managedRuntimeVersion: "v4.0" }],
+    };
+  });
+  const serverRecord = { ...windowsServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const inventory = await connector.getIisInventory(serverRecord, credentials);
+  assert.equal(inventory.supported, true);
+  assert.deepEqual(inventory.sites, [{
+    name: "Default Web Site",
+    state: "started",
+    physicalPath: "C:\\inetpub\\wwwroot",
+    bindings: [{ protocol: "http", bindingInformation: "*:80:" }, { protocol: "https", bindingInformation: "*:443:" }],
+  }]);
+  assert.deepEqual(inventory.appPools, [{ name: "DefaultAppPool", state: "started", managedRuntimeVersion: "v4.0" }]);
+});
+
 test("WinRM: ejecución de tarea programada normaliza estado y valida ruta", async () => {
   const modes = [];
   const connector = new WinRmConnector(async (_server, _credentials, mode, extra = {}) => {

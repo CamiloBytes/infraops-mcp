@@ -15,6 +15,7 @@ import {
   type FirewallRuleInfo,
   type FirewallRuleSnapshot,
   type FolderUsage,
+  type IisInventory,
   type ListeningPort,
   type LogLevel,
   type LogSearchQuery,
@@ -1101,6 +1102,13 @@ export class InfrastructureService {
       const limit = query.limit ?? 100;
       details.limit = limit;
       return connector.listScheduledTasks(server, credentials, limit);
+    });
+  }
+
+  async iisInventory(user: User, serverId: string): Promise<IisInventory> {
+    return this.runInventoryOperation(user, serverId, "iis.inventory", {}, async (connector, server, credentials) => {
+      if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [] };
+      return connector.getIisInventory(server, credentials);
     });
   }
 

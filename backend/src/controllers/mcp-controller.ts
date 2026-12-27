@@ -393,6 +393,14 @@ export function registerMcpController(
       catch (error) { return toolError(error, "No se pudieron consultar las tareas programadas"); }
     });
 
+    server.registerTool("servers.iis_inventory", {
+      description: "Lista sitios y pools de aplicaciones IIS en Windows con estado, ruta física y bindings. En servidores sin IIS o no Windows devuelve supported=false.",
+      inputSchema: { serverId: z.string().uuid() },
+    }, async ({ serverId }) => {
+      try { return textResult(await infrastructure.iisInventory(user, serverId)); }
+      catch (error) { return toolError(error, "No se pudo consultar el inventario IIS"); }
+    });
+
     server.registerTool("servers.reboot_required", {
       description: "Indica si el servidor requiere reinicio y los motivos detectados.",
       inputSchema: { serverId: z.string().uuid() },

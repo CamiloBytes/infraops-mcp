@@ -14,8 +14,11 @@ import type {
   FirewallRuleInfo,
   FirewallRuleSnapshot,
   FolderUsage,
+  IisAppPoolInfo,
   IisAppPoolState,
+  IisInventory,
   IisResourceState,
+  IisSiteInfo,
   IisSiteState,
   ListeningPort,
   LocalGroupMemberState,
@@ -104,7 +107,7 @@ export type WinRmMode =
   | "windowsServiceState" | "setWindowsServiceControl" | "setWindowsServiceStartupType"
   | "localGroupMemberState" | "setLocalGroupMember"
   | "localUserState" | "setLocalUserEnabled" | "rdpState" | "setRdpEnabled"
-  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool";
+  | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool" | "iisInventory";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -786,6 +789,20 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     }
     $verify = Get-WebAppPoolState -Name $appPoolName -ErrorAction Stop
     [pscustomobject]@{ appPoolName = $appPoolName; state = ([string]$verify.Value).ToLower() }
+  } elseif ($mode -eq 'iisInventory') {
+    Import-Module WebAdministration -ErrorAction Stop
+    $sites = @(Get-Website -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
+      $site = $_
+      $bindings = @($site.Bindings.Collection | Select-Object -First 50 | ForEach-Object {
+        [pscustomobject]@{ protocol = [string]$_.protocol; bindingInformation = [string]$_.bindingInformation }
+      })
+      [pscustomobject]@{ name = [string]$site.Name; state = ([string]$site.State).ToLower(); physicalPath = [string]$site.PhysicalPath; bindings = $bindings }
+    })
+    $pools = @(Get-ChildItem 'IIS:\AppPools' -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
+      $poolState = (Get-WebAppPoolState -Name $_.Name -ErrorAction SilentlyContinue).Value
+      [pscustomobject]@{ name = [string]$_.Name; state = ([string]$poolState).ToLower(); managedRuntimeVersion = [string]$_.managedRuntimeVersion }
+    })
+    [pscustomobject]@{ supported = $true; sites = @($sites); appPools = @($pools) }
   } elseif ($mode -eq 'recycleIisAppPool') {
     Import-Module WebAdministration -ErrorAction Stop
     $appPoolName = [string]$req.appPoolName
@@ -1164,6 +1181,34 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     this.validateIisResourceName(appPoolName, "El nombre del pool IIS");
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "recycleIisAppPool", { appPoolName }), {});
     return { appPoolName: String(result.appPoolName ?? appPoolName), state: String(result.state ?? "unknown").toLowerCase() };
+  }
+
+  async getIisInventory(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory> {
+    const raw = asObject<Record<string, unknown>>(await this.run(server, credentials, "iisInventory"), {});
+    const sitesRaw = Array.isArray(raw.sites) ? raw.sites : [];
+    const poolsRaw = Array.isArray(raw.appPools) ? raw.appPools : [];
+    const sites: IisSiteInfo[] = sitesRaw.slice(0, 100).map((item) => {
+      const site = asObject<Record<string, unknown>>(item, {});
+      const bindingsRaw = Array.isArray(site.bindings) ? site.bindings : [];
+      return {
+        name: String(site.name ?? ""),
+        state: String(site.state ?? "unknown").toLowerCase(),
+        physicalPath: site.physicalPath === null || site.physicalPath === undefined || site.physicalPath === "" ? null : String(site.physicalPath),
+        bindings: bindingsRaw.slice(0, 50).map((bindingItem) => {
+          const binding = asObject<Record<string, unknown>>(bindingItem, {});
+          return { protocol: String(binding.protocol ?? ""), bindingInformation: String(binding.bindingInformation ?? "") };
+        }),
+      };
+    }).filter((site) => site.name.length > 0);
+    const appPools: IisAppPoolInfo[] = poolsRaw.slice(0, 100).map((item) => {
+      const pool = asObject<Record<string, unknown>>(item, {});
+      return {
+        name: String(pool.name ?? ""),
+        state: String(pool.state ?? "unknown").toLowerCase(),
+        managedRuntimeVersion: pool.managedRuntimeVersion === null || pool.managedRuntimeVersion === undefined || pool.managedRuntimeVersion === "" ? null : String(pool.managedRuntimeVersion),
+      };
+    }).filter((pool) => pool.name.length > 0);
+    return { supported: raw.supported !== false, sites, appPools };
   }
 
   private normalizeLocalUserEnabledState(result: Record<string, unknown>, userName: string): LocalUserEnabledState {
