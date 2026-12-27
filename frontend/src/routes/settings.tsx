@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { NavLink, Outlet, useLocation, useOutletContext } from "react-router-dom";
+import { motion } from "motion/react";
 import { CertificatesPage } from "../pages/CertificatesPage";
 import { FileRootsPage } from "../pages/FileRootsPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
@@ -60,7 +61,15 @@ export function SettingsRoute() {
           </NavLink>
         ))}
       </nav>
-      <Outlet context={{ user, feedback } satisfies SettingsContext} />
+      <motion.div
+        key={pathname}
+        initial={{ opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        className="min-h-[calc(100vh-230px)]"
+      >
+        <Outlet context={{ user, feedback } satisfies SettingsContext} />
+      </motion.div>
     </div>
   );
 }

@@ -52,12 +52,13 @@ export function DashboardLayout({ user, nav, title, today, logout, children }: {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
   useLayoutEffect(() => {
-    if (reduceMotion) {
-      contentControls.set({ opacity: 1, y: 0 });
+    const isSettings = pathname.startsWith("/configuracion");
+    if (reduceMotion || isSettings) {
+      contentControls.set({ opacity: 1 });
       return;
     }
-    contentControls.set({ opacity: 0.55, y: 8 });
-    contentControls.start({ opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] } }).catch(() => undefined);
+    contentControls.set({ opacity: 0.82 });
+    contentControls.start({ opacity: 1, transition: { duration: 0.18, ease: "easeOut" } }).catch(() => undefined);
   }, [pathname, contentControls, reduceMotion]);
 
   function renderSidebar(layoutScope: string) {

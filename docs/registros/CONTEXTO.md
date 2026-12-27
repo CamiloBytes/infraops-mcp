@@ -1,5 +1,26 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Evitar salto por cambio de altura de contenido y suavizar indicadores
+
+### Objetivo
+
+Eliminar el salto visual al cambiar pestañas de Configuración cuando las páginas tienen distinta altura y evitar que el indicador se mueva junto con el contenido; hacer que el indicador deslizante siga siendo suave y uniforme sin importar la distancia.
+
+### Archivos involucrados
+
+- `frontend/src/styles.css`: `scrollbar-gutter: stable` en `html` para que la aparición/desaparición de scrollbar no desplace el ancho de la página al cambiar de pestaña.
+- `frontend/src/templates/DashboardLayout.tsx`: la transición global de contenido usa solo opacidad (sin desplazamiento vertical) y se omite en `/configuracion/*`; las pestañas permanecen inmóviles mientras `SettingsRoute` anima solo el contenido inferior.
+- `frontend/src/routes/settings.tsx`: contenedor del `Outlet` con altura mínima y entrada suave (`opacity` + `y` pequeño) keyed por ruta; la barra de pestañas queda fuera de esa animación.
+- `frontend/src/motion.ts`: duración de pastilla deslizante `0.38 s`.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: nota del ajuste.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `frontend/test/ui-standards.test.mjs`: 2 aprobadas, 0 fallidas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Indicadores deslizantes por medición y scroll estable del modal
 
 ### Objetivo
