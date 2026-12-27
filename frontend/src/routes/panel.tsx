@@ -27,10 +27,11 @@ export function OverviewRoute() {
   const approvals = useApprovals(true, feedback);
   const servers = inventory.result.status === "ready" ? inventory.result.data.servers : [];
   const actions = approvals.result.status === "ready" ? approvals.result.data.actions : [];
+  const operations = approvals.result.status === "ready" ? approvals.result.data.operations : [];
   return <>
     {inventory.result.status === "error" && <RequestError error={inventory.result.error} retry={inventory.refresh} />}
     {approvals.result.status === "error" && <RequestError error={approvals.result.error} retry={approvals.refresh} />}
-    <OverviewPage servers={servers} actions={actions} pending={actions.filter((action) => action.status === "pending").length}
+    <OverviewPage servers={servers} actions={actions} pending={[...actions, ...operations].filter((item) => item.status === "pending").length}
       canReadServers={canReadServers} canWrite={can(user, "servers:write") && user.allowedServerIds === null}
       openCreateServer={inventory.openCreate} />
     <InventoryForm inventory={inventory} />
@@ -81,9 +82,9 @@ export function ApprovalsRoute() {
   const { user, feedback } = usePanel();
   const approvals = useApprovals(true, feedback);
   return <><QueryPage result={approvals.result} retry={approvals.refresh}>
-    {({ actions, fileChanges }) => <ActionsPage actions={actions} fileChanges={fileChanges}
-      pending={actions.filter((action) => action.status === "pending").length}
-      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} decideFileChange={approvals.decideFileChange} />}
+    {({ actions, fileChanges, operations }) => <ActionsPage actions={actions} fileChanges={fileChanges} operations={operations}
+      pending={[...actions, ...operations].filter((item) => item.status === "pending").length}
+      canApprove={can(user, "actions:approve")} user={user} decideAction={approvals.decide} decideFileChange={approvals.decideFileChange} decideOperation={approvals.decideOperation} />}
   </QueryPage><CloudRequests user={user} feedback={feedback} /></>;
 }
 

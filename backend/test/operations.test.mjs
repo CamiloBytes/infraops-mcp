@@ -103,7 +103,7 @@ const repository = {
     return structuredClone(operation);
   },
   async listOperations(filter) {
-    return [...operations.values()].filter((operation) => applyOperationFilter(operation, filter)).map(structuredClone);
+    return [...operations.values()].filter((operation) => applyOperationFilter(operation, filter)).map((operation) => structuredClone(operation));
   },
   async getOperation(id, filter) {
     const operation = operations.get(id);
@@ -278,6 +278,12 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(plan.requested, false);
     assert.ok(audits.some((event) => event.eventType === "operation.requested" && event.targetId === operation.id));
     assert.ok(connector.calls.some((call) => call[0] === "getFirewallRuleState"));
+    const graphqlOperations = await request("/graphql", {
+      method: "POST", cookie: admin1Cookie,
+      body: { query: "query { operations { id operationId status } }" },
+    });
+    assert.equal(graphqlOperations.status, 200);
+    assert.ok(graphqlOperations.json.data?.operations?.some((entry) => entry.id === operation.id && entry.status === "pending"), JSON.stringify(graphqlOperations.json));
 
     const ownApproval = await request(`/api/operations/${operation.id}/approve`, { method: "POST", cookie: admin1Cookie });
     assert.equal(ownApproval.status, 403);
@@ -305,9 +311,12 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.scheduled_task.set_enabled", serverId: windowsServer.id, params: { taskName: "Tarea", taskPath: "\\", enabled: false } },
     });
     assert.equal(scheduled.status, 201);
-    const rejected = await request(`/api/operations/${scheduled.json.operation.id}/reject`, { method: "POST", cookie: admin2Cookie });
+    const rejected = await request("/graphql", {
+      method: "POST", cookie: admin2Cookie,
+      body: { query: "mutation($id: ID!) { rejectOperation(id: $id) { status } }", variables: { id: scheduled.json.operation.id } },
+    });
     assert.equal(rejected.status, 200);
-    assert.equal(rejected.json.operation.status, "rejected");
+    assert.equal(rejected.json.data.rejectOperation.status, "rejected");
     assert.ok(!connector.calls.some((call) => call[0] === "setScheduledTaskEnabled"));
 
     connector.failNextFirewallSet(true);

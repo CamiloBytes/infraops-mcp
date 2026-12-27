@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: aprobación de operaciones en panel y GraphQL (bloque 2B)
+
+### Objetivo
+
+Completar la aprobación visual y GraphQL de las operaciones controladas iniciadas en el bloque 2A, para que una segunda persona autorizada pueda revisar el resumen de la operación y aprobarla o rechazarla desde **Aprobaciones**.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `contracts/src/index.ts`: tipos `OperationStatus` y `OperationRequest` compartidos con el frontend.
+- `backend/src/graphql/schema.ts` y `backend/src/controllers/graphql-controller.ts`: enum `OperationStatus`, tipo `OperationRequest`, queries `operations`/`operation(id)` y mutations `approveOperation`/`rejectOperation` reutilizando el servicio de operaciones.
+- `frontend/src/hooks/useApprovals.ts`: consulta GraphQL de operaciones y acciones `approveOperation`/`rejectOperation` con confirmación propia y toasts.
+- `frontend/src/pages/DashboardPages.tsx`, `frontend/src/routes/panel.tsx` y `frontend/src/atoms/Status.tsx`: sección **Operaciones controladas** en **Aprobaciones**, resumen desde `planJson`, resultado legible, botones solo para aprobadores que no son el solicitante y contador de pendientes combinado.
+- `backend/test/operations.test.mjs`: cobertura de query GraphQL `operations` y mutation `rejectOperation`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto (contracts, backend y frontend).
+- `pnpm lint`: sin errores.
+- `node --test backend/test/operations.test.mjs`: 3 pruebas aprobadas.
+- Suite completa ejecutada con `OPENSSL_BIN` sin fallos en las pruebas afectadas. Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 3 / Subplan 03: operaciones controladas Linux (bloque 3A)
 
 ### Objetivo

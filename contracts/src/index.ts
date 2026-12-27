@@ -32,6 +32,23 @@ export type ServiceAction = "start" | "stop" | "restart";
 export type ActionStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed";
 export type FileChangeOperation = "create_folder" | "create_shared_folder" | "set_permissions";
 export type FileChangeStatus = ActionStatus;
+export type OperationStatus = "pending" | "approved" | "rejected" | "succeeded" | "failed" | "cancelled";
+
+export interface OperationRequest {
+  id: string;
+  operationId: string;
+  serverId: string;
+  serverName: string;
+  paramsJson: string;
+  planJson: string;
+  requestedBy: string;
+  requestedByName: string;
+  approvedBy: string | null;
+  status: OperationStatus;
+  createdAt: string;
+  finishedAt: string | null;
+  result: string | null;
+}
 
 export type CloudProvider = "aws" | "azure";
 export type CloudAction = "start" | "stop" | "restart";

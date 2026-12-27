@@ -1,16 +1,16 @@
-import type { ActionRequest, ActionStatus, FileChangeRequest, ServiceAction } from "@infraops/contracts";
+import type { ActionRequest, ActionStatus, FileChangeRequest, OperationRequest, OperationStatus, ServiceAction } from "@infraops/contracts";
 import { gql } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
 import { useFeedback } from "../providers/FeedbackProvider";
 
-const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } fileChanges { id serverId serverName operation paramsJson requestedBy requestedByName approvedBy status createdAt finishedAt result } }";
+const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } fileChanges { id serverId serverName operation paramsJson requestedBy requestedByName approvedBy status createdAt finishedAt result } operations { id operationId serverId serverName paramsJson planJson requestedBy requestedByName approvedBy status createdAt finishedAt result } }";
 
 export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
   const { confirm } = useFeedback();
   const [revision, refresh] = useRevision();
-  const result = useQuery<{ actions: ActionRequest[]; fileChanges: FileChangeRequest[] }>(query, enabled, revision, onExpired);
+  const result = useQuery<{ actions: ActionRequest[]; fileChanges: FileChangeRequest[]; operations: OperationRequest[] }>(query, enabled, revision, onExpired);
 
   async function request(serverId: string, serviceName: string, action: ServiceAction) {
     try {
@@ -64,5 +64,26 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
     } catch (error) { handleError(error); }
   }
 
-  return { result, refresh, request, decide, decideFileChange };
+  async function decideOperation(id: string, approve: boolean) {
+    const confirmed = await confirm({
+      title: approve ? "¿Aprobar operación controlada?" : "¿Rechazar operación controlada?",
+      description: approve ? "La operación se ejecutará en el servidor, se verificará el estado y se revertirá si falla." : "La solicitud quedará rechazada y no se ejecutará.",
+      confirmLabel: approve ? "Aprobar y ejecutar" : "Rechazar",
+      tone: approve ? "default" : "danger",
+    });
+    if (!confirmed) return;
+    const field = approve ? "approveOperation" : "rejectOperation";
+    try {
+      const response = await gql<Record<typeof field, { status: OperationStatus }>>(
+        `mutation($id: ID!) { ${field}(id: $id) { id status } }`, { id },
+      );
+      const status = response[field].status;
+      if (!approve) showToast("Operación rechazada");
+      else if (status === "failed") showToast("Operación aprobada. Falló la ejecución o verificación.", true);
+      else showToast("Operación aprobada, ejecutada y verificada");
+      refresh();
+    } catch (error) { handleError(error); }
+  }
+
+  return { result, refresh, request, decide, decideFileChange, decideOperation };
 }

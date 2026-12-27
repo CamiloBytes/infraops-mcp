@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import type { ActionRequest, ApiToken, AuditEvent, FileChangeOperation, FileChangeRequest, PublicServer, PublicUser } from "@infraops/contracts";
+import type { ActionRequest, ApiToken, AuditEvent, FileChangeOperation, FileChangeRequest, OperationRequest, PublicServer, PublicUser } from "@infraops/contracts";
 import { can } from "../permissions";
 import { ActivityList, RoleGuide, UserPolicyRow } from "../organisms";
 import { EmptyState, PageHeading, SectionHeading, RequestError } from "../molecules";
@@ -13,8 +13,8 @@ import { Chart } from "primereact/chart";
 import type { ReadinessStatus } from "../hooks";
 import { cx, table } from "../ui";
 
-const statusLabels: Record<string, string> = { pending: "Pendientes", approved: "Aprobadas", rejected: "Rechazadas", succeeded: "Completadas", failed: "Fallidas" };
-const statuses = ["pending", "approved", "rejected", "succeeded", "failed"];
+const statusLabels: Record<string, string> = { pending: "Pendientes", approved: "Aprobadas", rejected: "Rechazadas", succeeded: "Completadas", failed: "Fallidas", cancelled: "Canceladas" };
+const statuses = ["pending", "approved", "rejected", "succeeded", "failed", "cancelled"];
 const chartOptions = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { displayColors: false } }, scales: { x: { grid: { display: false }, ticks: { color: "#849394", font: { size: 10 } }, border: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0, color: "#849394", font: { size: 10 } }, grid: { color: "#edf2ef" }, border: { display: false } } } };
 const doughnutOptions = { responsive: true, maintainAspectRatio: false, cutout: "72%", plugins: { legend: { display: false }, tooltip: { displayColors: false } } };
 
@@ -170,14 +170,37 @@ function canDecideFileChange(user: PublicUser, operation: FileChangeOperation) {
   return operation === "create_folder" ? can(user, "servers:files:write") : can(user, "servers:shares:manage");
 }
 
-export function ActionsPage({ actions, fileChanges, pending, canApprove, user, decideAction, decideFileChange }: {
+function operationSummary(item: OperationRequest) {
+  try {
+    const plan = JSON.parse(item.planJson) as { summary?: string; before?: unknown; requested?: unknown };
+    return plan.summary ?? item.operationId;
+  } catch {
+    return item.operationId;
+  }
+}
+
+function operationResultLabel(item: OperationRequest) {
+  if (!item.result) return "";
+  try {
+    const result = JSON.parse(item.result) as { error?: string; rollback?: string; verified?: boolean };
+    if (result.error) return `${result.error}${result.rollback && result.rollback !== "not_needed" ? ` · rollback: ${result.rollback}` : ""}`;
+    if (result.verified) return "Verificado";
+    return item.result;
+  } catch {
+    return item.result;
+  }
+}
+
+export function ActionsPage({ actions, fileChanges, operations, pending, canApprove, user, decideAction, decideFileChange, decideOperation }: {
   actions: ActionRequest[];
   fileChanges: FileChangeRequest[];
+  operations: OperationRequest[];
   pending: number;
   canApprove: boolean;
   user: PublicUser;
   decideAction: (id: string, approve: boolean) => Promise<void>;
   decideFileChange: (id: string, approve: boolean) => Promise<void>;
+  decideOperation: (id: string, approve: boolean) => Promise<void>;
 }) {
   const [decisionId, setDecisionId] = useState<string | null>(null);
   async function decide(id: string, approve: boolean) {
@@ -188,6 +211,11 @@ export function ActionsPage({ actions, fileChanges, pending, canApprove, user, d
   async function decideFile(id: string, approve: boolean) {
     setDecisionId(id);
     try { await decideFileChange(id, approve); }
+    finally { setDecisionId(null); }
+  }
+  async function decideOp(id: string, approve: boolean) {
+    setDecisionId(id);
+    try { await decideOperation(id, approve); }
     finally { setDecisionId(null); }
   }
   return <>
@@ -216,6 +244,20 @@ export function ActionsPage({ actions, fileChanges, pending, canApprove, user, d
             : item.result}</td>
         </tr>)}</tbody>
       </table>{!fileChanges.length && <EmptyState title="No hay solicitudes de archivos" text="Los cambios de carpetas y permisos aparecerán aquí." />}</div>
+    </div>
+    <div className="mt-8">
+      <h2 className="mb-3 font-display text-xl font-bold tracking-tight text-ink">Operaciones controladas</h2>
+      <div className={table.wrap}><table className={table.root}>
+        <thead><tr><th className={table.th}>Operación</th><th className={table.th}>Servidor</th><th className={table.th}>Solicitó</th><th className={table.th}>Estado</th><th className={table.th}>Fecha</th><th className={table.th} /></tr></thead>
+        <tbody>{operations.map((item) => <tr key={item.id}>
+          <td className={table.td}><div className="font-semibold text-ink">{operationSummary(item)}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div></td>
+          <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
+          <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
+          <td className={table.td}>{item.status === "pending" && canApprove && item.requestedBy !== user.id
+            ? <div className="flex gap-1.5"><Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button><Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, false)}>Rechazar</Button></div>
+            : operationResultLabel(item)}</td>
+        </tr>)}</tbody>
+      </table>{!operations.length && <EmptyState title="No hay operaciones controladas" text="Las solicitudes de firewall, tareas, sysctl y systemd aparecerán aquí." />}</div>
     </div>
   </>;
 }

@@ -10,6 +10,7 @@ export const infraTypeDefs = /* GraphQL */ `
   enum ServerLocation { on_premise aws azure }
   enum ServiceAction { start stop restart }
   enum ActionStatus { pending approved rejected succeeded failed }
+  enum OperationStatus { pending approved rejected succeeded failed cancelled }
   enum FileChangeOperation { create_folder create_shared_folder set_permissions }
   enum CloudProvider { aws azure }
   enum CloudActionStatus { pending executing submitted rejected succeeded failed unknown }
@@ -25,6 +26,7 @@ export const infraTypeDefs = /* GraphQL */ `
   type ServiceInfo { name: String!, state: String!, description: String }
   type ActionRequest { id: ID!, serverId: ID!, serverName: String!, serviceName: String!, action: ServiceAction!, requestedBy: ID!, requestedByName: String!, approvedBy: ID, status: ActionStatus!, createdAt: String!, finishedAt: String, result: String }
   type FileChangeRequest { id: ID!, serverId: ID!, serverName: String!, operation: FileChangeOperation!, paramsJson: String!, requestedBy: ID!, requestedByName: String!, approvedBy: ID, status: ActionStatus!, createdAt: String!, finishedAt: String, result: String }
+  type OperationRequest { id: ID!, operationId: String!, serverId: ID!, serverName: String!, paramsJson: String!, planJson: String!, requestedBy: ID!, requestedByName: String!, approvedBy: ID, status: OperationStatus!, createdAt: String!, finishedAt: String, result: String }
   type AuditEvent { id: ID!, eventType: String!, targetType: String, targetId: String, detailsJson: String!, createdAt: String!, email: String, displayName: String }
   type ApiToken { id: ID!, label: String!, createdAt: String!, lastUsedAt: String }
   type CreatedApiToken { token: String!, metadata: ApiToken! }
@@ -51,6 +53,8 @@ export const infraTypeDefs = /* GraphQL */ `
     actions: [ActionRequest!]!
     action(id: ID!): ActionRequest
     fileChanges: [FileChangeRequest!]!
+    operations: [OperationRequest!]!
+    operation(id: ID!): OperationRequest!
     users: [User!]!
     audit(limit: Int = 100): [AuditEvent!]!
     apiTokens: [ApiToken!]!
@@ -70,6 +74,8 @@ export const infraTypeDefs = /* GraphQL */ `
     approveAction(id: ID!): ActionRequest!
     rejectAction(id: ID!): ActionRequest!
     decideFileChange(id: ID!, approve: Boolean!): FileChangeRequest!
+    approveOperation(id: ID!): OperationRequest!
+    rejectOperation(id: ID!): OperationRequest!
     updateUserPolicy(id: ID!, role: Role!, allowedServerIds: [ID!], permissionOverridesJson: String = "{}"): User!
     createApiToken(label: String!): CreatedApiToken!
     revokeApiToken(id: ID!): Boolean!

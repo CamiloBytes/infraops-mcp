@@ -38,6 +38,8 @@ export function createGraphqlResolvers(infrastructure: InfrastructureService, au
       actions: guardResolver(() => infrastructure.listActions(currentUser())),
       action: guardResolver((_root: unknown, args: { id: string }) => infrastructure.getAction(currentUser(), args.id)),
       fileChanges: guardResolver(() => infrastructure.listFileChanges(currentUser())),
+      operations: guardResolver(() => infrastructure.listOperations(currentUser())),
+      operation: guardResolver((_root: unknown, args: { id: string }) => infrastructure.getOperation(currentUser(), args.id)),
       users: guardResolver(() => authentication.listUsers(currentUser())),
       audit: guardResolver((_root: unknown, args: { limit?: number }) => infrastructure.listAudit(currentUser(), args.limit ?? 100)),
       apiTokens: guardResolver(() => authentication.listApiTokens(currentUser())),
@@ -57,6 +59,10 @@ export function createGraphqlResolvers(infrastructure: InfrastructureService, au
         infrastructure.rejectAction(currentUser(), args.id)),
       decideFileChange: guardResolver((_root: unknown, args: { id: string; approve: boolean }) =>
         infrastructure.decideFileChange(currentUser(), args.id, args.approve)),
+      approveOperation: guardResolver((_root: unknown, args: { id: string }) =>
+        infrastructure.approveOperation(currentUser(), args.id)),
+      rejectOperation: guardResolver((_root: unknown, args: { id: string }) =>
+        infrastructure.rejectOperation(currentUser(), args.id)),
       updateUserPolicy: guardResolver((_root: unknown, args: { id: string; role: Role; allowedServerIds?: string[] | null; permissionOverridesJson: string }) =>
         authentication.updateUserPolicy(currentUser(), args)),
       createApiToken: guardResolver(async (_root: unknown, args: { label: string }) => {
