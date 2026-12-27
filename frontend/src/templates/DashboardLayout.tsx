@@ -1,13 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import type { PublicUser } from "@infraops/contracts";
 import { NavLink, useLocation } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { labels } from "../format";
 import type { NavigationItem } from "../pages/Dashboard";
 
 export function DashboardLayout({ user, nav, title, today, logout, children }: { user: PublicUser; nav: NavigationItem[]; title: string; today: string; logout: () => Promise<void>; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
+  const contentControls = useAnimationControls();
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => { setMenuOpen(false); }, [pathname]);
   useEffect(() => {
@@ -16,46 +18,73 @@ export function DashboardLayout({ user, nav, title, today, logout, children }: {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
+  useLayoutEffect(() => {
+    if (reduceMotion) {
+      contentControls.set({ opacity: 1, y: 0 });
+      return;
+    }
+    contentControls.set({ opacity: 0.55, y: 8 });
+    contentControls.start({ opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] } }).catch(() => undefined);
+  }, [pathname, contentControls, reduceMotion]);
 
-  const sidebar = (
-    <div className="flex h-full flex-col bg-deep px-[18px] pb-5 pt-8 text-[#e9f3f0]">
-      <div className="flex items-center gap-2.5 px-2.5 font-display text-2xl font-bold tracking-tight text-[#f5fbf8]">
-        <span className="grid size-8 place-items-center rounded-[10px] bg-mint text-lg font-bold text-deep">i</span>infraops
-      </div>
-      <div className="mx-2.5 mb-3 mt-14 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-[#9db5b4]">
-        <span className="size-1.5 rounded-full bg-accent" /> Entorno de empresa
-      </div>
-      <nav className="grid gap-1.5" aria-label="Navegación principal">
-        {nav.map((item) => (
-          <NavLink end={item.to === "/"} key={item.to} to={item.to} onClick={() => setMenuOpen(false)} className={({ isActive }) => `flex min-h-[46px] items-center gap-3 rounded-[10px] px-3 text-[13px] transition ${isActive ? "bg-[#28505a] text-white shadow-[inset_3px_0_#8fd9c1]" : "text-[#b2c7c4] hover:bg-white/5 hover:text-white"}`}>
-            <span className="w-4 text-center text-[17px] text-[#93bbb0]" aria-hidden="true">{item.icon}</span>
-            {item.name}
-          </NavLink>
-        ))}
-      </nav>
-      <div className="mt-auto">
-        <div className="mb-3.5 flex items-center gap-2.5 border-t border-white/10 px-1.5 pt-4">
-          <span className="size-2 rounded-full bg-[#86d7b2] shadow-[0_0_0_4px_rgba(134,215,178,0.12)]" />
-          <div>
-            <strong className="block text-[12px] font-semibold text-[#dfebe6]">Canal cifrado</strong>
-            <small className="text-[11px] text-[#88a6a4]">TLS activo</small>
-          </div>
+  function renderSidebar(layoutScope: string) {
+    return (
+      <div className="flex h-full flex-col bg-deep px-[18px] pb-5 pt-8 text-[#e9f3f0]">
+        <div className="flex items-center gap-2.5 px-2.5 font-display text-2xl font-bold tracking-tight text-[#f5fbf8]">
+          <span className="grid size-8 place-items-center rounded-[10px] bg-mint text-lg font-bold text-deep">i</span>infraops
         </div>
-        <button type="button" className="flex w-full items-center gap-2.5 rounded-[11px] border border-white/15 bg-[#1c4148] p-2.5 text-left transition hover:bg-[#25434b]" onClick={logout}>
-          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-[12px] font-bold text-deep">{user.displayName.slice(0, 1).toUpperCase()}</span>
-          <span className="min-w-0 flex-1">
-            <strong className="block truncate text-[12px] font-semibold text-[#eff7f3]">{user.displayName}</strong>
-            <small className="block truncate text-[11px] capitalize text-[#98b4b0]">{labels[user.role]}</small>
-          </span>
-          <span className="text-[15px] text-[#9cb9b4]" aria-hidden="true">→</span>
-        </button>
+        <div className="mx-2.5 mb-3 mt-14 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-[#9db5b4]">
+          <span className="size-1.5 rounded-full bg-accent" /> Entorno de empresa
+        </div>
+        <nav className="grid gap-1.5" aria-label="Navegación principal">
+          {nav.map((item) => (
+            <NavLink
+              end={item.to === "/"}
+              key={item.to}
+              to={item.to}
+              onClick={() => setMenuOpen(false)}
+              className={({ isActive }) => `relative flex min-h-[46px] items-center gap-3 rounded-[10px] px-3 text-[13px] transition ${isActive ? "text-white" : "text-[#b2c7c4] hover:bg-white/5 hover:text-white"}`}
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <motion.span
+                      layoutId={`${layoutScope}-active-nav`}
+                      className="absolute inset-0 rounded-[10px] bg-[#28505a] shadow-[inset_3px_0_#8fd9c1]"
+                      transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
+                    />
+                  )}
+                  <span className="relative z-10 w-4 text-center text-[17px] text-[#93bbb0]" aria-hidden="true">{item.icon}</span>
+                  <span className="relative z-10">{item.name}</span>
+                </>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="mt-auto">
+          <div className="mb-3.5 flex items-center gap-2.5 border-t border-white/10 px-1.5 pt-4">
+            <span className="size-2 rounded-full bg-[#86d7b2] shadow-[0_0_0_4px_rgba(134,215,178,0.12)]" />
+            <div>
+              <strong className="block text-[12px] font-semibold text-[#dfebe6]">Canal cifrado</strong>
+              <small className="text-[11px] text-[#88a6a4]">TLS activo</small>
+            </div>
+          </div>
+          <button type="button" className="flex w-full items-center gap-2.5 rounded-[11px] border border-white/15 bg-[#1c4148] p-2.5 text-left transition hover:bg-[#25434b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mint" onClick={logout}>
+            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-[12px] font-bold text-deep">{user.displayName.slice(0, 1).toUpperCase()}</span>
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate text-[12px] font-semibold text-[#eff7f3]">{user.displayName}</strong>
+              <small className="block truncate text-[11px] capitalize text-[#98b4b0]">{labels[user.role]}</small>
+            </span>
+            <span className="text-[15px] text-[#9cb9b4]" aria-hidden="true">→</span>
+          </button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  }
 
   return (
     <div className="min-h-screen bg-bg">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[250px] md:block" aria-label="Navegación lateral">{sidebar}</aside>
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[250px] md:block" aria-label="Navegación lateral">{renderSidebar("desktop")}</aside>
 
       <AnimatePresence>
         {menuOpen && (
@@ -79,7 +108,7 @@ export function DashboardLayout({ user, nav, title, today, logout, children }: {
               id="mobile-navigation"
               aria-label="Navegación lateral móvil"
             >
-              {sidebar}
+              {renderSidebar("mobile")}
             </motion.aside>
           </>
         )}
@@ -105,7 +134,9 @@ export function DashboardLayout({ user, nav, title, today, logout, children }: {
             <span className="hidden text-[11px] text-muted lg:inline">{today}</span>
           </div>
         </header>
-        <div className="mx-auto max-w-[1500px] px-[clamp(16px,3.5vw,60px)] py-8 pb-24 md:py-11">{children}</div>
+        <motion.div animate={contentControls} initial={false} className="mx-auto max-w-[1500px] px-[clamp(16px,3.5vw,60px)] py-8 pb-24 md:py-11">
+          {children}
+        </motion.div>
       </main>
     </div>
   );

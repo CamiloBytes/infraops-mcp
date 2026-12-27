@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-26 — Ajuste de modal SSH, indicadores deslizantes y transiciones de página
+
+### Objetivo
+
+Corregir el formulario de servidor para que todos los campos SSH sean visibles sin redimensionar la llave; hacer que el indicador activo de las pestañas de Configuración y del menú lateral se desplace con `layoutId`; y suavizar la navegación/carga de páginas con `motion`.
+
+### Archivos involucrados
+
+- `frontend/src/organisms/ServerFormModal.tsx`: distribución compacta en dos columnas; contraseña/passphrase en la misma fila; llave privada con altura reducida; huella y etiquetas visibles; scroll interno conservado.
+- `frontend/src/routes/settings.tsx`: indicador deslizante `layoutId="settings-active-tab"` en pestañas de Configuración.
+- `frontend/src/templates/DashboardLayout.tsx`: indicador deslizante por ámbito en menú lateral (`layoutId`), animación de contenido al cambiar de ruta con `useAnimationControls` y `useReducedMotion`.
+- `frontend/src/molecules/QueryPage.tsx`: transición `AnimatePresence` entre carga, error y datos.
+- `frontend/test/ui-standards.test.mjs`: comprueba indicadores `layoutId` y transición de contenido.
+- `docs/planes/PLAN_MEJORA_INTERFAZ_ANIMACIONES.md`: nota de ajuste posterior.
+
+### Resultado y validación
+
+- `pnpm lint`: sin errores.
+- `pnpm build`: correcto.
+- `pnpm test` (con `OPENSSL_BIN`): 68 pruebas, 64 aprobadas, 0 fallidas y 4 omitidas por diseño.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-26 — Implementación de mejora de interfaz, alertas y animaciones
 
 ### Objetivo

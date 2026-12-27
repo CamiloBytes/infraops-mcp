@@ -28,6 +28,7 @@ test("la base global incluye movimiento reducido, notificaciones y campos SSH co
   const provider = readFileSync(join(sourceRoot, "providers", "FeedbackProvider.tsx"), "utf8");
   const modal = readFileSync(join(sourceRoot, "organisms", "ServerFormModal.tsx"), "utf8");
   const layout = readFileSync(join(sourceRoot, "templates", "DashboardLayout.tsx"), "utf8");
+  const settings = readFileSync(join(sourceRoot, "routes", "settings.tsx"), "utf8");
   assert.match(main, /MotionConfig reducedMotion="user"/);
   assert.match(main, /FeedbackProvider/);
   assert.match(provider, /Toaster/);
@@ -35,4 +36,7 @@ test("la base global incluye movimiento reducido, notificaciones y campos SSH co
   assert.match(modal, /min-h-0 flex-1 overflow-y-auto overscroll-contain/);
   assert.match(modal, /hostFingerprint/);
   assert.match(layout, /mobile-navigation/);
+  assert.match(layout, /layoutId=\{`\$\{layoutScope\}-active-nav`\}/);
+  assert.match(layout, /useAnimationControls/);
+  assert.match(settings, /layoutId="settings-active-tab"/);
 });

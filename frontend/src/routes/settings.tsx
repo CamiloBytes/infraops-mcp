@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { NavLink, Outlet, useOutletContext } from "react-router-dom";
+import { motion } from "motion/react";
 import { CertificatesPage } from "../pages/CertificatesPage";
 import { FileRootsPage } from "../pages/FileRootsPage";
 import { PermissionsPage } from "../pages/PermissionsPage";
@@ -16,8 +17,8 @@ type SettingsContext = { user: PublicUser; feedback: SessionFeedback };
 
 function tabClass({ isActive }: { isActive: boolean }) {
   return cx(
-    "rounded-lg px-3 py-2 text-[12px] font-semibold transition",
-    isActive ? "bg-brand text-white shadow-[0_4px_12px_rgba(8,118,108,0.2)]" : "text-muted hover:bg-brand-soft hover:text-brand",
+    "relative rounded-lg px-3 py-2 text-[12px] font-semibold transition",
+    isActive ? "text-white" : "text-muted hover:bg-brand-soft hover:text-brand",
   );
 }
 
@@ -42,9 +43,22 @@ export function SettingsRoute() {
   ].filter((tab) => tab.allowed);
   return (
     <div className="space-y-5">
-      <nav aria-label="Secciones de configuración" className="flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2 shadow-[0_5px_18px_rgba(17,52,53,0.03)]">
+      <nav aria-label="Secciones de configuración" className="relative flex flex-wrap gap-2 rounded-xl border border-line bg-paper p-2 shadow-[0_5px_18px_rgba(17,52,53,0.03)]">
         {tabs.map((tab) => (
-          <NavLink key={tab.to} to={tab.to} end={tab.end} className={tabClass}>{tab.label}</NavLink>
+          <NavLink key={tab.to} to={tab.to} end={tab.end} className={tabClass}>
+            {({ isActive }) => (
+              <>
+                {isActive && (
+                  <motion.span
+                    layoutId="settings-active-tab"
+                    className="absolute inset-0 rounded-lg bg-brand shadow-[0_4px_12px_rgba(8,118,108,0.2)]"
+                    transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </>
+            )}
+          </NavLink>
         ))}
       </nav>
       <Outlet context={{ user, feedback } satisfies SettingsContext} />
