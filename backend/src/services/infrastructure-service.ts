@@ -108,6 +108,7 @@ import {
   serviceActionSchema,
   serviceNameSchema,
   webPageCreateSchema,
+  iisWebPageCreateSchema,
   windowsEventExportSchema,
   rebootVerificationSchema,
   approvedPowerShellRunSchema,
@@ -408,6 +409,20 @@ function encodeUtf8(content: string): Buffer {
 
 function isCompleteHtmlDocument(content: string): boolean {
   return /<!doctype\s+html/i.test(content) && /<html(?:\s|>)/i.test(content) && /<\/html\s*>/i.test(content);
+}
+
+function normalizeIisPath(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed === "/" || trimmed === "") return "/";
+  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  const withoutTrailing = withLeading.replace(/\/+$/, "");
+  return withoutTrailing || "/";
+}
+
+function joinWindowsSubfolder(base: string, subfolder?: string): string {
+  const cleaned = (subfolder ?? "").trim().replace(/^[\\/]+|[\\/]+$/g, "");
+  if (!cleaned) return base;
+  return `${base.replace(/\\+$/, "")}\\${cleaned.replace(/\//g, "\\")}`;
 }
 
 function normalizeFileRoots(value: unknown, os: "linux" | "windows"): string[] {
@@ -1073,8 +1088,168 @@ export class InfrastructureService {
 
   async iisInventory(user: User, serverId: string): Promise<IisInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.inventory", {}, async (connector, server, credentials) => {
-      if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [], applications: [] };
+      if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [], applications: [], virtualDirectories: [] };
       return connector.getIisInventory(server, credentials);
+    });
+  }
+
+  async listIisPublishTargets(user: User, serverId: string) {
+    this.require(user, "servers:inventory:read");
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.publish_targets", {}, async (connector, server, credentials) => {
+      if (server.os !== "windows" || typeof connector.getIisInventory !== "function") {
+        return { supported: false, serverId: server.id, targets: [], excluded: [] };
+      }
+      const inventory = await connector.getIisInventory(server, credentials);
+      if (!inventory.supported) return { supported: false, serverId: server.id, targets: [], excluded: [] };
+      const pathAllowed = (physicalPath: string | null): string | null => {
+        if (!physicalPath) return null;
+        try {
+          return resolveAllowedRemotePath(server, physicalPath, true).path;
+        } catch {
+          return null;
+        }
+      };
+      const targets: Array<{
+        kind: "site" | "application" | "virtual_directory";
+        siteName: string;
+        targetPath: string;
+        physicalPath: string;
+        state: string | null;
+        applicationPool: string | null;
+      }> = [];
+      const excluded: Array<{ kind: string; siteName: string; targetPath: string; physicalPath: string | null; reason: string }> = [];
+      for (const site of inventory.sites) {
+        const normalized = pathAllowed(site.physicalPath);
+        if (normalized) {
+          targets.push({ kind: "site", siteName: site.name, targetPath: "/", physicalPath: normalized, state: site.state, applicationPool: null });
+        } else {
+          excluded.push({ kind: "site", siteName: site.name, targetPath: "/", physicalPath: site.physicalPath, reason: site.physicalPath ? "physicalPath fuera de las rutas permitidas" : "sin physicalPath" });
+        }
+      }
+      const siteStates = new Map(inventory.sites.map((site) => [site.name.toLowerCase(), site.state]));
+      for (const application of inventory.applications) {
+        const targetPath = normalizeIisPath(application.path);
+        const normalized = pathAllowed(application.physicalPath);
+        if (normalized) {
+          targets.push({
+            kind: "application",
+            siteName: application.siteName,
+            targetPath,
+            physicalPath: normalized,
+            state: siteStates.get(application.siteName.toLowerCase()) ?? null,
+            applicationPool: application.applicationPool,
+          });
+        } else {
+          excluded.push({ kind: "application", siteName: application.siteName, targetPath, physicalPath: application.physicalPath, reason: application.physicalPath ? "physicalPath fuera de las rutas permitidas" : "sin physicalPath" });
+        }
+      }
+      for (const virtualDirectory of inventory.virtualDirectories) {
+        const targetPath = normalizeIisPath(virtualDirectory.path);
+        const normalized = pathAllowed(virtualDirectory.physicalPath);
+        if (normalized) {
+          targets.push({
+            kind: "virtual_directory",
+            siteName: virtualDirectory.siteName,
+            targetPath,
+            physicalPath: normalized,
+            state: siteStates.get(virtualDirectory.siteName.toLowerCase()) ?? null,
+            applicationPool: virtualDirectory.applicationPool,
+          });
+        } else {
+          excluded.push({ kind: "virtual_directory", siteName: virtualDirectory.siteName, targetPath, physicalPath: virtualDirectory.physicalPath, reason: virtualDirectory.physicalPath ? "physicalPath fuera de las rutas permitidas" : "sin physicalPath" });
+        }
+      }
+      return { supported: true, serverId: server.id, targets, excluded };
+    });
+  }
+
+  async createIisWebPage(user: User, serverId: string, input: unknown) {
+    this.require(user, "servers:write");
+    const parsed = parseDiagnostic(iisWebPageCreateSchema, input ?? {}, "Los parámetros de la página web IIS no son válidos");
+    if (!isCompleteHtmlDocument(parsed.html)) throw new ValidationError("La página web debe ser un documento HTML completo");
+    const targetPath = normalizeIisPath(parsed.targetPath);
+    const target = await this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.publish_target", {
+      siteName: parsed.siteName,
+      targetPath,
+    }, async (connector, server, credentials) => {
+      if (server.os !== "windows" || typeof connector.getIisInventory !== "function") {
+        throw new ValidationError("IIS solo está disponible en servidores Windows con WinRM");
+      }
+      const inventory = await connector.getIisInventory(server, credentials);
+      if (!inventory.supported) throw new ValidationError("IIS no está instalado o no está disponible en el servidor");
+      const site = inventory.sites.find((item) => item.name.toLowerCase() === parsed.siteName.toLowerCase());
+      if (!site) throw new ValidationError("Sitio IIS no encontrado");
+      if (targetPath === "/") {
+        const physicalPath = site.physicalPath ? resolveAllowedRemotePath(server, site.physicalPath, true).path : null;
+        if (!physicalPath) throw new ValidationError("El sitio IIS no tiene ruta física");
+        return { kind: "site" as const, siteName: site.name, targetPath: "/", physicalPath, state: site.state, applicationPool: null };
+      }
+      const application = inventory.applications.find((item) => item.siteName.toLowerCase() === site.name.toLowerCase() && normalizeIisPath(item.path) === targetPath);
+      if (application) {
+        if (!application.physicalPath) throw new ValidationError("La aplicación IIS no tiene ruta física");
+        return {
+          kind: "application" as const,
+          siteName: site.name,
+          targetPath,
+          physicalPath: resolveAllowedRemotePath(server, application.physicalPath, true).path,
+          state: site.state,
+          applicationPool: application.applicationPool,
+        };
+      }
+      const virtualDirectory = inventory.virtualDirectories.find((item) => item.siteName.toLowerCase() === site.name.toLowerCase() && normalizeIisPath(item.path) === targetPath);
+      if (virtualDirectory) {
+        if (!virtualDirectory.physicalPath) throw new ValidationError("El directorio virtual IIS no tiene ruta física");
+        return {
+          kind: "virtual_directory" as const,
+          siteName: site.name,
+          targetPath,
+          physicalPath: resolveAllowedRemotePath(server, virtualDirectory.physicalPath, true).path,
+          state: site.state,
+          applicationPool: virtualDirectory.applicationPool,
+        };
+      }
+      throw new ValidationError("Aplicación o directorio virtual IIS no encontrado");
+    });
+    const auditDetails: Record<string, string | number | boolean | null> = {
+      siteName: target.siteName,
+      targetPath: target.targetPath,
+      kind: target.kind,
+      fileName: parsed.fileName,
+    };
+    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:write"), "files.web_page_iis", auditDetails, async (connector, server, credentials) => {
+      const directory = resolveAllowedRemotePath(server, joinWindowsSubfolder(target.physicalPath, parsed.subfolder), true);
+      const joined = `${directory.path}${directory.path.endsWith("\\") ? "" : "\\"}${parsed.fileName}`;
+      const filePath = resolveAllowedRemotePath(server, joined, false);
+      const sameDirectory = directory.path.toLowerCase() === directory.root.toLowerCase();
+      if (!sameDirectory) {
+        if (typeof connector.createFolder !== "function") throw new ConnectorError("La creación de carpetas no está disponible");
+        await connector.createFolder(server, credentials, { root: filePath.root, path: directory.path });
+      }
+      if (typeof connector.writeTextFile !== "function") throw new ConnectorError("La publicación de páginas web no está disponible");
+      await connector.writeTextFile(server, credentials, {
+        root: filePath.root,
+        path: filePath.path,
+        content: parsed.html,
+        overwrite: parsed.overwrite ?? true,
+      });
+      const bytesWritten = Buffer.byteLength(parsed.html, "utf8");
+      auditDetails.directory = directory.path.slice(0, 500);
+      auditDetails.bytes = bytesWritten;
+      return {
+        serverId: server.id,
+        kind: target.kind,
+        siteName: target.siteName,
+        targetPath: target.targetPath,
+        siteState: target.state,
+        applicationPool: target.applicationPool,
+        root: filePath.root,
+        physicalPath: target.physicalPath,
+        directory: directory.path,
+        fileName: parsed.fileName,
+        path: filePath.path,
+        bytesWritten,
+        deployed: true,
+      };
     });
   }
 

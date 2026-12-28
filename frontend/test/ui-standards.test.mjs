@@ -130,7 +130,11 @@ test("el detalle de servidor permite publicar una página web en una carpeta per
   const publisher = readFileSync(join(sourceRoot, "organisms", "WebPagePublisher.tsx"), "utf8");
   assert.match(details, /<WebPagePublisher/);
   assert.match(publisher, /\/api\/servers\/\$\{server\.id\}\/web-roots/);
-  assert.match(publisher, /\/api\/servers\/\$\{server\.id\}\/web-pages/);
+  assert.match(publisher, /"iis-web-pages"/);
+  assert.match(publisher, /"web-pages"/);
+  assert.match(publisher, /\/api\/servers\/\$\{server\.id\}\/iis-publish-targets/);
+  assert.match(publisher, /\/api\/servers\/\$\{server\.id\}\/\$\{endpoint\}/);
+  assert.match(publisher, /Sitio \/ aplicación \/ directorio virtual IIS/);
   assert.match(publisher, /Carpeta permitida/);
   assert.match(publisher, /Subcarpeta/);
   assert.match(publisher, /Publicar página web/);

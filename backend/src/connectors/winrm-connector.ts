@@ -26,6 +26,7 @@ import type {
   IisResourceState,
   IisSiteInfo,
   IisSiteState,
+  IisVirtualDirectoryInfo,
   ListeningPort,
   LocalGroupMemberState,
   LocalUserEnabledState,
@@ -1370,7 +1371,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $webAdminModule = Get-Module -ListAvailable -Name WebAdministration -ErrorAction SilentlyContinue
     $w3svcService = Get-Service -Name W3SVC -ErrorAction SilentlyContinue
     if ($null -eq $webAdminModule -or $null -eq $w3svcService) {
-      return [pscustomobject]@{ supported = $false; sites = @(); appPools = @(); applications = @() }
+      return [pscustomobject]@{ supported = $false; sites = @(); appPools = @(); applications = @(); virtualDirectories = @() }
     }
     Import-Module WebAdministration -ErrorAction Stop
     $sites = @(Get-Website -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
@@ -1400,7 +1401,20 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         enabledProtocols = if ($_.enabledProtocols) { [string]$_.enabledProtocols } else { $null }
       }
     })
-    [pscustomobject]@{ supported = $true; sites = @($sites); appPools = @($pools); applications = @($applications) }
+    $virtualDirectories = @()
+    foreach ($siteInfo in $sites) {
+      try {
+        $virtualDirectories += @(Get-WebVirtualDirectory -Site $siteInfo.name -ErrorAction SilentlyContinue | Select-Object -First 100 | ForEach-Object {
+          [pscustomobject]@{
+            siteName = [string]$siteInfo.name
+            path = if ($_.Path) { [string]$_.Path } else { $null }
+            physicalPath = if ($_.PhysicalPath) { [string]$_.PhysicalPath } else { $null }
+            applicationPool = if ($_.applicationPool) { [string]$_.applicationPool } else { $null }
+          }
+        })
+      } catch {}
+    }
+    [pscustomobject]@{ supported = $true; sites = @($sites); appPools = @($pools); applications = @($applications); virtualDirectories = @($virtualDirectories) }
   } elseif ($mode -eq 'recycleIisAppPool') {
     Import-Module WebAdministration -ErrorAction Stop
     $appPoolName = [string]$req.appPoolName
@@ -3146,6 +3160,7 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     const sitesRaw = Array.isArray(raw.sites) ? raw.sites : [];
     const poolsRaw = Array.isArray(raw.appPools) ? raw.appPools : [];
     const applicationsRaw = Array.isArray(raw.applications) ? raw.applications : [];
+    const virtualDirectoriesRaw = Array.isArray(raw.virtualDirectories) ? raw.virtualDirectories : [];
     const optionalText = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : String(value);
     const sites: IisSiteInfo[] = sitesRaw.slice(0, 100).map((item) => {
       const site = asObject<Record<string, unknown>>(item, {});
@@ -3187,7 +3202,16 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
         enabledProtocols: optionalText(application.enabledProtocols),
       };
     }).filter((application) => application.siteName.length > 0 && application.path.length > 0);
-    return { supported: raw.supported !== false, sites, appPools, applications };
+    const virtualDirectories: IisVirtualDirectoryInfo[] = virtualDirectoriesRaw.slice(0, 200).map((item) => {
+      const virtualDirectory = asObject<Record<string, unknown>>(item, {});
+      return {
+        siteName: String(virtualDirectory.siteName ?? ""),
+        path: String(virtualDirectory.path ?? ""),
+        physicalPath: optionalText(virtualDirectory.physicalPath),
+        applicationPool: optionalText(virtualDirectory.applicationPool),
+      };
+    }).filter((virtualDirectory) => virtualDirectory.siteName.length > 0 && virtualDirectory.path.length > 0);
+    return { supported: raw.supported !== false, sites, appPools, applications, virtualDirectories };
   }
 
   async getWindowsFeatures(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory> {

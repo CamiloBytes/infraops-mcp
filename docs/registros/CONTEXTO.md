@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: publicación de páginas web en sitios, aplicaciones y directorios virtuales IIS (bloque 2AZ)
+
+### Objetivo
+
+Ampliar la publicación web en Windows para cubrir las formas conocidas de IIS —sitio raíz, aplicación y directorio virtual— además de la publicación por carpeta permitida, validando siempre que el `physicalPath` del destino esté dentro de `fileRoots`.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `IisVirtualDirectoryInfo` y `virtualDirectories` en `IisInventory`.
+- `backend/src/connectors/winrm-connector.ts`: `iisInventory` consulta `Get-WebVirtualDirectory` por sitio (máximo 100 por sitio, 200 en total) y normaliza `siteName`, `path`, `physicalPath` y `applicationPool`.
+- `backend/src/validation/inputs.ts`: `iisSiteNameSchema`, `iisTargetPathSchema`, `webPageSubfolderSchema` (sin `.`, `..` ni caracteres de control) e `iisWebPageCreateFields`/`iisWebPageCreateSchema`.
+- `backend/src/services/infrastructure-service.ts`: `listIisPublishTargets` devuelve destinos IIS (`site`, `application`, `virtual_directory`) cuyo `physicalPath` está dentro de `fileRoots`, con estado del sitio y pool, y `excluded` con el motivo; `createIisWebPage` valida HTML completo, resuelve sitio/aplicación/directorio virtual, rechaza destinos fuera de las rutas permitidas, crea la subcarpeta con `createFolder` y escribe con `writeTextFile` audando `files.web_page_iis`, `iis.publish_target` e `iis.publish_targets`.
+- `backend/src/capabilities/registry.ts`: nuevas herramientas MCP `servers.iis_publish_targets` (`servers:inventory:read`) y `servers.create_iis_web_page` (`servers:write`).
+- `backend/src/controllers/settings-controller.ts`: `GET /api/servers/:serverId/iis-publish-targets` y `POST /api/servers/:serverId/iis-web-pages`.
+- Frontend: `frontend/src/organisms/WebPagePublisher.tsx` añade modo **Sitio / aplicación / directorio virtual IIS** cuando el servidor Windows expone IIS, con selector de destino, aviso si el sitio no está iniciado, estado de destinos excluidos y vista previa de la ruta física destino; conserva el modo **Carpeta permitida**.
+- Pruebas: `backend/test/iis-publish.test.mjs` (destinos permitidos/excluidos, publicación en sitio/aplicación/directorio virtual, permisos, validaciones, auditoría sin contenido y normalización WinRM de directorios virtuales), `backend/test/capabilities.test.mjs` y `frontend/test/ui-standards.test.mjs`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 155 pruebas totales, 150 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Plantilla PowerShell de WinRM revalidada con `System.Management.Automation.Language.Parser` (0 errores).
+- Sin secretos registrados.
+- Pendiente de validar en vivo en un Windows con IIS instalado: listar destinos, publicar en sitio/aplicación/directorio virtual y confirmar que el sitio sirve la página; no se ejecutaron mutaciones reales.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: publicación de páginas web en rutas permitidas (bloque 2AY)
 
 ### Objetivo

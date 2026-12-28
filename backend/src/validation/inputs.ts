@@ -130,6 +130,21 @@ export const webPageCreateSchema = z.object({
   html: webPageHtmlSchema,
   overwrite: z.boolean().optional(),
 }).strict();
+export const webPageSubfolderSchema = z.string().trim().max(500, "La subcarpeta no puede superar 500 caracteres.")
+  .refine((value) => value.length === 0 || (!/[\u0000-\u001f\u007f]/.test(value) && !value.split(/[\\/]+/).some((segment) => segment === "." || segment === "..")), "La subcarpeta no es válida");
+export const iisSiteNameSchema = z.string().trim().min(1, "El sitio IIS es obligatorio.").max(200, "El nombre del sitio IIS no puede superar 200 caracteres.")
+  .refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "El nombre del sitio IIS contiene caracteres no permitidos.");
+export const iisTargetPathSchema = z.string().trim().min(1, "La ruta IIS es obligatoria.").max(500, "La ruta IIS no puede superar 500 caracteres.")
+  .refine((value) => value.startsWith("/") && !value.includes("\\") && !/[\u0000-\u001f\u007f]/.test(value) && !value.split("/").some((segment) => segment === "." || segment === ".."), "La ruta IIS debe comenzar por / y no contener .. ni caracteres no permitidos.");
+export const iisWebPageCreateFields = {
+  siteName: iisSiteNameSchema,
+  targetPath: iisTargetPathSchema.default("/"),
+  subfolder: webPageSubfolderSchema.optional(),
+  fileName: webPageFileNameSchema.default("index.html"),
+  html: webPageHtmlSchema,
+  overwrite: z.boolean().optional(),
+};
+export const iisWebPageCreateSchema = z.object(iisWebPageCreateFields).strict();
 export const fileDestinationSchema = z.string().min(1, "La ruta de destino es obligatoria").max(4096, "La ruta de destino es demasiado larga");
 export const fileChangeSchema = z.object({
   path: pathInputSchema,

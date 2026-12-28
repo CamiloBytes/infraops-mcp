@@ -469,6 +469,13 @@ export interface IisApplicationInfo {
   enabledProtocols: string | null;
 }
 
+export interface IisVirtualDirectoryInfo {
+  siteName: string;
+  path: string;
+  physicalPath: string | null;
+  applicationPool: string | null;
+}
+
 export interface IisAppPoolInfo {
   name: string;
   state: string;
@@ -480,6 +487,7 @@ export interface IisInventory {
   sites: IisSiteInfo[];
   appPools: IisAppPoolInfo[];
   applications: IisApplicationInfo[];
+  virtualDirectories: IisVirtualDirectoryInfo[];
 }
 
 export interface WindowsOsDetails {

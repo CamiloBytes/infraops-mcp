@@ -5,7 +5,7 @@ import type { AuthenticationService, InfrastructureService } from "../services/i
 import { AccessError, MissingEntityError, ValidationError, getRolePermissionOverrides, setRolePermissionOverrides } from "../services/index.js";
 import { requireAuthentication, requirePermission, rateLimit } from "../middleware/index.js";
 import type { InfrastructureRepository } from "../interfaces/index.js";
-import { localUserCreateSchema, webPageCreateSchema } from "../validation/inputs.js";
+import { iisWebPageCreateSchema, localUserCreateSchema, webPageCreateSchema } from "../validation/inputs.js";
 import {
   loadRuntimeConfig,
   storeCertificate,
@@ -176,6 +176,25 @@ export function registerSettingsController(
       const serverId = serverIdSchema.parse(request.params.serverId);
       const input = webPageCreateSchema.parse(request.body);
       response.status(201).json({ page: await infrastructure.createWebPage(request.user!, serverId, input) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.get("/api/servers/:serverId/iis-publish-targets", requireAuth, requirePermission("servers:inventory:read"), async (request, response, next) => {
+    try {
+      const serverId = serverIdSchema.parse(request.params.serverId);
+      response.json({ iisTargets: await infrastructure.listIisPublishTargets(request.user!, serverId) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/servers/:serverId/iis-web-pages", requireAuth, requirePermission("servers:write"), rateLimit(30, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const serverId = serverIdSchema.parse(request.params.serverId);
+      const input = iisWebPageCreateSchema.parse(request.body);
+      response.status(201).json({ page: await infrastructure.createIisWebPage(request.user!, serverId, input) });
     } catch (error) {
       if (!response.headersSent) next(error);
     }
