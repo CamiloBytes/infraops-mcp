@@ -5,7 +5,7 @@ import type { AuthenticationService, InfrastructureService } from "../services/i
 import { AccessError, MissingEntityError, ValidationError, getRolePermissionOverrides, setRolePermissionOverrides } from "../services/index.js";
 import { requireAuthentication, requirePermission, rateLimit } from "../middleware/index.js";
 import type { InfrastructureRepository } from "../interfaces/index.js";
-import { localUserCreateSchema } from "../validation/inputs.js";
+import { localUserCreateSchema, webPageCreateSchema } from "../validation/inputs.js";
 import {
   loadRuntimeConfig,
   storeCertificate,
@@ -156,6 +156,26 @@ export function registerSettingsController(
       const serverId = serverIdSchema.parse(request.params.serverId);
       const server = await infrastructure.updateServerFileRoots(request.user!, serverId, input.fileRoots);
       response.json({ server });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  // --- Publicación de páginas web en rutas permitidas ---
+  router.get("/api/servers/:serverId/web-roots", requireAuth, requirePermission("servers:files:read"), async (request, response, next) => {
+    try {
+      const serverId = serverIdSchema.parse(request.params.serverId);
+      response.json({ webRoots: await infrastructure.listWebRoots(request.user!, serverId) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/servers/:serverId/web-pages", requireAuth, requirePermission("servers:write"), rateLimit(30, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const serverId = serverIdSchema.parse(request.params.serverId);
+      const input = webPageCreateSchema.parse(request.body);
+      response.status(201).json({ page: await infrastructure.createWebPage(request.user!, serverId, input) });
     } catch (error) {
       if (!response.headersSent) next(error);
     }

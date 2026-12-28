@@ -107,6 +107,7 @@ import {
   searchLogsSchema,
   serviceActionSchema,
   serviceNameSchema,
+  webPageCreateSchema,
   windowsEventExportSchema,
   rebootVerificationSchema,
   approvedPowerShellRunSchema,
@@ -405,6 +406,10 @@ function encodeUtf8(content: string): Buffer {
   return buffer;
 }
 
+function isCompleteHtmlDocument(content: string): boolean {
+  return /<!doctype\s+html/i.test(content) && /<html(?:\s|>)/i.test(content) && /<\/html\s*>/i.test(content);
+}
+
 function normalizeFileRoots(value: unknown, os: "linux" | "windows"): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 20) throw new ValidationError("La lista de raíces permitidas no es válida");
@@ -676,6 +681,23 @@ export class InfrastructureService {
     this.require(user, "servers:write");
     const servers = await this.repository.listServers({ allowedServerIds: user.allowedServerIds });
     return servers.map(fileRootServerSettings);
+  }
+
+  async listWebRoots(user: User, serverId: string) {
+    this.require(user, "servers:files:read");
+    const server = await this.authorizedServer(user, serverId, "servers:files:read");
+    const configured = server.fileRoots ?? [];
+    return {
+      serverId: server.id,
+      name: server.name,
+      os: server.os,
+      connector: server.connector,
+      separator: server.os === "windows" ? "\\" : "/",
+      configuredRoots: configured,
+      roots: effectiveFileRoots(server),
+      defaultRoots: DEFAULT_FILE_ROOTS[server.os],
+      usesDefaults: configured.length === 0,
+    };
   }
 
   async updateServerFileRoots(user: User, id: string, fileRoots: unknown): Promise<FileRootServerSettings> {
@@ -1988,6 +2010,53 @@ export class InfrastructureService {
           if (!Number.isNaN(bootTime) && !Number.isNaN(sinceTime)) rebooted = bootTime > sinceTime;
         }
         return { supported: details.supported, rebooted, lastBootAt, since, checkedAt };
+      },
+    );
+  }
+
+  async createWebPage(user: User, serverId: string, input: unknown) {
+    this.require(user, "servers:write");
+    const auditDetails: Record<string, string | number | boolean | null> = {};
+    return this.connectorInvocation.invoke(
+      user,
+      serverId,
+      filesInvocationPolicy("servers:write"),
+      "files.web_page",
+      auditDetails,
+      async (connector, server, credentials) => {
+        const parsed = parseDiagnostic(webPageCreateSchema, input ?? {}, "Los parámetros de la página web no son válidos");
+        if (!isCompleteHtmlDocument(parsed.html)) throw new ValidationError("La página web debe ser un documento HTML completo");
+        const directory = resolveAllowedRemotePath(server, parsed.directory, true);
+        const separator = server.os === "windows" ? "\\" : "/";
+        const joined = `${directory.path}${directory.path.endsWith(separator) ? "" : separator}${parsed.fileName}`;
+        const target = resolveAllowedRemotePath(server, joined, false);
+        const sameDirectory = server.os === "windows"
+          ? directory.path.toLowerCase() === directory.root.toLowerCase()
+          : directory.path === directory.root;
+        if (!sameDirectory) {
+          if (typeof connector.createFolder !== "function") throw new ConnectorError("La creación de carpetas no está disponible");
+          await connector.createFolder(server, credentials, { root: target.root, path: directory.path });
+        }
+        if (typeof connector.writeTextFile !== "function") throw new ConnectorError("La publicación de páginas web no está disponible");
+        await connector.writeTextFile(server, credentials, {
+          root: target.root,
+          path: target.path,
+          content: parsed.html,
+          overwrite: parsed.overwrite ?? true,
+        });
+        const bytesWritten = Buffer.byteLength(parsed.html, "utf8");
+        auditDetails.directory = directory.path.slice(0, 500);
+        auditDetails.fileName = parsed.fileName;
+        auditDetails.bytes = bytesWritten;
+        return {
+          serverId: server.id,
+          root: target.root,
+          directory: directory.path,
+          fileName: parsed.fileName,
+          path: target.path,
+          bytesWritten,
+          deployed: true,
+        };
       },
     );
   }

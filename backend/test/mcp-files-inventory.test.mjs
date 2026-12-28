@@ -490,3 +490,59 @@ test("auditoría: búsqueda con filtros y resumen según permisos", async () => 
   assert.equal(noServers.servers, null);
   assert.equal(noServers.counts.servers, null);
 });
+
+test("páginas web: rutas permitidas y publicación cross-platform dentro de raíces", async () => {
+  const linuxRoots = await service.listWebRoots(operator, linuxId);
+  assert.deepEqual(linuxRoots.roots, ["/srv/demo"]);
+  assert.equal(linuxRoots.separator, "/");
+  assert.equal(linuxRoots.usesDefaults, false);
+  const windowsRoots = await service.listWebRoots(requester, windowsId);
+  assert.deepEqual(windowsRoots.roots, ["C:\\Shares"]);
+  assert.equal(windowsRoots.separator, "\\");
+  const defaultRoots = await service.listWebRoots(operator, defaultRootsId);
+  assert.ok(defaultRoots.roots.includes("/var/www"));
+  assert.equal(defaultRoots.usesDefaults, true);
+  await assert.rejects(service.listWebRoots(reader, linuxId), AccessError);
+
+  const html = "<!doctype html><html><body>hola página</body></html>";
+  await assert.rejects(service.createWebPage(operator, linuxId, { directory: "/srv/demo/sitio", html }), AccessError);
+
+  const beforeLinux = calls.length;
+  const linuxPage = await service.createWebPage(requester, linuxId, { directory: "/srv/demo/sitio", html });
+  assert.equal(linuxPage.root, "/srv/demo");
+  assert.equal(linuxPage.directory, "/srv/demo/sitio");
+  assert.equal(linuxPage.fileName, "index.html");
+  assert.equal(linuxPage.path, "/srv/demo/sitio/index.html");
+  assert.equal(linuxPage.bytesWritten, Buffer.byteLength(html, "utf8"));
+  assert.equal(linuxPage.deployed, true);
+  assert.deepEqual(calls.slice(beforeLinux), [
+    ["ssh", "createFolder", { root: "/srv/demo", path: "/srv/demo/sitio" }],
+    ["ssh", "writeTextFile", { root: "/srv/demo", path: "/srv/demo/sitio/index.html", content: html, overwrite: true }],
+  ]);
+
+  const beforeWindows = calls.length;
+  const windowsPage = await service.createWebPage(requester, windowsId, {
+    directory: "C:\\Shares\\sitio",
+    fileName: "pagina.html",
+    html,
+    overwrite: false,
+  });
+  assert.equal(windowsPage.root, "C:\\Shares");
+  assert.equal(windowsPage.path, "C:\\Shares\\sitio\\pagina.html");
+  assert.deepEqual(calls.slice(beforeWindows), [
+    ["winrm", "createFolder", { root: "C:\\Shares", path: "C:\\Shares\\sitio" }],
+    ["winrm", "writeTextFile", { root: "C:\\Shares", path: "C:\\Shares\\sitio\\pagina.html", content: html, overwrite: false }],
+  ]);
+
+  const beforeRoot = calls.length;
+  const rootPage = await service.createWebPage(requester, linuxId, { directory: "/srv/demo", html });
+  assert.equal(rootPage.path, "/srv/demo/index.html");
+  assert.deepEqual(calls.slice(beforeRoot).map((call) => call[1]), ["writeTextFile"]);
+
+  await assert.rejects(service.createWebPage(requester, linuxId, { directory: "/etc", html }), ValidationError);
+  await assert.rejects(service.createWebPage(requester, linuxId, { directory: "/srv/demo", fileName: "../x.html", html }), ValidationError);
+  await assert.rejects(service.createWebPage(requester, linuxId, { directory: "/srv/demo", fileName: "script.js", html }), ValidationError);
+  await assert.rejects(service.createWebPage(requester, linuxId, { directory: "/srv/demo", html: "<h1>incompleto</h1>" }), ValidationError);
+  assert.ok(audit.some((event) => event.eventType === "server.files.operation" && event.details.operation === "files.web_page" && event.details.directory === "/srv/demo/sitio"));
+  assert.doesNotMatch(JSON.stringify(audit.filter((event) => event.details?.operation === "files.web_page")), /hola página/);
+});

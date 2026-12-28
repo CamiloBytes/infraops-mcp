@@ -10,7 +10,7 @@ const { auditExportQuerySchema, operationRequestSchema, operationWindowInputSche
 const expectedNames = [
   "cloud.instances", "cloud.refresh", "cloud.request_action", "cloud.actions",
   "servers.list", "servers.health", "services.list",
-  "servers.list_files", "servers.download_file", "servers.write_file", "servers.deploy", "servers.run_command",
+  "servers.list_files", "servers.download_file", "servers.web_roots", "servers.create_web_page", "servers.write_file", "servers.deploy", "servers.run_command",
   "services.request_action", "actions.list",
   "servers.system_info", "servers.listening_ports", "servers.find_port", "servers.list_processes",
   "servers.disk_usage", "servers.tail_log", "servers.search_logs", "servers.log_sources",

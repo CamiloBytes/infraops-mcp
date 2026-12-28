@@ -120,6 +120,16 @@ export const aclEntrySchema = z.object({
 }).strict();
 export const fileContentSchema = z.string().max(32000, "El contenido no puede superar 32000 caracteres")
   .refine((value) => !value.includes("\u0000"), "El contenido no puede incluir caracteres nulos");
+export const webPageFileNameSchema = z.string().trim().min(1, "El nombre del archivo es obligatorio.").max(128, "El nombre del archivo no puede superar 128 caracteres.")
+  .regex(/^(?!\.)[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(?:html?|htm)$/i, "El archivo debe ser .html o .htm y no puede contener rutas.");
+export const webPageHtmlSchema = z.string().min(1, "El contenido HTML es obligatorio.").max(32000, "El contenido HTML no puede superar 32000 caracteres.")
+  .refine((value) => !value.includes("\u0000"), "El contenido HTML no puede incluir caracteres nulos");
+export const webPageCreateSchema = z.object({
+  directory: pathInputSchema,
+  fileName: webPageFileNameSchema.default("index.html"),
+  html: webPageHtmlSchema,
+  overwrite: z.boolean().optional(),
+}).strict();
 export const fileDestinationSchema = z.string().min(1, "La ruta de destino es obligatoria").max(4096, "La ruta de destino es demasiado larga");
 export const fileChangeSchema = z.object({
   path: pathInputSchema,

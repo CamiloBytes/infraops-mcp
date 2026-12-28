@@ -8,4 +8,5 @@ export { FileRootCard } from "./FileRootCard";
 export { ServerFormModal } from "./ServerFormModal";
 export { ServerOperations } from "./ServerOperations";
 export { ServerOperationsHistory } from "./ServerHistory";
+export { WebPagePublisher } from "./WebPagePublisher";
 export { CreateLocalUserForm, RoleGuide, UserPolicyRow } from "./UserPolicyTable";

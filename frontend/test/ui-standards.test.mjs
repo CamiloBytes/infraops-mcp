@@ -125,6 +125,17 @@ test("el detalle de servidor muestra historial de cambios con evidencia", () => 
   assert.match(history, /operationAuditRef/);
 });
 
+test("el detalle de servidor permite publicar una página web en una carpeta permitida", () => {
+  const details = readFileSync(join(sourceRoot, "pages", "ServerDetailsPage.tsx"), "utf8");
+  const publisher = readFileSync(join(sourceRoot, "organisms", "WebPagePublisher.tsx"), "utf8");
+  assert.match(details, /<WebPagePublisher/);
+  assert.match(publisher, /\/api\/servers\/\$\{server\.id\}\/web-roots/);
+  assert.match(publisher, /\/api\/servers\/\$\{server\.id\}\/web-pages/);
+  assert.match(publisher, /Carpeta permitida/);
+  assert.match(publisher, /Subcarpeta/);
+  assert.match(publisher, /Publicar página web/);
+});
+
 test("usuarios y roles permite crear usuarios locales para probar aprobaciones", () => {
   const dashboard = readFileSync(join(sourceRoot, "pages", "DashboardPages.tsx"), "utf8");
   const table = readFileSync(join(sourceRoot, "organisms", "UserPolicyTable.tsx"), "utf8");

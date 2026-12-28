@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import type { PublicServer, PublicUser, ServiceAction } from "@infraops/contracts";
 import { useServerDetails } from "../hooks";
 import { PageHeading, RequestError, ServiceRow } from "../molecules";
-import { ServerOperations, ServerOperationsHistory } from "../organisms";
+import { ServerOperations, ServerOperationsHistory, WebPagePublisher } from "../organisms";
 import { Button, Panel } from "../atoms";
 import { can } from "../permissions";
 import { serverLocationLabels } from "../format";
@@ -57,6 +57,7 @@ export function ServerDetailsPage({ server, user, onExpired, onEdit, onDelete, o
       </>}
     </Panel>}
     <ServerOperations server={server} user={user} onExpired={onExpired} />
+    <WebPagePublisher server={server} user={user} onExpired={onExpired} />
     <ServerOperationsHistory serverId={server.id} onExpired={onExpired} />
     {can(user, "servers:write") && <div className="mt-5 flex justify-end gap-2.5 border-t border-line pt-5">
       <Button onClick={onEdit}>Editar servidor</Button>

@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: publicación de páginas web en rutas permitidas (bloque 2AY)
+
+### Objetivo
+
+Permitir que el modelo o el usuario publique una página web HTML en Windows o Linux eligiendo la carpeta destino dentro de las rutas permitidas (`fileRoots`) del servidor, eliminando la dependencia de la ruta fija `/var/www/infraops-demo` y cubriendo Windows/WinRM.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/validation/inputs.ts`: `webPageFileNameSchema` (solo `.html`/`.htm` seguro sin rutas), `webPageHtmlSchema` (documento obligatorio, máximo 32000 caracteres, sin nulos) y `webPageCreateSchema` (`directory`, `fileName` con default `index.html`, `html`, `overwrite`).
+- `backend/src/services/infrastructure-service.ts`: `listWebRoots` devuelve raíces efectivas, configuradas, predeterminadas y separador del SO; `createWebPage` valida que el documento HTML sea completo, resuelve la carpeta y el archivo contra `fileRoots` (rechaza `..`, rutas relativas y fuera de raíz), crea la carpeta destino dentro de la raíz si no existe y escribe el HTML por la capability `files` (SSH o WinRM), con auditoría `server.files.operation` (`files.web_page`) sin guardar contenido.
+- `backend/src/capabilities/registry.ts`: nuevas herramientas MCP `servers.web_roots` (`servers:files:read`) y `servers.create_web_page` (`servers:write`); `servers.deploy` y `servers.write_file` ahora reciben `directory`/`fileName` y usan la publicación cross-platform en vez de la ruta fija Linux; descripciones y límites actualizados.
+- `backend/src/controllers/settings-controller.ts`: `GET /api/servers/:serverId/web-roots` y `POST /api/servers/:serverId/web-pages`.
+- `backend/src/connectors/winrm-connector.ts`: `createFolder` es idempotente si la carpeta ya existe y rechaza si la ruta existente no es una carpeta.
+- Frontend: `frontend/src/organisms/WebPagePublisher.tsx` (nuevo) integrado en `ServerDetailsPage`: selector de carpeta permitida, subcarpeta, nombre de archivo, texto HTML, sobrescritura y ruta destino calculada; botón **Publicar página web**.
+- Pruebas: `backend/test/mcp-files-inventory.test.mjs` (rutas permitidas y publicación Linux/Windows, rechazo fuera de raíz/nombre inválido/HTML incompleto, auditoría sin contenido) y `frontend/test/ui-standards.test.mjs`; `backend/test/capabilities.test.mjs` actualizado.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 152 pruebas totales, 147 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Plantilla PowerShell de WinRM revalidada con `System.Management.Automation.Language.Parser` (0 errores).
+- Sin secretos registrados.
+- Pendiente de validar en vivo tras desplegar: publicación de una página en una subcarpeta nueva en Windows y Linux desde MCP y desde el panel; no se ejecutaron mutaciones reales.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: decodificación OEM de `netsh` en script proxy
 
 ### Objetivo
@@ -59,7 +85,7 @@ Validar por MCP el despliegue de `baa846e` (scripts PowerShell aprobados, operac
 - `servers.catalog_scripts`: 3 scripts versionados y firmados (`windows.service.dependencies`, `windows.network.proxy`, `windows.performance.snapshot`), hashes/firmas e integridad `a2e07824ddf6d185e7a4067dcddce77bee9f7a4dabad87c4f6e615af210bdbfe`; coincide con el build local.
 - `servers.run_catalog_script`: ejecutó los 3 scripts correctamente (`Spooler`: `Running`, `Auto`, requeridos `RPCSS`/`http`; proxy WinHTTP directo, WinINet deshabilitado; snapshot de rendimiento con procesos top y default `topProcesses=5` al omitirlo); `truncated=false`. Casos negativos rechazados: script inexistente, parámetro extra (`command`), inyección en `serviceName`, parámetro requerido faltante, `topProcesses=50` fuera de rango; servicio inexistente devolvió error genérico saneado.
 - `operations.preview`: dry-run de `windows.service.control` (Spooler) y `windows.rdp.set_enabled` (crítica, `requiredApprovals=2`), `windows.restore_point.create` (`before=absent`, `requested=present`, sin rollback) y `windows.volume.create` con disco inexistente rechazado; parámetros inválidos, operación inexistente y `breakGlass` no Root rechazados; `operations.list` antes/después idéntico (0 solicitudes creadas).
-- Observaciones: la salida de `windows.network.proxy` muestra texto de `netsh` con mojibake (“Configuraci¢n”); el JSON Schema de `windows.performance.snapshot` marca `topProcesses` como requerido aunque el script aplica default 5 al omitirlo. Tras desplegar `a87d4d1`, revalidación MCP: integridad `975b27bf…`, hash de proxy `fcb688b3…` y schema de performance ya sin `required` (corregido; default `topProcesses=5` funciona), pero `windows.network.proxy` sigue devolviendo `"Configuraci¢n actual del proxy WinHTTP:"`. Posible causa: `CultureInfo.CurrentCulture.TextInfo.OEMCodePage` resuelve 437 en cultura en-US mientras `netsh` emite OEM 850; conviene usar el OEMCP instalado (registro o `ProcessStartInfo.StandardOutputEncoding`) como en `time_sync`. Prueba `windows-coverage.test.mjs` local: 4/4 aprobadas.
+- Observaciones: la salida de `windows.network.proxy` muestra texto de `netsh` con mojibake (“Configuraci¢n”); el JSON Schema de `windows.performance.snapshot` marca `topProcesses` como requerido aunque el script aplica default 5 al omitirlo. Tras desplegar `a87d4d1`, revalidación MCP: schema de performance corregido (sin `required`; default `topProcesses=5` funciona), pero `windows.network.proxy` seguía con mojibake. Tras desplegar `2cd9fe9` (decodificación con OEMCP instalado), revalidación MCP final: integridad `a8a73650…878789`, hash de proxy `2936b6e0…5cca23`, salida `"Configuración actual del proxy WinHTTP:\r\n    Acceso directo (sin servidor proxy)."` sin mojibake; `truncated=false`. Prueba `windows-coverage.test.mjs` local: 4/4 aprobadas.
 - Pruebas unitarias dirigidas: 39 aprobadas, 0 fallidas.
 - No validado en vivo: panel de vista previa e historial por servidor; el token actual no tiene `audit:read`. `windows.volume.create` y `windows.restore_point.create` no se ejecutaron (solo preview).
 

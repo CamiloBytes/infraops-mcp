@@ -785,7 +785,13 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     $fullRoot = Assert-InAllowedRoot $req.root $req.root $true
     $fullPath = Assert-InAllowedRoot $req.root $req.path $false
     if (-not (Test-Path -LiteralPath $fullRoot -PathType Container)) { throw 'La raíz permitida no existe' }
-    New-Item -ItemType Directory -Path $fullPath -Force -ErrorAction Stop | Out-Null
+    if (Test-Path -LiteralPath $fullPath) {
+      $existing = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+      Assert-SafeItem $existing
+      if (-not $existing.PSIsContainer) { throw 'La ruta remota ya existe y no es una carpeta' }
+    } else {
+      New-Item -ItemType Directory -Path $fullPath -Force -ErrorAction Stop | Out-Null
+    }
     [pscustomobject]@{ path = $fullPath; summary = 'Carpeta creada' }
   } elseif ($mode -eq 'writeTextFile') {
     $fullPath = Assert-InAllowedRoot $req.root $req.path $false

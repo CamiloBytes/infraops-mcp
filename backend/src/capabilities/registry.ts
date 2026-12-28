@@ -29,12 +29,13 @@ import {
   serviceNameSchema,
   shareNameSchema,
   uuidSchema,
+  webPageFileNameSchema,
+  webPageHtmlSchema,
   windowsEventExportFields,
 } from "../validation/inputs.js";
 import { defineCapability, type RegisteredCapability } from "./contract.js";
 
 const fileNameSchema = z.string().min(1).max(128);
-const fileContentSchema = z.string().max(1024 * 1024);
 
 export const capabilities: readonly RegisteredCapability[] = [
   defineCapability({
@@ -115,22 +116,72 @@ export const capabilities: readonly RegisteredCapability[] = [
     },
   }),
   defineCapability({
-    name: "servers.write_file",
-    description: "Escribe UTF-8 de forma atómica únicamente en index.html dentro de /var/www/infraops-demo. Máximo 1 MiB.",
+    name: "servers.web_roots",
+    description: "Lista las carpetas permitidas (fileRoots efectivas) de un servidor Windows o Linux para elegir dónde publicar páginas web.",
+    permission: "servers:files:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudieron consultar las carpetas permitidas",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.listWebRoots(user, serverId),
+  }),
+  defineCapability({
+    name: "servers.create_web_page",
+    description: "Publica una página web HTML completa en una carpeta dentro de las rutas permitidas del servidor (Windows/WinRM o Linux/SSH). La carpeta destino se crea si no existe; el nombre debe ser .html/.htm (index.html por defecto). Máximo 32000 caracteres; no ejecuta comandos.",
     permission: "servers:write",
-    inputSchema: { serverId: serverIdSchema, fileName: z.literal("index.html"), content: fileContentSchema },
-    errorMessage: "No se pudo escribir el archivo",
-    handler: async ({ serverId, fileName, content }, { user, infrastructure, requestId }) =>
-      infrastructure.writeServerFile(user, serverId, fileName, content, requestId),
+    inputSchema: {
+      serverId: serverIdSchema,
+      directory: pathInputSchema,
+      fileName: webPageFileNameSchema.optional(),
+      html: webPageHtmlSchema,
+      overwrite: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo publicar la página web",
+    handler: async ({ serverId, directory, fileName, html, overwrite }, { user, infrastructure }) =>
+      infrastructure.createWebPage(user, serverId, {
+        directory,
+        ...(fileName !== undefined ? { fileName } : {}),
+        html,
+        ...(overwrite !== undefined ? { overwrite } : {}),
+      }),
+  }),
+  defineCapability({
+    name: "servers.write_file",
+    description: "Publica una página HTML completa en una carpeta dentro de las rutas permitidas del servidor (Windows o Linux); conserva el parámetro content por compatibilidad. El nombre debe ser .html/.htm; la carpeta se crea si no existe. Máximo 32000 caracteres.",
+    permission: "servers:write",
+    inputSchema: {
+      serverId: serverIdSchema,
+      directory: pathInputSchema,
+      fileName: webPageFileNameSchema.optional(),
+      content: webPageHtmlSchema,
+      overwrite: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo escribir la página web",
+    handler: async ({ serverId, directory, fileName, content, overwrite }, { user, infrastructure }) =>
+      infrastructure.createWebPage(user, serverId, {
+        directory,
+        ...(fileName !== undefined ? { fileName } : {}),
+        html: content,
+        ...(overwrite !== undefined ? { overwrite } : {}),
+      }),
   }),
   defineCapability({
     name: "servers.deploy",
-    description: "Valida y publica un documento HTML revisado en index.html dentro de /var/www/infraops-demo; no ejecuta comandos en el servidor. nginx servirá el HTML al navegador. Máximo 1 MiB.",
+    description: "Valida y publica un documento HTML completo en directory dentro de las rutas permitidas del servidor (Windows/WinRM o Linux/SSH); crea la carpeta si no existe y no ejecuta comandos. Máximo 32000 caracteres.",
     permission: "servers:write",
-    inputSchema: { serverId: serverIdSchema, html: fileContentSchema },
-    errorMessage: "No se pudo publicar el documento",
-    handler: async ({ serverId, html }, { user, infrastructure, requestId }) =>
-      infrastructure.deployServerFile(user, serverId, html, requestId),
+    inputSchema: {
+      serverId: serverIdSchema,
+      directory: pathInputSchema,
+      fileName: webPageFileNameSchema.optional(),
+      html: webPageHtmlSchema,
+      overwrite: z.boolean().optional(),
+    },
+    errorMessage: "No se pudo publicar la página web",
+    handler: async ({ serverId, directory, fileName, html, overwrite }, { user, infrastructure }) =>
+      infrastructure.createWebPage(user, serverId, {
+        directory,
+        ...(fileName !== undefined ? { fileName } : {}),
+        html,
+        ...(overwrite !== undefined ? { overwrite } : {}),
+      }),
   }),
   defineCapability({
     name: "servers.run_command",
