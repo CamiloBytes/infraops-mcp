@@ -120,4 +120,23 @@ test("capabilities: invoke valida entrada y delega en el handler a través de la
   });
   assert.deepEqual(received, [[user, serverId, 3000]]);
   await assert.rejects(() => findPort.invoke({ serverId, port: 70000 }, { user, cloud: {}, infrastructure: {} }));
+
+  const operationRequest = getCapability("operations.request");
+  assert.ok(operationRequest);
+  const reader = { id: randomUUID(), role: "reader", permissionOverrides: {} };
+  await assert.rejects(
+    () => operationRequest.invoke({ operationId: "demo", serverId: randomUUID(), justification: "Motivo", ticket: "INC-1" }, { user: reader, cloud: {}, infrastructure: {} }),
+    /No tienes permiso/,
+  );
+  const gated = defineCapability({
+    name: "demo.gated",
+    description: "Capability con permiso declarado.",
+    permission: "actions:approve",
+    inputSchema: {},
+    errorMessage: "No se pudo ejecutar demo gated",
+    handler: async () => "ok",
+  });
+  const approver = { id: randomUUID(), role: "admin", permissionOverrides: {} };
+  assert.equal(await gated.invoke({}, { user: approver, cloud: {}, infrastructure: {} }), "ok");
+  await assert.rejects(() => gated.invoke({}, { user, cloud: {}, infrastructure: {} }), /No tienes permiso/);
 });

@@ -238,7 +238,8 @@ export const windowsFirewallOperations = [
       return { value: `${action}|${profile}`, target: `firewall:${ruleName}`, snapshot };
     },
     requestedValue(params, currentValue) {
-      const [currentAction, currentProfile] = String(currentValue ?? "").split("|");
+      if (currentValue === undefined) return "";
+      const [currentAction, currentProfile] = String(currentValue).split("|");
       const nextAction = params.action !== undefined ? String(params.action) : currentAction;
       const nextProfile = params.profile !== undefined ? String(params.profile) : currentProfile;
       return `${nextAction}|${nextProfile}`;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { attachOperationQueueStorage } from "./helpers/operation-queue-storage.mjs";
+import { createInMemoryOperationLedger } from "./helpers/operation-ledger.mjs";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -90,42 +91,6 @@ function createEngineHarness() {
       operations.set(id, operation);
       return structuredClone(operation);
     },
-    async decideOperation(id, actor, decision, options = {}) {
-      const operation = operations.get(id);
-      if (!operation || operation.status !== "pending" || operation.requestedBy === actor.id) return null;
-      if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
-      if (decision === "rejected") {
-        operation.approvedBy = actor.id;
-        operation.status = "rejected";
-        operation.finishedAt = new Date().toISOString();
-        operation.result = "Rechazada";
-        return structuredClone(operation);
-      }
-      if (operation.approverIds.includes(actor.id)) return null;
-      operation.approverIds = [...operation.approverIds, actor.id];
-      operation.approvalCount = operation.approverIds.length;
-      operation.approvedBy = actor.id;
-      if (operation.approvalCount >= operation.requiredApprovals) {
-        operation.status = "queued";
-        operation.attempts = 0;
-        operation.maxAttempts = options.maxAttempts ?? 1;
-        operation.availableAt = new Date().toISOString();
-        operation.lastError = null;
-        operation.lockedAt = null;
-        operation.workerId = null;
-      }
-      return structuredClone(operation);
-    },
-    async cancelOperation(id, actor, allowAnyRequester) {
-      const operation = operations.get(id);
-      if (!operation || !["pending", "queued"].includes(operation.status)) return null;
-      if (!allowAnyRequester && operation.requestedBy !== actor.id) return null;
-      if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
-      operation.status = "cancelled";
-      operation.result = "Cancelada";
-      operation.finishedAt = new Date().toISOString();
-      return structuredClone(operation);
-    },
     async addAudit(actorId, eventType, targetType, targetId, details) {
       audits.push({ actorId, eventType, targetType, targetId, details });
     },
@@ -135,6 +100,9 @@ function createEngineHarness() {
   let powerScheduledAt = null;
   const connector = {
     capabilities: ["windows.power", "inventory"],
+    async getWindowsDetails() {
+      return { supported: false, os: null, hardware: null, bios: null, licensing: [], physicalDisks: [] };
+    },
     async getScheduledPowerAction() {
       return { scheduled: powerAction !== null, action: powerAction, scheduledAt: powerScheduledAt };
     },
@@ -149,7 +117,7 @@ function createEngineHarness() {
       return { scheduled: false, action: null, scheduledAt: null };
     },
   };
-  const service = new InfrastructureService(repository, { winrm: connector, ssh: connector });
+  const service = new InfrastructureService(repository, { winrm: connector, ssh: connector }, createInMemoryOperationLedger(operations));
   return { requester, approver1, approver2, reader, server, operations, audits, repository, service, connector };
 }
 

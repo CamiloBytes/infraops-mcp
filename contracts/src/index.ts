@@ -95,6 +95,23 @@ export interface OperationParamsSchema {
   additionalProperties?: boolean;
 }
 
+export interface OperationPreview {
+  dryRun: true;
+  operationId: string;
+  version: number;
+  title: string;
+  risk: OperationCatalogEntry["risk"];
+  summary: string;
+  target: string;
+  before: unknown;
+  requested: unknown;
+  impact: { before: unknown; requested: unknown };
+  warnings: string[];
+  requiredApprovals: number;
+  supportsRollback: boolean;
+  maxOutputBytes: number;
+}
+
 export interface OperationCatalogEntry {
   id: string;
   version: number;
@@ -222,6 +239,97 @@ export interface ServiceInfo {
   memoryMb?: number | null;
 }
 
+export interface WebRootsInfo {
+  serverId: string;
+  name: string;
+  os: OsType;
+  connector: ConnectorType;
+  separator: "/" | "\\";
+  configuredRoots: string[];
+  roots: string[];
+  defaultRoots: string[];
+  usesDefaults: boolean;
+}
+
+export type IisPublishTargetKind = "site" | "application" | "virtual_directory";
+
+export interface IisPublishTarget {
+  kind: IisPublishTargetKind;
+  siteName: string;
+  targetPath: string;
+  physicalPath: string;
+  state: string | null;
+  applicationPool: string | null;
+}
+
+export interface IisPublishExcludedTarget {
+  kind: string;
+  siteName: string;
+  targetPath: string;
+  physicalPath: string | null;
+  reason: string;
+}
+
+export interface IisPublishTargetsInfo {
+  supported: boolean;
+  serverId: string;
+  targets: IisPublishTarget[];
+  excluded: IisPublishExcludedTarget[];
+}
+
+export interface WebPageResult {
+  serverId: string;
+  root: string;
+  directory: string;
+  fileName: string;
+  path: string;
+  bytesWritten: number;
+  deployed: true;
+  kind?: IisPublishTargetKind;
+  siteName?: string;
+  targetPath?: string;
+  siteState?: string | null;
+  applicationPool?: string | null;
+  physicalPath?: string;
+}
+
+export interface WebPageDestination {
+  directory: string;
+  path: string;
+  fileName: string;
+  subfolderError: string | null;
+}
+
+/**
+ * Calcula la carpeta y archivo destino de una página web a partir de la base
+ * permitida (raíz de fileRoots o physicalPath IIS). Compartido por backend y
+ * panel para que la vista previa use exactamente la misma unión de rutas.
+ */
+export function buildWebPageDestination(input: {
+  os: OsType;
+  basePath: string;
+  subfolder?: string;
+  fileName?: string;
+}): WebPageDestination {
+  const separator = input.os === "windows" ? "\\" : "/";
+  const rawSubfolder = (input.subfolder ?? "").trim();
+  const cleaned = rawSubfolder.replace(/^[\\/]+|[\\/]+$/g, "");
+  const segments = cleaned.split(/[\\/]+/).filter((segment) => segment.length > 0);
+  const invalid = /[\u0000-\u001f\u007f]/.test(rawSubfolder)
+    || segments.some((segment) => segment === "." || segment === "..");
+  const normalizedSubfolder = input.os === "windows" ? cleaned.replace(/\//g, "\\") : cleaned;
+  const base = input.basePath.replace(/[\\/]+$/, "");
+  const directory = cleaned ? `${base}${separator}${normalizedSubfolder}` : base;
+  const fileName = (input.fileName ?? "").trim() || "index.html";
+  const path = `${directory.replace(/[\\/]+$/, "")}${separator}${fileName}`;
+  return {
+    directory,
+    path,
+    fileName,
+    subfolderError: invalid ? "La subcarpeta no puede contener segmentos . ni .. ni caracteres no permitidos" : null,
+  };
+}
+
 export type PublicUser = Omit<User, "permissionOverrides"> & {
   permissionOverridesJson: string;
   rolePermissions?: Record<string, boolean>;
@@ -305,6 +413,40 @@ export function hasPermission(
   const fromRole = resolve(roleOverrides);
   if (fromRole !== undefined) return fromRole;
   return defaultPermissionFor(role, permission);
+}
+
+export type FileRootsParseResult = { ok: true; roots: string[] } | { ok: false; message: string };
+
+/** Normaliza y valida la allowlist de raíces permitidas; compartido por backend y panel. */
+export function parseFileRoots(value: unknown, os: OsType): FileRootsParseResult {
+  if (value === undefined) return { ok: true, roots: [] };
+  if (!Array.isArray(value) || value.length > 20) {
+    return { ok: false, message: os === "linux"
+      ? "La lista de raíces permitidas no es válida (máximo 20)."
+      : "La lista de raíces permitidas no es válida (máximo 20)." };
+  }
+  const roots: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.length < 2 || entry.length > 256 || /[\u0000-\u001f\u007f]/.test(entry)) {
+      return { ok: false, message: "Cada ruta permitida debe tener entre 2 y 256 caracteres y no incluir caracteres de control." };
+    }
+    if (os === "linux") {
+      if (!entry.startsWith("/") || entry.split("/").some((segment) => segment === "." || segment === "..")) {
+        return { ok: false, message: "Usa rutas absolutas de Linux que empiecen por / y no contengan . ni .." };
+      }
+      const normalized = entry.replace(/\/+$/, "");
+      if (!normalized) return { ok: false, message: "No se permite / como raíz permitida." };
+      roots.push(normalized);
+    } else {
+      if (!/^[A-Za-z]:[\\/]/.test(entry) || entry.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
+        return { ok: false, message: "Usa rutas absolutas de Windows como C:\\Carpeta y no incluyas . ni .." };
+      }
+      const normalized = entry.replace(/\//g, "\\").replace(/\\+$/, "");
+      if (!/^[A-Za-z]:\\.+$/.test(normalized)) return { ok: false, message: "No se permite la raíz de una unidad; indica una carpeta." };
+      roots.push(normalized);
+    }
+  }
+  return { ok: true, roots: [...new Set(roots)] };
 }
 
 export function safeReturnPath(value: unknown): string {

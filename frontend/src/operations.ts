@@ -306,14 +306,6 @@ export function buildOperationParams(
         if (field.required) return { ok: false, message: `Indica al menos un valor para ${field.label}.` };
         continue;
       }
-      const minItems = field.property.minItems;
-      const maxItems = field.property.maxItems;
-      if (minItems !== undefined && items.length < minItems) {
-        return { ok: false, message: `Indica al menos ${minItems} valores para ${field.label}.` };
-      }
-      if (maxItems !== undefined && items.length > maxItems) {
-        return { ok: false, message: `No puedes indicar más de ${maxItems} valores para ${field.label}.` };
-      }
       params[field.name] = items;
       continue;
     }
@@ -326,12 +318,6 @@ export function buildOperationParams(
       const numeric = Number(text);
       if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
         return { ok: false, message: `Indica un número entero para ${field.label}.` };
-      }
-      if (field.property.minimum !== undefined && numeric < field.property.minimum) {
-        return { ok: false, message: `${field.label} debe ser al menos ${field.property.minimum}.` };
-      }
-      if (field.property.maximum !== undefined && numeric > field.property.maximum) {
-        return { ok: false, message: `${field.label} no puede superar ${field.property.maximum}.` };
       }
       params[field.name] = numeric;
       continue;

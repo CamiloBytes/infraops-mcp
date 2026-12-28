@@ -186,9 +186,8 @@ test("operations frontend: formulario dinámico soporta listas como kbArticleIds
   assert.equal(empty.ok, false);
   assert.match(empty.message, /al menos un valor/);
 
-  const tooMany = buildOperationParams(baseOperation, { kbArticleIds: "KB1, KB2, KB3, KB4" });
-  assert.equal(tooMany.ok, false);
-  assert.match(tooMany.message, /más de 3/);
+  const delegated = buildOperationParams(baseOperation, { kbArticleIds: "KB1, KB2, KB3, KB4" });
+  assert.deepEqual(delegated, { ok: true, params: { kbArticleIds: ["KB1", "KB2", "KB3", "KB4"] } });
 });
 
 test("operations frontend: formulario dinámico conserva select, boolean, texto opcional y validaciones", () => {
@@ -252,12 +251,10 @@ test("operations frontend: formulario dinámico soporta campos numéricos con l�
   const notNumber = buildOperationParams(operation, { action: "restart", delaySeconds: "abc" });
   assert.equal(notNumber.ok, false);
   assert.match(notNumber.message, /número entero/);
-  const tooLow = buildOperationParams(operation, { action: "restart", delaySeconds: "5" });
-  assert.equal(tooLow.ok, false);
-  assert.match(tooLow.message, /al menos 30/);
-  const tooHigh = buildOperationParams(operation, { action: "restart", delaySeconds: "5000" });
-  assert.equal(tooHigh.ok, false);
-  assert.match(tooHigh.message, /no puede superar 3600/);
+  const deferredToBackendLow = buildOperationParams(operation, { action: "restart", delaySeconds: "5" });
+  assert.deepEqual(deferredToBackendLow, { ok: true, params: { action: "restart", delaySeconds: 5 } });
+  const deferredToBackendHigh = buildOperationParams(operation, { action: "restart", delaySeconds: "5000" });
+  assert.deepEqual(deferredToBackendHigh, { ok: true, params: { action: "restart", delaySeconds: 5000 } });
 });
 
 test("operations frontend: runConfirmedMutation unifica confirmar, mutar, avisar y refrescar", async () => {

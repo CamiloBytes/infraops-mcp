@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { OperationCatalogEntry, PublicServer, PublicUser } from "@infraops/contracts";
+import type { OperationCatalogEntry, OperationPreview, PublicServer, PublicUser } from "@infraops/contracts";
 import { ApiError, request } from "../api";
 import { Badge, Button, Field, Input, Panel, Select, TextArea } from "../atoms";
 import { buildOperationParams, formatOperationValue, initialOperationValues, operationFormFields, operationOptionLabel, operationRiskLabels } from "../operations";
@@ -37,23 +37,6 @@ function inputFor(
   }
   return <Input required={field.required} value={value} maxLength={field.property.maxLength} placeholder={field.placeholder}
     onChange={(event) => onChange(event.target.value)} />;
-}
-
-interface OperationPreview {
-  dryRun: true;
-  operationId: string;
-  version: number;
-  title: string;
-  risk: OperationCatalogEntry["risk"];
-  summary: string;
-  target: string;
-  before: unknown;
-  requested: unknown;
-  impact: { before: unknown; requested: unknown };
-  warnings: string[];
-  requiredApprovals: number;
-  supportsRollback: boolean;
-  maxOutputBytes: number;
 }
 
 export function ServerOperations({ server, user, onExpired }: { server: PublicServer; user: PublicUser; onExpired: () => void }) {

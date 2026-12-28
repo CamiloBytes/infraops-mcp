@@ -1,5 +1,42 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Arquitectura: módulos profundos, seams y ciclo de vida de la página web
+
+### Objetivo
+
+Resolver los hallazgos de la revisión de arquitectura (`architecture-review`): concentrar la publicación web, las rutas remotas, los cambios de archivos, el motor de operaciones, el script WinRM y las coerciones en módulos profundos con interfaces estables; eliminar sondeos `typeof`, validaciones duplicadas y fakes que reimplementan transiciones; y dejar documentado cómo se gestiona el ciclo de vida de una página web.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- **Publicación web y rutas:** `backend/src/services/web-publishing.ts` (nuevo: `listRoots`, `listIisTargets`, `publishPath`, `publishIis`), `backend/src/services/remote-paths.ts` (nuevo: allowlist y resolución de rutas, HTML completo), `backend/src/services/infrastructure-service.ts` (delegación), `contracts/src/index.ts` (`WebRootsInfo`, `IisPublishTargetsInfo`, `WebPageResult`, `buildWebPageDestination`, `parseFileRoots`), `frontend/src/organisms/WebPagePublisher.tsx` (usa contratos compartidos y `usePanelResource`), `frontend/src/validation.ts` (delega en `parseFileRoots`).
+- **Cambios de archivos:** `backend/src/services/file-changes.ts` (nuevo: `FileChanges`, definiciones por operación, `request`/`decide`/`list`), `backend/src/services/infrastructure-service.ts` (delegación).
+- **Operaciones:** `backend/src/operations/engine.ts` (nuevo `OperationEngine`), `backend/src/operations/operation-ledger.ts` (nuevo port `OperationLedger` + `RepositoryOperationLedger`), `backend/src/operations/windows/firewall.ts` (`requestedValue` sin rama por id en el engine), `backend/src/app.ts` (`createApp` acepta `operationLedger`), `backend/test/helpers/operation-ledger.mjs` (adapter en memoria compartido por tests).
+- **WinRM:** `backend/src/connectors/winrm-script.ts` + `backend/src/connectors/winrm-scripts/*.ts` (fragmentos por dominio: core, files, firewall, tasks, iis, windows), `backend/src/connectors/result-coercion.ts` (coerciones compartidas), `backend/src/connectors/winrm-connector.ts` (`winRmModes` como contrato, script compuesto).
+- **Capabilities y conectores:** `backend/src/capabilities/contract.ts` (`invoke` valida permiso declarado y schema), `backend/src/services/authorization-service.ts` (`can` tolera usuario de prueba sin overrides), `backend/src/interfaces/server-connector.ts` (métodos no opcionales), `backend/src/connectors/ssh-connector.ts` (stubs `supported:false` para consultas Windows/IIS/eventos).
+- **Frontend/contratos:** `contracts/src/index.ts` (`OperationPreview`), `frontend/src/organisms/ServerOperations.tsx` (tipo compartido), `frontend/src/operations.ts` (sin revalidar rangos/mínimos/máximos del backend), `frontend/test/operations.test.mjs` actualizado.
+- **Pruebas nuevas/actualizadas:** `backend/test/web-publishing-module.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/iis-publish.test.mjs`, `backend/test/windows-inventory.test.mjs`, `backend/test/operations-engine.test.mjs`, `backend/test/operations.test.mjs`.
+- **Documentación:** `docs/reglas/REGLAS_DESARROLLO.md` (módulos, seams y ciclo de vida), `docs/guias/GUIA_MCP_OPERACIONES.md` (flujo operativo), este registro.
+
+### Ciclo de vida de una página web (cómo debe manejarse)
+
+1. **Descubrir destinos:** consultar `servers.web_roots` (`GET /api/servers/:id/web-roots`) para las `fileRoots` efectivas y, en Windows con IIS, `servers.iis_publish_targets` (`GET /api/servers/:id/iis-publish-targets`) para sitios, aplicaciones y directorios virtuales con `physicalPath` dentro de `fileRoots`.
+2. **Elegir y calcular:** seleccionar raíz o destino IIS, subcarpeta opcional y `fileName` `.html`/`.htm`; `buildWebPageDestination` (`@infraops/contracts`) calcula `directory`/`path` con el separador del SO y detecta subcarpetas `.`/`..`. El panel usa esa función y el backend la misma, sin duplicar reglas.
+3. **Validar en backend:** Zod + `resolveAllowedRemotePath`; documento HTML completo (`doctype`, `<html>`, `</html>`), máximo 32000 caracteres, sin rutas relativas/`..`/salida de `fileRoots`; en IIS el `physicalPath` debe quedar dentro de `fileRoots`. La validación de rangos del catálogo de operaciones también es solo backend.
+4. **Publicar:** `WebPublishing` crea la carpeta si falta (idempotente) y escribe UTF-8 por SSH/WinRM con `writeTextFile`; `overwrite` define si reemplaza. No ejecuta shell ni comandos. En IIS no inicia el sitio ni recarga servicios; devuelve `siteState`/`applicationPool` para que el operador actúe.
+5. **Verificar y servir:** la respuesta incluye `path`, `bytesWritten`, `root`/`directory` y metadatos IIS; servir requiere IIS instalado con el sitio iniciado y la ruta física correcta (o servidor web Linux configurado sobre la raíz). La comprobación de contenido/HTTP es una consulta posterior (`servers.read_text`, probe HTTP), no parte de la escritura.
+6. **Actualizar o retirar:** se reutiliza el mismo flujo; no hay rollback automático de una página publicada. Para restaurar/retirar se sobrescribe con el contenido anterior o se usan las operaciones de archivos aprobadas (`FileChanges`).
+7. **Auditar:** permisos `servers:write` (publicar), `servers:files:read` (raíces) y `servers:inventory:read` (destinos IIS); eventos `files.web_page`, `files.web_page_iis`, `iis.publish_target` y `server.files.*` sin guardar HTML, rutas sensibles ni credenciales.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 159 pruebas totales, 154 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Script PowerShell compuesto por fragmentos revalidado con `System.Management.Automation.Language.Parser` (0 errores); el test de contrato comprueba que los 118 modos de `winRmModes` aparecen en los fragmentos.
+- Sin secretos registrados.
+- Pendiente de desplegar y validar en vivo si se requiere; no se ejecutaron mutaciones reales.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: expansión de variables de entorno en rutas físicas IIS
 
 ### Objetivo

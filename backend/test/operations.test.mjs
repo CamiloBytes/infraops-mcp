@@ -6,6 +6,7 @@ import { test } from "node:test";
 import bcrypt from "bcryptjs";
 import session from "express-session";
 import { attachOperationQueueStorage } from "./helpers/operation-queue-storage.mjs";
+import { createInMemoryOperationLedger } from "./helpers/operation-ledger.mjs";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -147,42 +148,6 @@ const repository = {
   async getOperation(id, filter) {
     const operation = operations.get(id);
     return operation && applyOperationFilter(operation, filter) ? structuredClone(operation) : null;
-  },
-  async decideOperation(id, actor, decision, options = {}) {
-    const operation = operations.get(id);
-    if (!operation || operation.status !== "pending" || operation.requestedBy === actor.id) return null;
-    if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
-    if (decision === "rejected") {
-      operation.approvedBy = actor.id;
-      operation.status = "rejected";
-      operation.finishedAt = new Date().toISOString();
-      operation.result = "Rechazada";
-      return structuredClone(operation);
-    }
-    if ((operation.approverIds ?? []).includes(actor.id)) return null;
-    operation.approverIds = [...(operation.approverIds ?? []), actor.id];
-    operation.approvalCount = operation.approverIds.length;
-    operation.approvedBy = actor.id;
-    if (operation.approvalCount >= (operation.requiredApprovals ?? 1)) {
-      operation.status = "queued";
-      operation.attempts = 0;
-      operation.maxAttempts = options.maxAttempts ?? 1;
-      operation.availableAt = new Date().toISOString();
-      operation.lastError = null;
-      operation.lockedAt = null;
-      operation.workerId = null;
-    }
-    return structuredClone(operation);
-  },
-  async cancelOperation(id, actor, allowAnyRequester) {
-    const operation = operations.get(id);
-    if (!operation || (operation.status !== "pending" && operation.status !== "queued")) return null;
-    if (!allowAnyRequester && operation.requestedBy !== actor.id) return null;
-    if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
-    operation.status = "cancelled";
-    operation.result = "Cancelada";
-    operation.finishedAt = new Date().toISOString();
-    return structuredClone(operation);
   },
 };
 attachOperationQueueStorage(repository, operations);
@@ -764,7 +729,12 @@ function makeConnector() {
 
 test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y rollback", async () => {
   const connector = makeConnector();
-  const app = createApp({ repository, registry: { winrm: connector, ssh: connector }, sessionStore: new session.MemoryStore() });
+  const app = createApp({
+    repository,
+    registry: { winrm: connector, ssh: connector },
+    sessionStore: new session.MemoryStore(),
+    operationLedger: createInMemoryOperationLedger(operations),
+  });
   const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${server.address().port}`;

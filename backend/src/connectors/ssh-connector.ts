@@ -1023,6 +1023,70 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     });
   }
 
+  async exportEventLog(
+    _server: ServerRecord,
+    _credentials: ServerCredentials,
+    request: { logName: "Application" | "System" | "Security"; level?: "critical" | "error" | "warning" | "info" | "debug"; since?: string; maxEvents: number; format: "jsonl" | "csv" },
+  ) {
+    return { supported: false, source: null, format: request.format, lineCount: 0, truncated: false, content: "" };
+  }
+
+  async getIisInventory() {
+    return { supported: false, sites: [], appPools: [], applications: [], virtualDirectories: [] };
+  }
+
+  async getWindowsDetails() {
+    return { supported: false, os: null, hardware: null, bios: null, licensing: [], physicalDisks: [] };
+  }
+
+  async getWindowsFeatures() {
+    return { supported: false, source: null, features: [] };
+  }
+
+  async getWindowsVolumes() {
+    return { supported: false, bitLockerAvailable: false, volumes: [] };
+  }
+
+  async getWindowsHotfixes() {
+    return { supported: false, hotfixes: [] };
+  }
+
+  async getWindowsFirewallPolicy() {
+    return { supported: false, profiles: [], rules: [], truncated: false };
+  }
+
+  async getWindowsVssInventory() {
+    return { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] };
+  }
+
+  async getWindowsSessions() {
+    return { supported: false, sessions: [] };
+  }
+
+  async getWindowsNetworkProfiles() {
+    return { supported: false, profiles: [] };
+  }
+
+  async getWindowsLocalUsers() {
+    return { supported: false, users: [], groups: [] };
+  }
+
+  async getWindowsUpdateCompliance() {
+    return { supported: false, pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null };
+  }
+
+  async getWindowsDisksInventory() {
+    return { supported: false, smartAvailable: false, disks: [] };
+  }
+
+  async getWindowsDiskQuotasInventory() {
+    return { supported: false, quotasAvailable: false, quotas: [] };
+  }
+
+  async getWindowsCertificates() {
+    return { supported: false, certificates: [] };
+  }
+
   downloadFile(server: ServerRecord, credentials: ServerCredentials, fileName: string): Promise<Buffer> {
     return runSftp(server, credentials, async (sftp) => {
       await readFileStats(sftp, fileName);

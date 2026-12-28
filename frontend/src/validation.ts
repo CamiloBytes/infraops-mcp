@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseFileRoots } from "@infraops/contracts";
 
 export const loginSchema = z.object({
   email: z.email("Escribe un correo válido."),
@@ -64,27 +65,6 @@ export type ParsedFileRoots = { roots: string[] } | { error: string };
 
 export function parseFileRootsText(text: string, os: "linux" | "windows"): ParsedFileRoots {
   const entries = text.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
-  if (entries.length > 20) return { error: "Puedes configurar como máximo 20 raíces permitidas." };
-  const roots: string[] = [];
-  for (const entry of entries) {
-    if (entry.length < 2 || entry.length > 256 || /[\u0000-\u001f\u007f]/.test(entry)) {
-      return { error: "Cada ruta debe tener entre 2 y 256 caracteres y no incluir caracteres de control." };
-    }
-    if (os === "linux") {
-      if (!entry.startsWith("/") || entry.split("/").some((segment) => segment === "." || segment === "..")) {
-        return { error: "Usa rutas absolutas de Linux que empiecen por / y no contengan . ni .." };
-      }
-      const normalized = entry.replace(/\/+$/, "");
-      if (!normalized) return { error: "No se permite / como raíz permitida." };
-      roots.push(normalized);
-    } else {
-      if (!/^[A-Za-z]:[\\/]/.test(entry) || entry.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
-        return { error: "Usa rutas absolutas de Windows como C:\\Carpeta y no incluyas . ni .." };
-      }
-      const normalized = entry.replace(/\//g, "\\").replace(/\\+$/, "");
-      if (!/^[A-Za-z]:\\.+$/.test(normalized)) return { error: "No se permite la raíz de una unidad; indica una carpeta." };
-      roots.push(normalized);
-    }
-  }
-  return { roots: [...new Set(roots)] };
+  const parsed = parseFileRoots(entries, os);
+  return parsed.ok ? { roots: parsed.roots } : { error: parsed.message };
 }

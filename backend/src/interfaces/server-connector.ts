@@ -377,7 +377,7 @@ export interface WindowsEventLogExport {
 
 export interface ServerDiagnosticsConnector {
   networkProbe(server: ServerRecord, credentials: ServerCredentials, request: { mode: "ping" | "dns" | "tcp" | "traceroute"; target: string; port?: number }): Promise<NetworkProbeResult>;
-  exportEventLog?(
+  exportEventLog(
     server: ServerRecord,
     credentials: ServerCredentials,
     request: {
@@ -408,22 +408,22 @@ export interface ServerFilesConnector {
   getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo>;
   listShares(server: ServerRecord, credentials: ServerCredentials): Promise<SharedFolderInfo[]>;
   createFolder(server: ServerRecord, credentials: ServerCredentials, request: CreateFolderRequest): Promise<FileOperationResult>;
-  writeTextFile?(
+  writeTextFile(
     server: ServerRecord,
     credentials: ServerCredentials,
     request: RemotePathRequest & { content: string; overwrite: boolean },
   ): Promise<FileOperationResult>;
-  copyPath?(
+  copyPath(
     server: ServerRecord,
     credentials: ServerCredentials,
     request: RemotePathRequest & { destination: string; overwrite: boolean },
   ): Promise<FileOperationResult>;
-  movePath?(
+  movePath(
     server: ServerRecord,
     credentials: ServerCredentials,
     request: RemotePathRequest & { destination: string; overwrite: boolean },
   ): Promise<FileOperationResult>;
-  deletePath?(
+  deletePath(
     server: ServerRecord,
     credentials: ServerCredentials,
     request: RemotePathRequest & { recursive: boolean },
@@ -818,20 +818,20 @@ export interface ServerInventoryConnector {
   rebootRequired(server: ServerRecord, credentials: ServerCredentials): Promise<RebootStatus>;
   timeSync(server: ServerRecord, credentials: ServerCredentials): Promise<TimeSyncStatus>;
   listConnections(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<NetworkConnectionInfo[]>;
-  getIisInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory>;
-  getWindowsDetails?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails>;
-  getWindowsFeatures?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory>;
-  getWindowsVolumes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory>;
-  getWindowsHotfixes?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory>;
-  getWindowsFirewallPolicy?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy>;
-  getWindowsVssInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory>;
-  getWindowsSessions?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory>;
-  getWindowsNetworkProfiles?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory>;
-  getWindowsLocalUsers?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory>;
-  getWindowsUpdateCompliance?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsUpdateCompliance>;
-  getWindowsDisksInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDisksInventory>;
-  getWindowsDiskQuotasInventory?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDiskQuotasInventory>;
-  getWindowsCertificates?(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory>;
+  getIisInventory(server: ServerRecord, credentials: ServerCredentials): Promise<IisInventory>;
+  getWindowsDetails(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDetails>;
+  getWindowsFeatures(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFeaturesInventory>;
+  getWindowsVolumes(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVolumesInventory>;
+  getWindowsHotfixes(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsHotfixesInventory>;
+  getWindowsFirewallPolicy(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsFirewallPolicy>;
+  getWindowsVssInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsVssInventory>;
+  getWindowsSessions(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsSessionsInventory>;
+  getWindowsNetworkProfiles(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsNetworkProfilesInventory>;
+  getWindowsLocalUsers(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory>;
+  getWindowsUpdateCompliance(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsUpdateCompliance>;
+  getWindowsDisksInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDisksInventory>;
+  getWindowsDiskQuotasInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDiskQuotasInventory>;
+  getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {

@@ -20,8 +20,8 @@ export function getRolePermissionOverrides(role: Role): Record<string, boolean> 
   return rolePermissionOverrides.get(role) ?? {};
 }
 
-export function can(user: User, permission: string): boolean {
-  return hasPermission(user.role, user.permissionOverrides, permission, getRolePermissionOverrides(user.role));
+export function can(user: Pick<User, "role"> & { permissionOverrides?: Record<string, boolean> }, permission: string): boolean {
+  return hasPermission(user.role, user.permissionOverrides ?? {}, permission, getRolePermissionOverrides(user.role));
 }
 
 export function canAccessServer(user: User, serverId: string): boolean {

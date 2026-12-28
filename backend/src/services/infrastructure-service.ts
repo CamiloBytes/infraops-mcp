@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
-import { posix as posixPath, win32 as win32Path } from "node:path";
 import { z } from "zod";
 import {
   adminCommandIds,
@@ -10,7 +9,6 @@ import {
   type CertificateInfo,
   type ConnectorRegistry,
   type DiskUsageEntry,
-  type FileOperationResult,
   type FilePermissionInfo,
   type FirewallRuleInfo,
   type FolderUsage,
@@ -36,7 +34,6 @@ import {
   type RemoteFileSummary,
   type RemoteTextFile,
   type ScheduledTaskInfo,
-  type ServerConnector,
   type SharedFolderInfo,
   type SystemAccounts,
   type SystemInfo,
@@ -58,29 +55,13 @@ import {
   type WindowsVssInventory,
 } from "../interfaces/server-connector.js";
 import type { AuditFilter, InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
-import { connectorSupports } from "../interfaces/server-connector.js";
-import type { ActionRequest, FileChangeOperation, FileChangeRequest, ConnectionCheck, OperationRequest, OperationWindow, PublicServer, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
+import type { ActionRequest, FileChangeRequest, ConnectionCheck, OperationRequest, OperationWindow, ServerCredentials, ServerRecord, ServerRegistrationInput, ServiceAction, User } from "../types/domain.js";
 import { decryptSecret, encryptSecret } from "../crypto.js";
 import { config } from "../config.js";
 import { verifyAuditChain as verifyAuditChainEntries, type AuditVerification } from "../audit-integrity.js";
-import {
-  getOperationDefinition,
-  OperationPreconditionError,
-  operationCatalog,
-  operationCatalogIntegrity,
-  parseControlledOperationParams,
-  type OperationDefinition,
-  type OperationState,
-  type OperationStateValue,
-} from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
-import { DEFAULT_OPERATION_MAX_OUTPUT_BYTES } from "../operations/controlled-operation.js";
-import { serializeOperationResult } from "../operations/result.js";
-import { OperationQueue, type OperationAuditDetails, type OperationExecutionOutcome } from "../operations/queue.js";
-import { protectOperationParams, redactOperationParamsJson, revealOperationParams } from "../operations/secret-params.js";
-import { operationMetadata, operationRequiredApprovals, operationWarnings } from "../operations/catalog-metadata.js";
-import { sendWebhookNotifications, validWebhookUrls } from "../notifications.js";
-import { runbookCatalog, runbookCatalogIntegrity } from "../operations/runbooks.js";
+import { OperationEngine } from "../operations/engine.js";
+import type { OperationLedger } from "../operations/operation-ledger.js";
 import { adminInvocationPolicy, approvedPowerShellInvocationPolicy, ConnectorInvocation, connectorInvocationPresets, filesInvocationPolicy } from "./connector-invocation.js";
 import {
   APPROVED_POWERSHELL_SCRIPTS,
@@ -91,24 +72,29 @@ import {
 } from "../approved-powershell.js";
 import { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 import {
+  assertCompleteHtmlDocument,
+  fileRootServerSettings,
+  normalizeFileRoots,
+  resolveAllowedRemotePath,
+  sensitiveFileName,
+  type FileRootServerSettings,
+} from "./remote-paths.js";
+import { WebPublishing } from "./web-publishing.js";
+import { FileChanges, type FileChangeInput } from "./file-changes.js";
+import type { IisPublishTargetsInfo, WebPageResult, WebRootsInfo } from "@infraops/contracts";
+import {
   auditSearchSchema,
   diagnosticLogSchema,
   diagnosticPortSchema,
   diagnosticProcessSchema,
-  fileChangeSchema,
   fileDirectorySchema,
   fileSearchSchema,
   inventoryLimitSchema,
-  operationPreviewSchema,
-  operationRequestSchema,
-  operationWindowInputSchema,
   packageQuerySchema,
   pathInputSchema,
   searchLogsSchema,
   serviceActionSchema,
   serviceNameSchema,
-  webPageCreateSchema,
-  iisWebPageCreateSchema,
   windowsEventExportSchema,
   rebootVerificationSchema,
   approvedPowerShellRunSchema,
@@ -116,17 +102,7 @@ import {
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
 export { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  return new Promise<T>((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-    promise.then(
-      (value) => { if (timer) clearTimeout(timer); resolve(value); },
-      (error) => { if (timer) clearTimeout(timer); reject(error); },
-    );
-  });
-}
+export type { FileRootServerSettings } from "./remote-paths.js";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const allowedReadFileName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -167,20 +143,7 @@ export interface SearchLogsInput extends TailLogInput {
   maxMatches?: number;
 }
 
-export interface FileChangeInput {
-  path: string;
-  destination?: string;
-  content?: string;
-  overwrite?: boolean;
-  shareName?: string;
-  owner?: string;
-  group?: string;
-  mode?: string;
-  principal?: string;
-  access?: "read" | "modify" | "full";
-  acl?: Array<{ principal: string; rights: "read" | "modify" | "full"; access: "allow" | "deny" }>;
-  recursive?: boolean;
-}
+export type { FileChangeInput } from "./file-changes.js";
 
 export interface AuditSearchInput {
   eventType?: string;
@@ -190,82 +153,6 @@ export interface AuditSearchInput {
   from?: string;
   to?: string;
   limit?: number;
-}
-
-const DEFAULT_FILE_ROOTS: Record<"linux" | "windows", string[]> = {
-  linux: ["/var/www", "/srv", "/opt", "/etc/nginx"],
-  windows: ["C:\\inetpub", "C:\\Shares"],
-};
-const sensitiveFileName = /^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)|\.pgpass|\.netrc|.+\.(?:pem|key|p12|pfx|kdbx|jks|keystore))$/i;
-
-function fileChangePermission(operation: FileChangeOperation): string {
-  return operation === "create_folder" || operation === "write_text_file" || operation === "copy_path" || operation === "move_path" || operation === "delete_path"
-    ? "servers:files:write"
-    : "servers:shares:manage";
-}
-
-export interface FileRootServerSettings {
-  id: string;
-  name: string;
-  host: string;
-  os: "linux" | "windows";
-  connector: "ssh" | "winrm";
-  fileRoots: string[];
-  effectiveFileRoots: string[];
-  defaultFileRoots: string[];
-  usesDefaults: boolean;
-}
-
-function effectiveFileRoots(server: { os: "linux" | "windows"; fileRoots?: string[] }): string[] {
-  return server.fileRoots?.length ? server.fileRoots : DEFAULT_FILE_ROOTS[server.os];
-}
-
-function fileRootServerSettings(server: Pick<PublicServer, "id" | "name" | "host" | "os" | "connector" | "fileRoots">): FileRootServerSettings {
-  const configured = server.fileRoots ?? [];
-  return {
-    id: server.id,
-    name: server.name,
-    host: server.host,
-    os: server.os,
-    connector: server.connector,
-    fileRoots: configured,
-    effectiveFileRoots: effectiveFileRoots(server),
-    defaultFileRoots: DEFAULT_FILE_ROOTS[server.os],
-    usesDefaults: configured.length === 0,
-  };
-}
-
-function normalizeRemotePath(os: "linux" | "windows", rawPath: string): string {
-  if (typeof rawPath !== "string" || rawPath.length < 1 || rawPath.length > 4096 || /[\u0000-\u001f\u007f]/.test(rawPath)) {
-    throw new ValidationError("La ruta no es válida");
-  }
-  if (os === "linux") {
-    if (!rawPath.startsWith("/")) throw new ValidationError("La ruta debe ser absoluta");
-    if (rawPath.split("/").some((segment) => segment === "." || segment === "..")) throw new ValidationError("La ruta no puede contener . ni ..");
-    const normalized = posixPath.normalize(rawPath).replace(/\/+$/, "");
-    if (!normalized) throw new ValidationError("No se permite operar sobre la raíz del sistema");
-    return normalized;
-  }
-  if (!/^[A-Za-z]:[\\/]/.test(rawPath)) throw new ValidationError("La ruta debe ser una ruta absoluta de Windows");
-  if (rawPath.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) throw new ValidationError("La ruta no puede contener . ni ..");
-  const normalized = win32Path.normalize(rawPath).replace(/\\+$/, "");
-  if (!/^[A-Za-z]:\\[^\\]+/.test(normalized)) throw new ValidationError("No se permite operar sobre la raíz de una unidad");
-  return normalized;
-}
-
-function resolveAllowedRemotePath(server: ServerRecord, rawPath: string, allowRoot: boolean): { root: string; path: string } {
-  const path = normalizeRemotePath(server.os, rawPath);
-  for (const configuredRoot of effectiveFileRoots(server)) {
-    const root = normalizeRemotePath(server.os, configuredRoot);
-    const pathComparable = server.os === "windows" ? path.toLowerCase() : path;
-    const rootComparable = server.os === "windows" ? root.toLowerCase() : root;
-    const separator = server.os === "windows" ? "\\" : "/";
-    const within = pathComparable === rootComparable || pathComparable.startsWith(`${rootComparable}${separator}`);
-    if (!within) continue;
-    if (!allowRoot && pathComparable === rootComparable) throw new ValidationError("La ruta no puede ser la raíz permitida");
-    return { root, path };
-  }
-  throw new ValidationError("La ruta no está dentro de las raíces permitidas del servidor");
 }
 
 function resolveLogSource(server: ServerRecord, query: { unit?: string; path?: string; logName?: string }): { kind: "unit" | "file" | "eventlog"; value: string } {
@@ -291,109 +178,6 @@ function parseDiagnostic<T>(schema: z.ZodType<T>, value: unknown, fallback: stri
   return result.data;
 }
 
-function validateFileChangeInput(server: ServerRecord, operation: FileChangeOperation, input: unknown): Record<string, unknown> {
-  const parsed = parseDiagnostic(fileChangeSchema, input ?? {}, "Los parámetros de la operación no son válidos");
-  const resolved = resolveAllowedRemotePath(server, parsed.path, false);
-  const hasTransferFields = parsed.destination !== undefined || parsed.content !== undefined || parsed.overwrite !== undefined;
-  if (operation === "create_folder") {
-    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
-      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined || hasTransferFields) {
-      throw new ValidationError("create_folder solo acepta path");
-    }
-    return { root: resolved.root, path: resolved.path };
-  }
-  if (operation === "write_text_file") {
-    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
-      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined || parsed.destination !== undefined) {
-      throw new ValidationError("write_text_file solo acepta path, content y overwrite");
-    }
-    if (parsed.content === undefined) throw new ValidationError("Indica el contenido de texto a escribir");
-    return {
-      root: resolved.root,
-      path: resolved.path,
-      content: parsed.content,
-      overwrite: parsed.overwrite === true,
-    };
-  }
-  if (operation === "copy_path" || operation === "move_path") {
-    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
-      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined || parsed.content !== undefined) {
-      throw new ValidationError(`${operation} solo acepta path, destination y overwrite`);
-    }
-    if (parsed.destination === undefined) throw new ValidationError("Indica la ruta de destino");
-    const destination = normalizeRemotePath(server.os, parsed.destination);
-    const separator = server.os === "windows" ? "\\" : "/";
-    const rootComparable = server.os === "windows" ? resolved.root.toLowerCase() : resolved.root;
-    const pathComparable = server.os === "windows" ? resolved.path.toLowerCase() : resolved.path;
-    const destinationComparable = server.os === "windows" ? destination.toLowerCase() : destination;
-    if (destinationComparable === rootComparable || !destinationComparable.startsWith(`${rootComparable}${separator}`)) {
-      throw new ValidationError("El destino debe estar dentro de la misma raíz permitida");
-    }
-    if (destinationComparable === pathComparable) throw new ValidationError("El origen y el destino no pueden ser iguales");
-    return {
-      root: resolved.root,
-      path: resolved.path,
-      destination,
-      overwrite: parsed.overwrite === true,
-    };
-  }
-  if (operation === "delete_path") {
-    if (parsed.shareName !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.mode !== undefined
-      || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || hasTransferFields) {
-      throw new ValidationError("delete_path solo acepta path y recursive");
-    }
-    return { root: resolved.root, path: resolved.path, recursive: parsed.recursive === true };
-  }
-  if (operation === "create_shared_folder") {
-    if (hasTransferFields) throw new ValidationError("La carpeta compartida no acepta destination, content ni overwrite");
-    if (server.os === "linux") {
-      if (parsed.shareName !== undefined || parsed.principal !== undefined || parsed.access !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
-        throw new ValidationError("shareName, principal, access, acl y recursive solo aplican a Windows");
-      }
-      return {
-        root: resolved.root,
-        path: resolved.path,
-        ...(parsed.owner !== undefined ? { owner: parsed.owner } : {}),
-        ...(parsed.group !== undefined ? { group: parsed.group } : {}),
-        ...(parsed.mode !== undefined ? { mode: parsed.mode } : {}),
-      };
-    }
-    if (parsed.mode !== undefined || parsed.owner !== undefined || parsed.group !== undefined || parsed.acl !== undefined || parsed.recursive !== undefined) {
-      throw new ValidationError("mode, owner, group, acl y recursive solo aplican a Linux");
-    }
-    if (!parsed.shareName || !parsed.principal) throw new ValidationError("En Windows indica shareName y principal para crear la carpeta compartida");
-    return {
-      root: resolved.root,
-      path: resolved.path,
-      shareName: parsed.shareName,
-      principal: parsed.principal,
-      access: parsed.access ?? "read",
-    };
-  }
-  if (hasTransferFields) throw new ValidationError("El cambio de permisos no acepta destination, content ni overwrite");
-  if (server.os === "linux") {
-    if (parsed.acl?.length) throw new ValidationError("Las ACL solo están disponibles en Windows; usa mode, owner o group");
-    if (!parsed.mode && !parsed.owner && !parsed.group) throw new ValidationError("Indica al menos mode, owner o group");
-    return {
-      root: resolved.root,
-      path: resolved.path,
-      ...(parsed.mode !== undefined ? { mode: parsed.mode } : {}),
-      ...(parsed.owner !== undefined ? { owner: parsed.owner } : {}),
-      ...(parsed.group !== undefined ? { group: parsed.group } : {}),
-      recursive: parsed.recursive === true,
-    };
-  }
-  if (parsed.mode !== undefined || parsed.group !== undefined) throw new ValidationError("mode y group solo aplican a Linux");
-  if (!parsed.owner && !parsed.acl?.length) throw new ValidationError("En Windows indica owner o al menos una entrada acl");
-  return {
-    root: resolved.root,
-    path: resolved.path,
-    ...(parsed.owner !== undefined ? { owner: parsed.owner } : {}),
-    ...(parsed.acl?.length ? { acl: parsed.acl } : {}),
-    recursive: parsed.recursive === true,
-  };
-}
-
 function assertReadFileName(fileName: string): void {
   if (!allowedReadFileName.test(fileName) || fileName === "." || fileName === "..") {
     throw new ValidationError("El nombre del archivo no está permitido");
@@ -405,51 +189,6 @@ function encodeUtf8(content: string): Buffer {
   if (buffer.byteLength > MAX_FILE_BYTES) throw new ValidationError("El archivo supera el límite de 1 MiB");
   if (buffer.toString("utf8") !== content) throw new ValidationError("El contenido debe ser UTF-8 válido");
   return buffer;
-}
-
-function isCompleteHtmlDocument(content: string): boolean {
-  return /<!doctype\s+html/i.test(content) && /<html(?:\s|>)/i.test(content) && /<\/html\s*>/i.test(content);
-}
-
-function normalizeIisPath(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed === "/" || trimmed === "") return "/";
-  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  const withoutTrailing = withLeading.replace(/\/+$/, "");
-  return withoutTrailing || "/";
-}
-
-function joinWindowsSubfolder(base: string, subfolder?: string): string {
-  const cleaned = (subfolder ?? "").trim().replace(/^[\\/]+|[\\/]+$/g, "");
-  if (!cleaned) return base;
-  return `${base.replace(/\\+$/, "")}\\${cleaned.replace(/\//g, "\\")}`;
-}
-
-function normalizeFileRoots(value: unknown, os: "linux" | "windows"): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 20) throw new ValidationError("La lista de raíces permitidas no es válida");
-  const roots: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string" || entry.length < 2 || entry.length > 256 || /[\u0000-\u001f\u007f]/.test(entry)) {
-      throw new ValidationError("La ruta de la raíz permitida no es válida");
-    }
-    if (os === "linux") {
-      if (!entry.startsWith("/") || entry.split("/").some((segment) => segment === "." || segment === "..")) {
-        throw new ValidationError("La raíz permitida debe ser una ruta absoluta sin . ni ..");
-      }
-      const normalized = entry.replace(/\/+$/, "");
-      if (!normalized) throw new ValidationError("No se permite / como raíz permitida");
-      roots.push(normalized);
-    } else {
-      if (!/^[A-Za-z]:[\\/]/.test(entry) || entry.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
-        throw new ValidationError("La raíz permitida debe ser una ruta absoluta de Windows sin . ni ..");
-      }
-      const normalized = entry.replace(/\//g, "\\").replace(/\\+$/, "");
-      if (!/^[A-Za-z]:\\.+$/.test(normalized)) throw new ValidationError("No se permite la raíz de una unidad como carpeta permitida");
-      roots.push(normalized);
-    }
-  }
-  return [...new Set(roots)];
 }
 
 function normalizeServerInput(input: ServerRegistrationInput): ServerRegistrationInput {
@@ -490,24 +229,20 @@ function normalizeServerInput(input: ServerRegistrationInput): ServerRegistratio
 }
 
 export class InfrastructureService {
-  private readonly operationQueue: OperationQueue;
+  private readonly operations: OperationEngine;
   private readonly connectorInvocation: ConnectorInvocation;
+  private readonly webPublishing: WebPublishing;
+  private readonly fileChanges: FileChanges;
 
   constructor(
     private readonly repository: InfrastructureRepository,
     private readonly connectors: ConnectorRegistry,
+    operationLedger?: OperationLedger,
   ) {
-    this.operationQueue = new OperationQueue(
-      this.repository,
-      (actorId, eventType, operationId, details) =>
-        this.repository.addAudit(actorId, eventType, "operation", operationId, details),
-      {
-        leaseTimeoutMs: config.operationLeaseTimeoutMs,
-        retryBackoffMs: config.operationRetryBackoffMs,
-        maxRetryBackoffMs: config.operationMaxRetryBackoffMs,
-      },
-    );
+    this.operations = new OperationEngine(repository, connectors, operationLedger);
     this.connectorInvocation = new ConnectorInvocation(this.repository, this.connectors);
+    this.webPublishing = new WebPublishing(this.connectorInvocation);
+    this.fileChanges = new FileChanges(this.repository, this.connectorInvocation);
   }
 
   private require(user: User, permission: string): void {
@@ -525,114 +260,6 @@ export class InfrastructureService {
 
   private credentials(ciphertext: string): ServerCredentials {
     return JSON.parse(decryptSecret(ciphertext)) as ServerCredentials;
-  }
-
-  private async requestFileChange(user: User, serverId: string, operation: FileChangeOperation, input: FileChangeInput): Promise<FileChangeRequest> {
-    const permission = fileChangePermission(operation);
-    try {
-      const server = await this.authorizedServer(user, serverId, permission);
-      const params = validateFileChangeInput(server, operation, input);
-      const request = await this.repository.createFileChange({ serverId, operation, params, requestedBy: user });
-      await this.repository.addAudit(user.id, "file.change.requested", "file-change", request.id, {
-        operation, serverId, path: String(params.path ?? "").slice(0, 500),
-      });
-      return request;
-    } catch (error) {
-      const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
-      if (denied) {
-        await this.repository.addAudit(user.id, "file.change.denied", "server", serverId.slice(0, 128), { operation, outcome: "denied" });
-      }
-      throw error;
-    }
-  }
-
-  private async executeFileChange(user: User, request: FileChangeRequest, permission: string): Promise<FileOperationResult> {
-    const operation = request.operation;
-    const startedAt = Date.now();
-    let server: ServerRecord | undefined;
-    let pathForAudit = "";
-    try {
-      const files = await this.connectorInvocation.resolve(user, request.serverId, {
-        permission,
-        capability: "files",
-        capabilityMessage: "El conector no admite operaciones de archivos",
-      });
-      server = files.server;
-      const stored = JSON.parse(request.paramsJson) as Record<string, unknown>;
-      delete stored.root;
-      const params = validateFileChangeInput(server, operation, stored);
-      pathForAudit = String(params.path ?? "").slice(0, 500);
-      let result: FileOperationResult;
-      if (operation === "create_folder") {
-        result = await files.connector.createFolder(server, files.credentials, { root: String(params.root), path: String(params.path) });
-      } else if (operation === "write_text_file") {
-        if (typeof files.connector.writeTextFile !== "function") throw new ConnectorError("La escritura de archivos de texto no está disponible");
-        result = await files.connector.writeTextFile(server, files.credentials, {
-          root: String(params.root),
-          path: String(params.path),
-          content: String(params.content),
-          overwrite: params.overwrite === true,
-        });
-      } else if (operation === "copy_path") {
-        if (typeof files.connector.copyPath !== "function") throw new ConnectorError("La copia de archivos no está disponible");
-        result = await files.connector.copyPath(server, files.credentials, {
-          root: String(params.root),
-          path: String(params.path),
-          destination: String(params.destination),
-          overwrite: params.overwrite === true,
-        });
-      } else if (operation === "move_path") {
-        if (typeof files.connector.movePath !== "function") throw new ConnectorError("El movimiento de archivos no está disponible");
-        result = await files.connector.movePath(server, files.credentials, {
-          root: String(params.root),
-          path: String(params.path),
-          destination: String(params.destination),
-          overwrite: params.overwrite === true,
-        });
-      } else if (operation === "delete_path") {
-        if (typeof files.connector.deletePath !== "function") throw new ConnectorError("La eliminación de archivos no está disponible");
-        result = await files.connector.deletePath(server, files.credentials, {
-          root: String(params.root),
-          path: String(params.path),
-          recursive: params.recursive === true,
-        });
-      } else if (operation === "create_shared_folder") {
-        result = await files.connector.createSharedFolder(server, files.credentials, {
-          root: String(params.root),
-          path: String(params.path),
-          ...(typeof params.shareName === "string" ? { shareName: params.shareName } : {}),
-          ...(typeof params.owner === "string" ? { owner: params.owner } : {}),
-          ...(typeof params.group === "string" ? { group: params.group } : {}),
-          ...(typeof params.mode === "string" ? { mode: params.mode } : {}),
-          ...(typeof params.principal === "string" ? { principal: params.principal } : {}),
-          ...(params.access === "read" || params.access === "modify" || params.access === "full" ? { access: params.access } : {}),
-        });
-      } else {
-        result = await files.connector.setPermissions(server, files.credentials, {
-          root: String(params.root),
-          path: String(params.path),
-          ...(typeof params.mode === "string" ? { mode: params.mode } : {}),
-          ...(typeof params.owner === "string" ? { owner: params.owner } : {}),
-          ...(typeof params.group === "string" ? { group: params.group } : {}),
-          ...(Array.isArray(params.acl) ? { acl: params.acl as Array<{ principal: string; rights: "read" | "modify" | "full"; access: "allow" | "deny" }> } : {}),
-          recursive: params.recursive === true,
-        });
-      }
-      await this.repository.finishFileChange(request.id, "succeeded", result.summary);
-      await this.repository.addAudit(user.id, "file.change.succeeded", "file-change", request.id, {
-        operation, serverId: request.serverId, path: pathForAudit, durationMs: Date.now() - startedAt,
-      });
-      return result;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error(`Fallo en cambio de archivos (${operation})${server ? ` (${server.connector}) con ${server.host}` : ""}: ${detail.slice(0, 500)}`);
-      await this.repository.finishFileChange(request.id, "failed", "No se pudo completar la operación");
-      await this.repository.addAudit(user.id, "file.change.failed", "file-change", request.id, {
-        operation, serverId: request.serverId, path: pathForAudit, durationMs: Date.now() - startedAt, outcome: "failed",
-      });
-      if (error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError || error instanceof ConnectorError) throw error;
-      throw new ConnectorError("No se pudo completar la operación de archivos");
-    }
   }
 
   private actionFilter(user: User) {
@@ -698,21 +325,8 @@ export class InfrastructureService {
     return servers.map(fileRootServerSettings);
   }
 
-  async listWebRoots(user: User, serverId: string) {
-    this.require(user, "servers:files:read");
-    const server = await this.authorizedServer(user, serverId, "servers:files:read");
-    const configured = server.fileRoots ?? [];
-    return {
-      serverId: server.id,
-      name: server.name,
-      os: server.os,
-      connector: server.connector,
-      separator: server.os === "windows" ? "\\" : "/",
-      configuredRoots: configured,
-      roots: effectiveFileRoots(server),
-      defaultRoots: DEFAULT_FILE_ROOTS[server.os],
-      usesDefaults: configured.length === 0,
-    };
+  async listWebRoots(user: User, serverId: string): Promise<WebRootsInfo> {
+    return this.webPublishing.listRoots(user, serverId);
   }
 
   async updateServerFileRoots(user: User, id: string, fileRoots: unknown): Promise<FileRootServerSettings> {
@@ -987,64 +601,39 @@ export class InfrastructureService {
   }
 
   async createFolder(user: User, serverId: string, input: { path: string }): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "create_folder", input);
+    return this.fileChanges.request(user, serverId, "create_folder", input);
   }
 
   async createSharedFolder(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "create_shared_folder", input);
+    return this.fileChanges.request(user, serverId, "create_shared_folder", input);
   }
 
   async setPermissions(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "set_permissions", input);
+    return this.fileChanges.request(user, serverId, "set_permissions", input);
   }
 
   async writeTextFile(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "write_text_file", input);
+    return this.fileChanges.request(user, serverId, "write_text_file", input);
   }
 
   async copyPath(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "copy_path", input);
+    return this.fileChanges.request(user, serverId, "copy_path", input);
   }
 
   async movePath(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "move_path", input);
+    return this.fileChanges.request(user, serverId, "move_path", input);
   }
 
   async deletePath(user: User, serverId: string, input: FileChangeInput): Promise<FileChangeRequest> {
-    return this.requestFileChange(user, serverId, "delete_path", input);
+    return this.fileChanges.request(user, serverId, "delete_path", input);
   }
 
   async listFileChanges(user: User): Promise<FileChangeRequest[]> {
-    const canApproveAny = can(user, "servers:files:write") || can(user, "servers:shares:manage");
-    return this.repository.listFileChanges({
-      allowedServerIds: user.allowedServerIds,
-      ...(canApproveAny ? {} : { requestedBy: user.id }),
-    });
+    return this.fileChanges.list(user);
   }
 
   async decideFileChange(user: User, id: string, approve: boolean): Promise<FileChangeRequest> {
-    if (!z.uuid().safeParse(id).success) throw new ValidationError("Identificador de solicitud no válido");
-    const current = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
-    if (!current) throw new MissingEntityError("Solicitud no encontrada");
-    if (current.status !== "pending") throw new MissingEntityError("La solicitud ya fue revisada");
-    const permission = fileChangePermission(current.operation);
-    if (!can(user, permission)) throw new AccessError("No tienes permiso para revisar esta solicitud");
-    if (current.requestedBy === user.id) throw new AccessError("Otra persona debe revisar tu solicitud");
-    const decided = await this.repository.decideFileChange(id, { id: user.id, allowedServerIds: user.allowedServerIds }, approve ? "approved" : "rejected");
-    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
-    if (!approve) {
-      await this.repository.addAudit(user.id, "file.change.rejected", "file-change", id, { operation: current.operation, serverId: current.serverId });
-      return decided;
-    }
-    await this.repository.addAudit(user.id, "file.change.approved", "file-change", id, { operation: current.operation, serverId: current.serverId });
-    try {
-      const result = await this.executeFileChange(user, decided, permission);
-      const updated = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
-      return updated ?? { ...decided, status: "succeeded", finishedAt: new Date().toISOString(), result: result.summary };
-    } catch {
-      const failed = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
-      return failed ?? { ...decided, status: "failed", finishedAt: new Date().toISOString(), result: "No se pudo completar la operación" };
-    }
+    return this.fileChanges.decide(user, id, approve);
   }
 
   async listCertificates(user: User, serverId: string): Promise<CertificateInfo[]> {
@@ -1088,262 +677,92 @@ export class InfrastructureService {
 
   async iisInventory(user: User, serverId: string): Promise<IisInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.inventory", {}, async (connector, server, credentials) => {
-      if (typeof connector.getIisInventory !== "function") return { supported: false, sites: [], appPools: [], applications: [], virtualDirectories: [] };
       return connector.getIisInventory(server, credentials);
     });
   }
 
-  async listIisPublishTargets(user: User, serverId: string) {
-    this.require(user, "servers:inventory:read");
-    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.publish_targets", {}, async (connector, server, credentials) => {
-      if (server.os !== "windows" || typeof connector.getIisInventory !== "function") {
-        return { supported: false, serverId: server.id, targets: [], excluded: [] };
-      }
-      const inventory = await connector.getIisInventory(server, credentials);
-      if (!inventory.supported) return { supported: false, serverId: server.id, targets: [], excluded: [] };
-      const pathAllowed = (physicalPath: string | null): string | null => {
-        if (!physicalPath) return null;
-        try {
-          return resolveAllowedRemotePath(server, physicalPath, true).path;
-        } catch {
-          return null;
-        }
-      };
-      const targets: Array<{
-        kind: "site" | "application" | "virtual_directory";
-        siteName: string;
-        targetPath: string;
-        physicalPath: string;
-        state: string | null;
-        applicationPool: string | null;
-      }> = [];
-      const excluded: Array<{ kind: string; siteName: string; targetPath: string; physicalPath: string | null; reason: string }> = [];
-      for (const site of inventory.sites) {
-        const normalized = pathAllowed(site.physicalPath);
-        if (normalized) {
-          targets.push({ kind: "site", siteName: site.name, targetPath: "/", physicalPath: normalized, state: site.state, applicationPool: null });
-        } else {
-          excluded.push({ kind: "site", siteName: site.name, targetPath: "/", physicalPath: site.physicalPath, reason: site.physicalPath ? "physicalPath fuera de las rutas permitidas" : "sin physicalPath" });
-        }
-      }
-      const siteStates = new Map(inventory.sites.map((site) => [site.name.toLowerCase(), site.state]));
-      for (const application of inventory.applications) {
-        const targetPath = normalizeIisPath(application.path);
-        const normalized = pathAllowed(application.physicalPath);
-        if (normalized) {
-          targets.push({
-            kind: "application",
-            siteName: application.siteName,
-            targetPath,
-            physicalPath: normalized,
-            state: siteStates.get(application.siteName.toLowerCase()) ?? null,
-            applicationPool: application.applicationPool,
-          });
-        } else {
-          excluded.push({ kind: "application", siteName: application.siteName, targetPath, physicalPath: application.physicalPath, reason: application.physicalPath ? "physicalPath fuera de las rutas permitidas" : "sin physicalPath" });
-        }
-      }
-      for (const virtualDirectory of inventory.virtualDirectories) {
-        const targetPath = normalizeIisPath(virtualDirectory.path);
-        const normalized = pathAllowed(virtualDirectory.physicalPath);
-        if (normalized) {
-          targets.push({
-            kind: "virtual_directory",
-            siteName: virtualDirectory.siteName,
-            targetPath,
-            physicalPath: normalized,
-            state: siteStates.get(virtualDirectory.siteName.toLowerCase()) ?? null,
-            applicationPool: virtualDirectory.applicationPool,
-          });
-        } else {
-          excluded.push({ kind: "virtual_directory", siteName: virtualDirectory.siteName, targetPath, physicalPath: virtualDirectory.physicalPath, reason: virtualDirectory.physicalPath ? "physicalPath fuera de las rutas permitidas" : "sin physicalPath" });
-        }
-      }
-      return { supported: true, serverId: server.id, targets, excluded };
-    });
+  async listIisPublishTargets(user: User, serverId: string): Promise<IisPublishTargetsInfo> {
+    return this.webPublishing.listIisTargets(user, serverId);
   }
 
-  async createIisWebPage(user: User, serverId: string, input: unknown) {
-    this.require(user, "servers:write");
-    const parsed = parseDiagnostic(iisWebPageCreateSchema, input ?? {}, "Los parámetros de la página web IIS no son válidos");
-    if (!isCompleteHtmlDocument(parsed.html)) throw new ValidationError("La página web debe ser un documento HTML completo");
-    const targetPath = normalizeIisPath(parsed.targetPath);
-    const target = await this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "iis.publish_target", {
-      siteName: parsed.siteName,
-      targetPath,
-    }, async (connector, server, credentials) => {
-      if (server.os !== "windows" || typeof connector.getIisInventory !== "function") {
-        throw new ValidationError("IIS solo está disponible en servidores Windows con WinRM");
-      }
-      const inventory = await connector.getIisInventory(server, credentials);
-      if (!inventory.supported) throw new ValidationError("IIS no está instalado o no está disponible en el servidor");
-      const site = inventory.sites.find((item) => item.name.toLowerCase() === parsed.siteName.toLowerCase());
-      if (!site) throw new ValidationError("Sitio IIS no encontrado");
-      if (targetPath === "/") {
-        const physicalPath = site.physicalPath ? resolveAllowedRemotePath(server, site.physicalPath, true).path : null;
-        if (!physicalPath) throw new ValidationError("El sitio IIS no tiene ruta física");
-        return { kind: "site" as const, siteName: site.name, targetPath: "/", physicalPath, state: site.state, applicationPool: null };
-      }
-      const application = inventory.applications.find((item) => item.siteName.toLowerCase() === site.name.toLowerCase() && normalizeIisPath(item.path) === targetPath);
-      if (application) {
-        if (!application.physicalPath) throw new ValidationError("La aplicación IIS no tiene ruta física");
-        return {
-          kind: "application" as const,
-          siteName: site.name,
-          targetPath,
-          physicalPath: resolveAllowedRemotePath(server, application.physicalPath, true).path,
-          state: site.state,
-          applicationPool: application.applicationPool,
-        };
-      }
-      const virtualDirectory = inventory.virtualDirectories.find((item) => item.siteName.toLowerCase() === site.name.toLowerCase() && normalizeIisPath(item.path) === targetPath);
-      if (virtualDirectory) {
-        if (!virtualDirectory.physicalPath) throw new ValidationError("El directorio virtual IIS no tiene ruta física");
-        return {
-          kind: "virtual_directory" as const,
-          siteName: site.name,
-          targetPath,
-          physicalPath: resolveAllowedRemotePath(server, virtualDirectory.physicalPath, true).path,
-          state: site.state,
-          applicationPool: virtualDirectory.applicationPool,
-        };
-      }
-      throw new ValidationError("Aplicación o directorio virtual IIS no encontrado");
-    });
-    const auditDetails: Record<string, string | number | boolean | null> = {
-      siteName: target.siteName,
-      targetPath: target.targetPath,
-      kind: target.kind,
-      fileName: parsed.fileName,
-    };
-    return this.connectorInvocation.invoke(user, serverId, filesInvocationPolicy("servers:write"), "files.web_page_iis", auditDetails, async (connector, server, credentials) => {
-      const directory = resolveAllowedRemotePath(server, joinWindowsSubfolder(target.physicalPath, parsed.subfolder), true);
-      const joined = `${directory.path}${directory.path.endsWith("\\") ? "" : "\\"}${parsed.fileName}`;
-      const filePath = resolveAllowedRemotePath(server, joined, false);
-      const sameDirectory = directory.path.toLowerCase() === directory.root.toLowerCase();
-      if (!sameDirectory) {
-        if (typeof connector.createFolder !== "function") throw new ConnectorError("La creación de carpetas no está disponible");
-        await connector.createFolder(server, credentials, { root: filePath.root, path: directory.path });
-      }
-      if (typeof connector.writeTextFile !== "function") throw new ConnectorError("La publicación de páginas web no está disponible");
-      await connector.writeTextFile(server, credentials, {
-        root: filePath.root,
-        path: filePath.path,
-        content: parsed.html,
-        overwrite: parsed.overwrite ?? true,
-      });
-      const bytesWritten = Buffer.byteLength(parsed.html, "utf8");
-      auditDetails.directory = directory.path.slice(0, 500);
-      auditDetails.bytes = bytesWritten;
-      return {
-        serverId: server.id,
-        kind: target.kind,
-        siteName: target.siteName,
-        targetPath: target.targetPath,
-        siteState: target.state,
-        applicationPool: target.applicationPool,
-        root: filePath.root,
-        physicalPath: target.physicalPath,
-        directory: directory.path,
-        fileName: parsed.fileName,
-        path: filePath.path,
-        bytesWritten,
-        deployed: true,
-      };
-    });
+  async createIisWebPage(user: User, serverId: string, input: unknown): Promise<WebPageResult> {
+    return this.webPublishing.publishIis(user, serverId, input);
   }
 
   async windowsDetails(user: User, serverId: string): Promise<WindowsDetails> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.details", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsDetails !== "function") {
-        return { supported: false, os: null, hardware: null, bios: null, licensing: [], physicalDisks: [] };
-      }
       return connector.getWindowsDetails(server, credentials);
     });
   }
 
   async windowsFeatures(user: User, serverId: string): Promise<WindowsFeaturesInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.features", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsFeatures !== "function") return { supported: false, source: null, features: [] };
       return connector.getWindowsFeatures(server, credentials);
     });
   }
 
   async windowsVolumes(user: User, serverId: string): Promise<WindowsVolumesInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.volumes", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsVolumes !== "function") return { supported: false, bitLockerAvailable: false, volumes: [] };
       return connector.getWindowsVolumes(server, credentials);
     });
   }
 
   async windowsHotfixes(user: User, serverId: string): Promise<WindowsHotfixesInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.hotfixes", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsHotfixes !== "function") return { supported: false, hotfixes: [] };
       return connector.getWindowsHotfixes(server, credentials);
     });
   }
 
   async windowsFirewallPolicy(user: User, serverId: string): Promise<WindowsFirewallPolicy> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.firewall_policy", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsFirewallPolicy !== "function") return { supported: false, profiles: [], rules: [], truncated: false };
       return connector.getWindowsFirewallPolicy(server, credentials);
     });
   }
 
   async windowsVss(user: User, serverId: string): Promise<WindowsVssInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.vss", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsVssInventory !== "function") return { supported: false, vssAvailable: false, shadowCopies: [], shadowStorage: [] };
       return connector.getWindowsVssInventory(server, credentials);
     });
   }
 
   async windowsSessions(user: User, serverId: string): Promise<WindowsSessionsInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.sessions", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsSessions !== "function") return { supported: false, sessions: [] };
       return connector.getWindowsSessions(server, credentials);
     });
   }
 
   async windowsNetworkProfiles(user: User, serverId: string): Promise<WindowsNetworkProfilesInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.network_profiles", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsNetworkProfiles !== "function") return { supported: false, profiles: [] };
       return connector.getWindowsNetworkProfiles(server, credentials);
     });
   }
 
   async windowsLocalUsers(user: User, serverId: string): Promise<WindowsLocalUsersInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.local_users", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsLocalUsers !== "function") return { supported: false, users: [], groups: [] };
       return connector.getWindowsLocalUsers(server, credentials);
     });
   }
 
   async windowsUpdateCompliance(user: User, serverId: string): Promise<WindowsUpdateCompliance> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.update_compliance", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsUpdateCompliance !== "function") {
-        return { supported: false, pending: [], history: [], rebootRequired: false, truncated: false, lastSearchAt: null };
-      }
       return connector.getWindowsUpdateCompliance(server, credentials);
     });
   }
 
   async windowsDisks(user: User, serverId: string): Promise<WindowsDisksInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.disks", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsDisksInventory !== "function") return { supported: false, smartAvailable: false, disks: [] };
       return connector.getWindowsDisksInventory(server, credentials);
     });
   }
 
   async windowsDiskQuotas(user: User, serverId: string): Promise<WindowsDiskQuotasInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.disk_quotas", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsDiskQuotasInventory !== "function") return { supported: false, quotasAvailable: false, quotas: [] };
       return connector.getWindowsDiskQuotasInventory(server, credentials);
     });
   }
 
   async windowsCertificates(user: User, serverId: string): Promise<WindowsCertificatesInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "windows.certificates", {}, async (connector, server, credentials) => {
-      if (typeof connector.getWindowsCertificates !== "function") return { supported: false, certificates: [] };
       return connector.getWindowsCertificates(server, credentials);
     });
   }
@@ -1430,600 +849,63 @@ export class InfrastructureService {
   }
 
   async listOperationCatalog(user: User) {
-    this.require(user, "servers:read");
-    return operationCatalog.map((operation) => {
-      const metadata = operationMetadata(operation);
-      return {
-        id: operation.id,
-        version: operation.version,
-        title: operation.title,
-        description: operation.description,
-        os: operation.os,
-        connector: operation.connector,
-        permission: operation.permission,
-        risk: operation.risk,
-        requiresApproval: operation.requiresApproval,
-        supportsDryRun: operation.supportsDryRun,
-        timeoutMs: operation.timeoutMs,
-        maxAttempts: operation.maxAttempts,
-        supportsRollback: operation.supportsRollback,
-        requiredApprovals: metadata.requiredApprovals,
-        maxOutputBytes: metadata.maxOutputBytes,
-        idempotent: metadata.idempotent,
-        warnings: metadata.warnings,
-        examples: metadata.examples,
-        allowed: can(user, operation.permission),
-        paramsSchema: metadata.paramsSchema,
-      };
-    });
+    return this.operations.listOperationCatalog(user);
   }
 
   async listRunbooks(user: User) {
-    this.require(user, "servers:read");
-    return { runbooks: runbookCatalog, integrity: runbookCatalogIntegrity };
+    return this.operations.listRunbooks(user);
   }
 
   async getOperationCatalogIntegrity(user: User) {
-    this.require(user, "servers:read");
-    const pinned = config.operationCatalogDigest.toLowerCase();
-    return {
-      ...operationCatalogIntegrity,
-      pinned: Boolean(pinned),
-      matchesPinned: pinned ? pinned === operationCatalogIntegrity.digest : null,
-    };
-  }
-
-  private async notifyOperation(
-    event: string,
-    operation: OperationRequest,
-    extra: { actorId?: string; target?: string; approvalCount?: number; requiredApprovals?: number; status?: string },
-  ): Promise<void> {
-    const urls = validWebhookUrls(config.notificationWebhookUrls);
-    if (!urls.length) return;
-    let summary: string | null = null;
-    let target: string | null = extra.target ?? null;
-    try {
-      const plan = JSON.parse(operation.planJson) as { summary?: unknown; target?: unknown };
-      if (!target && typeof plan.target === "string") target = plan.target;
-      if (typeof plan.summary === "string") summary = plan.summary;
-    } catch {
-      // Plan inválido: la notificación sigue siendo válida con los campos básicos.
-    }
-    try {
-      await sendWebhookNotifications(urls, {
-        event,
-        operationId: operation.id,
-        operationType: operation.operationId,
-        serverId: operation.serverId,
-        serverName: operation.serverName,
-        status: extra.status ?? operation.status,
-        target,
-        summary,
-        approvalCount: extra.approvalCount ?? operation.approvalCount ?? null,
-        requiredApprovals: extra.requiredApprovals ?? operation.requiredApprovals ?? null,
-        actorId: extra.actorId ?? null,
-        timestamp: new Date().toISOString(),
-      });
-    } catch {
-      // Las notificaciones son best-effort: nunca afectan la solicitud, aprobación o ejecución.
-    }
-  }
-
-  private redactOperation(operation: OperationRequest): OperationRequest {
-    const definition = getOperationDefinition(operation.operationId);
-    if (!definition?.secretParams?.length) return operation;
-    return { ...operation, paramsJson: redactOperationParamsJson(definition.secretParams, operation.paramsJson) };
+    return this.operations.getOperationCatalogIntegrity(user);
   }
 
   async listOperations(user: User): Promise<OperationRequest[]> {
-    this.require(user, "servers:read");
-    const operations = await this.repository.listOperations({
-      allowedServerIds: user.allowedServerIds,
-      ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
-    });
-    return operations.map((operation) => this.redactOperation(operation));
+    return this.operations.listOperations(user);
   }
 
   async getOperation(user: User, id: string): Promise<OperationRequest> {
-    this.require(user, "servers:read");
-    const operation = await this.repository.getOperation(id, {
-      allowedServerIds: user.allowedServerIds,
-      ...(can(user, "actions:approve") ? {} : { requestedBy: user.id }),
-    });
-    if (!operation) throw new MissingEntityError("Solicitud de operación no encontrada");
-    return this.redactOperation(operation);
+    return this.operations.getOperation(user, id);
   }
 
   async listOperationWindows(user: User): Promise<OperationWindow[]> {
-    this.require(user, "servers:read");
-    const windows = await this.repository.listOperationWindows();
-    return windows.filter((window) => window.serverId === null || user.allowedServerIds === null || user.allowedServerIds.includes(window.serverId));
+    return this.operations.listOperationWindows(user);
   }
 
   async createOperationWindow(user: User, input: { name: string; kind: string; serverId?: string | null; startsAt: string; endsAt: string }): Promise<OperationWindow> {
-    this.require(user, "settings:manage");
-    const parsedInput = operationWindowInputSchema.safeParse(input);
-    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Datos de la ventana no válidos");
-    const { name, kind, serverId: requestedServerId, startsAt: startsAtRaw, endsAt: endsAtRaw } = parsedInput.data;
-    const startsAt = new Date(startsAtRaw);
-    const endsAt = new Date(endsAtRaw);
-    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) throw new ValidationError("Las fechas de la ventana no son válidas");
-    if (endsAt.getTime() <= startsAt.getTime()) throw new ValidationError("La ventana debe terminar después de iniciar");
-    if (endsAt.getTime() - startsAt.getTime() > 90 * 24 * 60 * 60 * 1000) throw new ValidationError("La ventana no puede superar 90 días");
-    const serverId = requestedServerId ?? null;
-    if (serverId) {
-      const server = await this.repository.getServer(serverId);
-      if (!server) throw new MissingEntityError("Servidor no encontrado");
-      if (user.allowedServerIds !== null && !user.allowedServerIds.includes(serverId)) throw new AccessError("La ventana está fuera de tu alcance");
-    }
-    const created = await this.repository.createOperationWindow({
-      name,
-      kind,
-      serverId,
-      startsAt,
-      endsAt,
-      createdBy: user.id,
-    });
-    await this.repository.addAudit(user.id, "operation.window.created", "operation_window", created.id, {
-      name: created.name,
-      kind: created.kind,
-      serverId: created.serverId,
-      startsAt: created.startsAt,
-      endsAt: created.endsAt,
-    });
-    return created;
+    return this.operations.createOperationWindow(user, input);
   }
 
   async deleteOperationWindow(user: User, id: string): Promise<boolean> {
-    this.require(user, "settings:manage");
-    const deleted = await this.repository.deleteOperationWindow(id);
-    if (!deleted) throw new MissingEntityError("Ventana de operación no encontrada");
-    await this.repository.addAudit(user.id, "operation.window.deleted", "operation_window", id);
-    return true;
-  }
-
-  private async ensureOperationAllowed(serverId: string, at: Date, breakGlass: boolean): Promise<void> {
-    if (breakGlass) return;
-    const windows = (await this.repository.listOperationWindows()).filter((window) => window.serverId === null || window.serverId === serverId);
-    const active = windows.filter((window) => new Date(window.startsAt).getTime() <= at.getTime() && at.getTime() < new Date(window.endsAt).getTime());
-    const freeze = active.find((window) => window.kind === "freeze");
-    if (freeze) throw new ValidationError(`Operación bloqueada por congelamiento activo: ${freeze.name}`);
-    const maintenance = windows.filter((window) => window.kind === "maintenance");
-    if (maintenance.length > 0 && !active.some((window) => window.kind === "maintenance")) {
-      throw new ValidationError("No hay una ventana de mantenimiento activa para este servidor");
-    }
-  }
-
-  private operationConnector(server: ServerRecord, definition: OperationDefinition): ServerConnector {
-    const connector = this.connectors[server.connector];
-    if (!connector) throw new ConnectorError("La operación no está disponible para este servidor");
-    if (!connectorSupports(connector, definition.connectorCapability)) {
-      throw new ConnectorError("El conector no admite operaciones controladas");
-    }
-    return connector;
-  }
-
-  private async prepareOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; breakGlass?: boolean }) {
-    const definition = getOperationDefinition(input.operationId);
-    if (!definition) throw new ValidationError("Operación no permitida");
-    const server = await this.authorizedServer(user, input.serverId, "actions:request");
-    if (server.os !== definition.os || server.connector !== definition.connector) {
-      throw new ValidationError("La operación no aplica al servidor seleccionado");
-    }
-    const parsed = parseControlledOperationParams(definition, input.params ?? {});
-    if (!parsed.success) throw new ValidationError(parsed.message);
-    const params = parsed.params;
-    const breakGlass = input.breakGlass === true;
-    if (breakGlass && user.role !== "root") throw new AccessError("Solo el rol Root puede usar break-glass");
-    await this.ensureOperationAllowed(server.id, new Date(), breakGlass);
-    const connector = this.operationConnector(server, definition);
-    const credentials = this.credentials(server.credentialCiphertext);
-    const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
-    const context = { connector, server, credentials, params };
-    let state: OperationState;
-    try {
-      state = await withTimeout(
-        definition.readState(context),
-        timeoutMs,
-        "Tiempo de preparación de la operación agotado",
-      );
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
-      throw new ConnectorError("No se pudo preparar la operación en el servidor");
-    }
-    try {
-      definition.validateState?.(state, context);
-    } catch (error) {
-      if (error instanceof OperationPreconditionError) throw new ValidationError(error.message);
-      throw error;
-    }
-    const requestedValue = definition.requestedValue(params, state.value);
-    const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
-    const requiredApprovals = operationRequiredApprovals(definition);
-    const warnings = operationWarnings(definition);
-    const activeOperations = await this.repository.listOperations({ allowedServerIds: [server.id] });
-    for (const active of activeOperations) {
-      if (!["pending", "queued", "running"].includes(active.status)) continue;
-      try {
-        const activePlan = JSON.parse(active.planJson) as { target?: unknown };
-        if (typeof activePlan.target === "string" && activePlan.target === state.target) {
-          throw new ValidationError("Ya existe una operación activa sobre el mismo recurso");
-        }
-      } catch (error) {
-        if (error instanceof ValidationError) throw error;
-      }
-    }
-    return { definition, server, params, breakGlass, state, requestedValue, summary, requiredApprovals, warnings };
+    return this.operations.deleteOperationWindow(user, id);
   }
 
   async previewOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; breakGlass?: boolean }) {
-    this.require(user, "actions:request");
-    const parsedInput = operationPreviewSchema.safeParse(input);
-    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Parámetros de vista previa no válidos");
-    const prepared = await this.prepareOperation(user, {
-      operationId: parsedInput.data.operationId,
-      serverId: parsedInput.data.serverId,
-      params: parsedInput.data.params ?? {},
-      ...(parsedInput.data.breakGlass !== undefined ? { breakGlass: parsedInput.data.breakGlass } : {}),
-    });
-    const { definition, state, requestedValue, summary, requiredApprovals, warnings } = prepared;
-    return {
-      dryRun: true,
-      operationId: definition.id,
-      version: definition.version,
-      title: definition.title,
-      risk: definition.risk,
-      summary,
-      target: state.target,
-      before: state.value,
-      requested: requestedValue,
-      impact: { before: state.value, requested: requestedValue },
-      warnings,
-      requiredApprovals,
-      supportsRollback: definition.supportsRollback,
-      maxOutputBytes: definition.maxOutputBytes,
-    };
+    return this.operations.previewOperation(user, input);
   }
 
   async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
-    this.require(user, "actions:request");
-    const parsedInput = operationRequestSchema.safeParse(input);
-    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Parámetros de operación no válidos");
-    const { operationId, serverId, params: rawParams, justification, ticket, breakGlass: breakGlassInput } = parsedInput.data;
-    const prepared = await this.prepareOperation(user, {
-      operationId,
-      serverId,
-      params: rawParams ?? {},
-      ...(breakGlassInput !== undefined ? { breakGlass: breakGlassInput } : {}),
-    });
-    const { definition, server, params, state, requestedValue, summary, requiredApprovals, warnings } = prepared;
-    const plan = {
-      operationId: definition.id,
-      version: definition.version,
-      summary,
-      target: state.target,
-      before: state.value,
-      requested: requestedValue,
-      warnings,
-      requiredApprovals,
-      impact: { before: state.value, requested: requestedValue },
-      ...(state.snapshot !== undefined ? { snapshot: state.snapshot } : {}),
-    };
-    const pending = await this.repository.createOperation({
-      operationId: definition.id,
-      serverId: server.id,
-      params: protectOperationParams(definition.secretParams, params),
-      plan,
-      requestedBy: user,
-      justification,
-      ticket,
-      breakGlass: prepared.breakGlass,
-      requiredApprovals,
-    });
-    await this.repository.addAudit(user.id, "operation.requested", "operation", pending.id, {
-      operationId: definition.id,
-      serverId: server.id,
-      risk: definition.risk,
-      target: state.target,
-      ticket,
-      breakGlass: prepared.breakGlass,
-      requiredApprovals,
-    });
-    if (prepared.breakGlass) {
-      await this.repository.addAudit(user.id, "operation.break_glass.used", "operation", pending.id, {
-        operationId: definition.id,
-        serverId: server.id,
-        ticket,
-      });
-    }
-    await this.notifyOperation("operation.requested", pending, { actorId: user.id, target: state.target });
-    return this.redactOperation(pending);
+    return this.operations.requestOperation(user, input);
   }
 
   async approveOperation(user: User, id: string): Promise<OperationRequest> {
-    this.require(user, "actions:approve");
-    const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
-    if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
-    if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    await this.ensureOperationAllowed(current.serverId, new Date(), current.breakGlass);
-    const definition = getOperationDefinition(current.operationId);
-    const decided = await this.repository.decideOperation(
-      id,
-      { id: user.id, allowedServerIds: user.allowedServerIds },
-      "approved",
-      { maxAttempts: definition?.maxAttempts ?? 1 },
-    );
-    if (!decided) {
-      if ((current.approverIds ?? []).includes(user.id)) throw new ValidationError("Tu cuenta ya aprobó esta solicitud");
-      throw new MissingEntityError("La solicitud ya fue revisada");
-    }
-    const approvalCount = decided.approvalCount ?? 1;
-    const requiredApprovals = decided.requiredApprovals ?? 1;
-    if (decided.status === "pending") {
-      await this.repository.addAudit(user.id, "operation.approval.recorded", "operation", id, {
-        operationId: decided.operationId,
-        serverId: decided.serverId,
-        approvalCount,
-        requiredApprovals,
-      });
-      await this.notifyOperation("operation.approval.recorded", decided, { actorId: user.id, approvalCount, requiredApprovals });
-      return this.redactOperation(decided);
-    }
-    await this.repository.addAudit(user.id, "operation.approved", "operation", id, {
-      operationId: decided.operationId,
-      serverId: decided.serverId,
-      maxAttempts: decided.maxAttempts,
-      approvalCount,
-      requiredApprovals,
-    });
-    await this.notifyOperation("operation.approved", decided, { actorId: user.id, approvalCount, requiredApprovals });
-    return this.redactOperation(decided);
+    return this.operations.approveOperation(user, id);
   }
 
   async cancelOperation(user: User, id: string): Promise<OperationRequest> {
-    this.require(user, "servers:read");
-    const canReviewAny = can(user, "actions:approve");
-    const current = await this.repository.getOperation(id, {
-      allowedServerIds: user.allowedServerIds,
-      ...(canReviewAny ? {} : { requestedBy: user.id }),
-    });
-    if (!current) throw new MissingEntityError("Solicitud de operación no encontrada");
-    if (current.status !== "pending" && current.status !== "queued") throw new ValidationError("Solo se puede cancelar una solicitud pendiente o en cola");
-    const cancelled = await this.repository.cancelOperation(
-      id,
-      { id: user.id, allowedServerIds: user.allowedServerIds },
-      canReviewAny && current.requestedBy !== user.id,
-    );
-    if (!cancelled) throw new MissingEntityError("La solicitud ya fue revisada");
-    await this.repository.addAudit(user.id, "operation.cancelled", "operation", id, {
-      operationId: current.operationId,
-      serverId: current.serverId,
-      requestedBy: current.requestedBy,
-    });
-    await this.notifyOperation("operation.cancelled", cancelled, { actorId: user.id });
-    return this.redactOperation(cancelled);
+    return this.operations.cancelOperation(user, id);
   }
 
   async retryOperation(user: User, id: string): Promise<OperationRequest> {
-    this.require(user, "actions:request");
-    const canReviewAny = can(user, "actions:approve");
-    const original = await this.repository.getOperation(id, {
-      allowedServerIds: user.allowedServerIds,
-      ...(canReviewAny ? {} : { requestedBy: user.id }),
-    });
-    if (!original) throw new MissingEntityError("Solicitud de operación no encontrada");
-    if (original.status !== "failed") throw new ValidationError("Solo se pueden reintentar operaciones fallidas");
-    if (!original.justification || !original.ticket) {
-      throw new ValidationError("La solicitud original no tiene justificación y ticket completos; crea una nueva solicitud");
-    }
-    let params: Record<string, unknown>;
-    try {
-      if (!original.paramsJson || typeof original.paramsJson !== "string") throw new Error("paramsJson inválido");
-      const parsedOriginal = JSON.parse(original.paramsJson) as unknown;
-      if (!parsedOriginal || typeof parsedOriginal !== "object" || Array.isArray(parsedOriginal)) throw new Error("paramsJson inválido");
-      params = revealOperationParams(
-        getOperationDefinition(original.operationId)?.secretParams,
-        parsedOriginal as Record<string, unknown>,
-      );
-    } catch {
-      throw new ValidationError("La solicitud original no tiene parámetros válidos");
-    }
-    const created = await this.requestOperation(user, {
-      operationId: original.operationId,
-      serverId: original.serverId,
-      params,
-      justification: original.justification,
-      ticket: original.ticket,
-      breakGlass: original.breakGlass,
-    });
-    await this.repository.addAudit(user.id, "operation.retry.requested", "operation", created.id, {
-      operationId: created.operationId,
-      serverId: created.serverId,
-      retryOf: original.id,
-    });
-    return created;
+    return this.operations.retryOperation(user, id);
   }
 
   async rejectOperation(user: User, id: string): Promise<OperationRequest> {
-    this.require(user, "actions:approve");
-    const current = await this.repository.getOperation(id, { allowedServerIds: user.allowedServerIds });
-    if (!current || current.status !== "pending") throw new MissingEntityError("Solicitud pendiente no encontrada");
-    if (current.requestedBy === user.id) throw new AccessError("La persona que solicitó el cambio no puede aprobarlo");
-    const decided = await this.repository.decideOperation(id, { id: user.id, allowedServerIds: user.allowedServerIds }, "rejected");
-    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
-    await this.repository.addAudit(user.id, "operation.rejected", "operation", id, {
-      operationId: current.operationId,
-      serverId: current.serverId,
-    });
-    await this.notifyOperation("operation.rejected", decided, { actorId: user.id });
-    return this.redactOperation(decided);
+    return this.operations.rejectOperation(user, id);
   }
 
   async processNextQueuedOperation(workerId: string, now = new Date()): Promise<boolean> {
-    return this.operationQueue.processNext(workerId, async (operation) => {
-      const outcome = await this.executeClaimedOperation(operation);
-      const willRetry = outcome.status === "failed" && outcome.retryable && operation.attempts < operation.maxAttempts;
-      const event = outcome.status === "succeeded" ? "operation.succeeded" : willRetry ? "operation.retry.scheduled" : "operation.failed";
-      await this.notifyOperation(event, operation, {
-        status: outcome.status === "succeeded" ? "succeeded" : willRetry ? "queued" : "failed",
-      });
-      return outcome;
-    }, now);
-  }
-
-  private async executeClaimedOperation(operation: OperationRequest): Promise<OperationExecutionOutcome> {
-    const failed = (message: string, audit: OperationAuditDetails, retryable = false, errorSummary = message): OperationExecutionOutcome => ({
-      status: "failed",
-      result: serializeOperationResult({
-        operationId: operation.operationId,
-        auditRef: `operation:${operation.id}`,
-        status: "failed",
-        error: message,
-      }, DEFAULT_OPERATION_MAX_OUTPUT_BYTES),
-      audit,
-      retryable,
-      errorSummary,
-    });
-    const baseAudit: OperationAuditDetails = { operationId: operation.operationId, serverId: operation.serverId, rollback: "not_attempted" };
-    const definition = getOperationDefinition(operation.operationId);
-    if (!definition) return failed("Operación no soportada", baseAudit);
-    const server = await this.repository.getServer(operation.serverId);
-    if (!server) return failed("Servidor no encontrado", baseAudit);
-    let connector: ServerConnector;
-    let credentials: ServerCredentials;
-    try {
-      connector = this.operationConnector(server, definition);
-      credentials = this.credentials(server.credentialCiphertext);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error(`Fallo al preparar ejecución de operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
-      return failed("No se pudo preparar la ejecución", baseAudit, false, "No se pudo preparar la ejecución");
-    }
-    let rawParams: unknown;
-    try {
-      rawParams = JSON.parse(operation.paramsJson) as unknown;
-    } catch {
-      return failed("Parámetros inválidos", baseAudit);
-    }
-    if (!rawParams || typeof rawParams !== "object" || Array.isArray(rawParams)) {
-      return failed("Parámetros inválidos", baseAudit);
-    }
-    try {
-      rawParams = revealOperationParams(definition.secretParams, rawParams as Record<string, unknown>);
-    } catch {
-      return failed("Parámetros inválidos", baseAudit);
-    }
-    const parsed = parseControlledOperationParams(definition, rawParams);
-    if (!parsed.success) return failed("Parámetros inválidos", baseAudit);
-    const params = parsed.params;
-    const context = { connector, server, credentials, params };
-    const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
-    let requestedValue: OperationStateValue = definition.id === "windows.firewall.rule.update"
-      ? ""
-      : definition.requestedValue(params);
-    const timeoutMs = Math.min(definition.timeoutMs, config.operationTimeoutMs);
-    let previousValue: OperationStateValue | undefined;
-    let previousSnapshot: unknown;
-    let target = "";
-    let rollback: "not_needed" | "not_supported" | "succeeded" | "failed" = "not_needed";
-    try {
-      const before = await withTimeout(
-        definition.readState(context),
-        timeoutMs,
-        "Tiempo de lectura del estado inicial agotado",
-      );
-      definition.validateState?.(before, context);
-      requestedValue = definition.requestedValue(params, before.value);
-      previousValue = before.value;
-      previousSnapshot = before.snapshot;
-      target = before.target;
-      await withTimeout(
-        definition.apply(context, requestedValue, { revert: false }),
-        timeoutMs,
-        "Tiempo de ejecución de la operación agotado",
-      );
-      const after = await withTimeout(
-        definition.readState(context),
-        timeoutMs,
-        "Tiempo de verificación de la operación agotado",
-      );
-      target = after.target;
-      if (after.value !== requestedValue) throw new Error("La verificación posterior no coincide con el estado solicitado");
-      const result = {
-        operationId: definition.id,
-        auditRef: `operation:${operation.id}`,
-        status: "succeeded",
-        summary,
-        target,
-        changes: { before: previousValue, requested: requestedValue, observed: after.value },
-        before: previousValue,
-        requested: requestedValue,
-        observed: after.value,
-        verified: true,
-        ...(typeof after.value === "boolean" ? { enabled: after.value } : {}),
-        ...(definition.resultExtras ? definition.resultExtras(after) : {}),
-      };
-      return {
-        status: "succeeded",
-        result: serializeOperationResult(result, definition.maxOutputBytes),
-        audit: { operationId: definition.id, serverId: operation.serverId, target, verified: true },
-      };
-    } catch (error) {
-      if (previousValue !== undefined) {
-        if (definition.supportsRollback) {
-          try {
-            await withTimeout(
-              definition.apply(context, previousValue, { revert: true, snapshot: previousSnapshot }),
-              timeoutMs,
-              "Tiempo de rollback de la operación agotado",
-            );
-            rollback = "succeeded";
-          } catch {
-            rollback = "failed";
-          }
-        } else {
-          rollback = "not_supported";
-        }
-      }
-      const detail = error instanceof Error ? error.message : String(error);
-      let safeDetail = detail.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300);
-      for (const field of definition.secretParams ?? []) {
-        const secret = params[field];
-        if (typeof secret === "string" && secret.length >= 4) {
-          safeDetail = safeDetail.split(secret).join("[redacted]");
-        }
-      }
-      console.error(`Fallo al ejecutar operación (${definition.id}) con ${server.host}: ${safeDetail.slice(0, 400)}`);
-      return {
-        status: "failed",
-        result: serializeOperationResult({
-          operationId: definition.id,
-          auditRef: `operation:${operation.id}`,
-          status: "failed",
-          summary,
-          target,
-          changes: {
-            before: previousValue ?? null,
-            requested: requestedValue,
-            observed: null,
-          },
-          before: previousValue ?? null,
-          requested: requestedValue,
-          error: "No se pudo completar la operación",
-          ...(safeDetail ? { errorDetail: safeDetail } : {}),
-          rollback,
-        }, definition.maxOutputBytes),
-        audit: {
-          operationId: definition.id,
-          serverId: operation.serverId,
-          target: target || null,
-          rollback,
-        },
-        retryable: false,
-        errorSummary: `No se pudo completar la operación (rollback: ${rollback})`,
-      };
-    }
+    return this.operations.processNextQueuedOperation(workerId, now);
   }
 
   async overview(user: User) {
@@ -2096,9 +978,6 @@ export class InfrastructureService {
       "windows.event_export",
       details,
       async (connector, server, credentials) => {
-        if (typeof connector.exportEventLog !== "function") {
-          return { supported: false, source: null, format, lineCount: 0, truncated: false, content: "" };
-        }
         return connector.exportEventLog(server, credentials, {
           logName: query.logName,
           ...(query.level ? { level: query.level } : {}),
@@ -2173,9 +1052,6 @@ export class InfrastructureService {
       { since },
       async (connector, server, credentials) => {
         const checkedAt = new Date().toISOString();
-        if (typeof connector.getWindowsDetails !== "function") {
-          return { supported: false, rebooted: null, lastBootAt: null, since, checkedAt };
-        }
         const details = await connector.getWindowsDetails(server, credentials);
         const lastBootAt = details.supported ? (details.os?.lastBootAt ?? null) : null;
         let rebooted: boolean | null = null;
@@ -2189,51 +1065,8 @@ export class InfrastructureService {
     );
   }
 
-  async createWebPage(user: User, serverId: string, input: unknown) {
-    this.require(user, "servers:write");
-    const auditDetails: Record<string, string | number | boolean | null> = {};
-    return this.connectorInvocation.invoke(
-      user,
-      serverId,
-      filesInvocationPolicy("servers:write"),
-      "files.web_page",
-      auditDetails,
-      async (connector, server, credentials) => {
-        const parsed = parseDiagnostic(webPageCreateSchema, input ?? {}, "Los parámetros de la página web no son válidos");
-        if (!isCompleteHtmlDocument(parsed.html)) throw new ValidationError("La página web debe ser un documento HTML completo");
-        const directory = resolveAllowedRemotePath(server, parsed.directory, true);
-        const separator = server.os === "windows" ? "\\" : "/";
-        const joined = `${directory.path}${directory.path.endsWith(separator) ? "" : separator}${parsed.fileName}`;
-        const target = resolveAllowedRemotePath(server, joined, false);
-        const sameDirectory = server.os === "windows"
-          ? directory.path.toLowerCase() === directory.root.toLowerCase()
-          : directory.path === directory.root;
-        if (!sameDirectory) {
-          if (typeof connector.createFolder !== "function") throw new ConnectorError("La creación de carpetas no está disponible");
-          await connector.createFolder(server, credentials, { root: target.root, path: directory.path });
-        }
-        if (typeof connector.writeTextFile !== "function") throw new ConnectorError("La publicación de páginas web no está disponible");
-        await connector.writeTextFile(server, credentials, {
-          root: target.root,
-          path: target.path,
-          content: parsed.html,
-          overwrite: parsed.overwrite ?? true,
-        });
-        const bytesWritten = Buffer.byteLength(parsed.html, "utf8");
-        auditDetails.directory = directory.path.slice(0, 500);
-        auditDetails.fileName = parsed.fileName;
-        auditDetails.bytes = bytesWritten;
-        return {
-          serverId: server.id,
-          root: target.root,
-          directory: directory.path,
-          fileName: parsed.fileName,
-          path: target.path,
-          bytesWritten,
-          deployed: true,
-        };
-      },
-    );
+  async createWebPage(user: User, serverId: string, input: unknown): Promise<WebPageResult> {
+    return this.webPublishing.publishPath(user, serverId, input);
   }
 
   async listServerFiles(user: User, serverId: string, correlationId?: string): Promise<RemoteFileSummary[]> {
@@ -2279,9 +1112,7 @@ export class InfrastructureService {
     const auditDetails: Record<string, string | number | boolean | null> = { fileName: "index.html" };
     return this.connectorInvocation.invoke(user, serverId, adminInvocationPolicy("servers:write", false), "files.deploy", auditDetails, async (connector, server, credentials) => {
       const bytes = encodeUtf8(content);
-      if (!/<!doctype\s+html/i.test(content) || !/<html(?:\s|>)/i.test(content) || !/<\/html\s*>/i.test(content)) {
-        throw new ValidationError("El despliegue requiere un documento HTML completo");
-      }
+      assertCompleteHtmlDocument(content, "El despliegue requiere un documento HTML completo");
       if (!connector.writeIndexFile) throw new ConnectorError("La publicación no está disponible");
       await connector.writeIndexFile(server, credentials, bytes);
       auditDetails.bytes = bytes.byteLength;

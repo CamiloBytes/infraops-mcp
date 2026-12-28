@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 Object.assign(process.env, {
@@ -213,9 +212,34 @@ test("WinRM: inventario IIS normaliza directorios virtuales", async () => {
   }]);
 });
 
-test("WinRM: inventario IIS expande variables de entorno en rutas físicas y logs", () => {
-  const source = readFileSync(new URL("../src/connectors/winrm-connector.ts", import.meta.url), "utf8");
-  assert.match(source, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$site\.PhysicalPath\)/);
-  assert.match(source, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$site\.logFile\.directory\)/);
-  assert.match(source, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$_\.PhysicalPath\)/);
+test("WinRM: inventario IIS expande variables de entorno en rutas f?sicas y logs", async () => {
+  const { buildWinRmScript, WINRM_SCRIPT_MODE_CONTRACT } = await import("../dist/connectors/winrm-script.js");
+  const { winRmModes } = await import("../dist/connectors/winrm-connector.js");
+  const script = buildWinRmScript();
+  assert.match(script, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$site\.PhysicalPath\)/);
+  assert.match(script, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$site\.logFile\.directory\)/);
+  assert.match(script, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$_\.PhysicalPath\)/);
+  assert.ok(WINRM_SCRIPT_MODE_CONTRACT.fragments.length >= 6);
+  const branchModes = new Set();
+  for (const fragment of WINRM_SCRIPT_MODE_CONTRACT.fragments) {
+    for (const match of fragment.matchAll(/\$mode -eq '([^']+)'/g)) branchModes.add(match[1]);
+  }
+  assert.deepEqual([...branchModes].sort(), [...winRmModes].sort());
+});
+
+test("WinRM: coerci?n compartida de resultados normaliza booleanos, textos y objetos", async () => {
+  const { asArray, asBool, asObject, isConfirmedTrue, textOrNull } = await import("../dist/connectors/result-coercion.js");
+  assert.equal(asBool(true), true);
+  assert.equal(asBool("True"), true);
+  assert.equal(asBool(1), true);
+  assert.equal(asBool("false"), false);
+  assert.equal(isConfirmedTrue([{ value: "true" }]), true);
+  assert.equal(isConfirmedTrue("no"), false);
+  assert.deepEqual(asArray("x"), ["x"]);
+  assert.deepEqual(asArray(null), []);
+  assert.deepEqual(asObject({ a: 1 }, {}), { a: 1 });
+  assert.deepEqual(asObject([1], { fallback: true }), { fallback: true });
+  assert.equal(textOrNull(""), null);
+  assert.equal(textOrNull(42), "42");
+  assert.equal(textOrNull("abcdef", 3), "abc");
 });

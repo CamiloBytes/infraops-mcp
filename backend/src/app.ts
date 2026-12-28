@@ -14,6 +14,7 @@ import { registerAuthController, registerAuditController, registerMcpController,
 import { createInfraGraphqlSchema } from "./graphql/schema.js";
 import { graphqlUserContext } from "./graphql/context.js";
 import type { ConnectorRegistry, InfrastructureRepository } from "./interfaces/index.js";
+import type { OperationLedger } from "./operations/operation-ledger.js";
 import { createCloudProviders } from "./cloud/index.js";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -35,16 +36,17 @@ async function checkPostgresReadiness() {
   await sessionPool.query("SELECT 1");
 }
 
-export function createApp({ repository, registry, sessionStore, cloudService, readinessCheck = checkPostgresReadiness }: {
+export function createApp({ repository, registry, sessionStore, cloudService, operationLedger, readinessCheck = checkPostgresReadiness }: {
   repository: InfrastructureRepository;
   registry: ConnectorRegistry;
   sessionStore: session.Store;
   cloudService?: CloudService;
+  operationLedger?: OperationLedger;
   readinessCheck?: () => Promise<unknown>;
 }) {
   const app = express();
   const authentication = new AuthenticationService(repository);
-  const infrastructure = new InfrastructureService(repository, registry);
+  const infrastructure = new InfrastructureService(repository, registry, operationLedger);
   app.locals.infrastructure = infrastructure;
   const providers = createCloudProviders();
   const connectionStore = new CloudConnectionService(new PrismaCloudConnectionRepository(), providers);

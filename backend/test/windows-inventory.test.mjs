@@ -12,6 +12,7 @@ Object.assign(process.env, {
 
 const { InfrastructureService } = await import("../dist/services/infrastructure-service.js");
 const { WinRmConnector } = await import("../dist/connectors/winrm-connector.js");
+const { SshConnector } = await import("../dist/connectors/ssh-connector.js");
 const { encryptSecret } = await import("../dist/crypto.js");
 
 function makeServer(connector, host) {
@@ -240,7 +241,7 @@ test("inventario Windows: roles/features y volúmenes/BitLocker usan capability 
       audits.push({ actorId, eventType, targetType, targetId, details });
     },
   };
-  const service = new InfrastructureService(repository, { winrm, ssh: { capabilities: ["inventory"] } });
+  const service = new InfrastructureService(repository, { winrm, ssh: new SshConnector(async () => "") });
   const admin = { id: randomUUID(), email: "admin@inventory.test", displayName: "Admin", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
 
   const features = await service.windowsFeatures(admin, windows.id);

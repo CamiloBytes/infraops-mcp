@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Permission, User } from "@infraops/contracts";
 import type { CloudService, InfrastructureService } from "../services/index.js";
-import { ValidationError } from "../services/infrastructure-service.js";
+import { can } from "../services/authorization-service.js";
+import { AccessError, ValidationError } from "../services/errors.js";
 
 export type CapabilityPermission = Permission | readonly Permission[] | null;
 export type CapabilityInputShape = Record<string, z.ZodType>;
@@ -45,6 +46,12 @@ export function defineCapability<Shape extends CapabilityInputShape>(definition:
     inputSchema: definition.inputSchema,
     errorMessage: definition.errorMessage,
     async invoke(args, context) {
+      const permissions = definition.permission === null
+        ? []
+        : Array.isArray(definition.permission) ? definition.permission : [definition.permission];
+      if (!permissions.every((permission) => can(context.user, permission))) {
+        throw new AccessError("No tienes permiso para esta operación");
+      }
       const parsed = schema.safeParse(args);
       if (!parsed.success) {
         throw new ValidationError(parsed.error.issues[0]?.message ?? "Parámetros de capability no válidos");
