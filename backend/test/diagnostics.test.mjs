@@ -391,3 +391,17 @@ test("WinRM: readTextFile respeta el truncado real para archivos UTF-16/ANSI", a
   assert.equal(file.truncated, false);
   assert.match(file.content, /ShellClassInfo/);
 });
+
+test("WinRM: time_sync normaliza detalle Unicode y estado de sincronización", async () => {
+  const connector = new WinRmConnector(async (_server, _credentials, mode) => {
+    if (mode !== "timeSync") return null;
+    return { synchronized: true, configured: true, timezone: "Romance Standard Time", detail: "Precisión: -23 | Demora de raíz: 0 | Dispersión de raíz: 0" };
+  });
+  const server = { host: "win-srv.invalid", port: 5986 };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const result = await connector.timeSync(server, credentials);
+  assert.equal(result.synchronized, true);
+  assert.equal(result.configured, true);
+  assert.match(result.detail ?? "", /Precisión/);
+  assert.doesNotMatch(result.detail ?? "", /¢|¡|\uFFFD/);
+});

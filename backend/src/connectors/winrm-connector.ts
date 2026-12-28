@@ -979,11 +979,46 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     if ($null -ne $rename) { $reasons += 'Pending file renames' }
     [pscustomobject]@{ required = ($reasons.Count -gt 0); reasons = $reasons }
   } elseif ($mode -eq 'timeSync') {
-    $status = @(w32tm /query /status 2>$null)
-    $sourceLine = @($status | Where-Object { $_ -match '^Source:' } | Select-Object -First 1)
-    $configured = ($sourceLine.Count -gt 0)
+    $status = @()
+    $stdoutText = ''
+    try {
+      $oemCodePage = 437
+      try {
+        $oemCodePage = [System.Globalization.CultureInfo]::InstalledUICulture.TextInfo.OEMCodePage
+        if (-not $oemCodePage) { $oemCodePage = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage }
+      } catch {}
+      $oemEncoding = $null
+      try { $oemEncoding = [System.Text.Encoding]::GetEncoding([int]$oemCodePage) } catch { $oemEncoding = [System.Text.Encoding]::Default }
+      $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+      $startInfo.FileName = (Join-Path $env:SystemRoot 'System32\w32tm.exe')
+      $startInfo.Arguments = '/query /status'
+      $startInfo.UseShellExecute = $false
+      $startInfo.RedirectStandardOutput = $true
+      $startInfo.RedirectStandardError = $true
+      $startInfo.CreateNoWindow = $true
+      $startInfo.StandardOutputEncoding = $oemEncoding
+      $startInfo.StandardErrorEncoding = $oemEncoding
+      $w32Process = [System.Diagnostics.Process]::Start($startInfo)
+      $stdoutText = $w32Process.StandardOutput.ReadToEnd()
+      $stderrText = $w32Process.StandardError.ReadToEnd()
+      $w32Process.WaitForExit()
+      if ($stdoutText) { $status = @($stdoutText -split '\r?\n' | Where-Object { $_.Trim() -ne '' }) }
+    } catch {
+      $status = @()
+    }
+    $configured = $false
     $synchronized = $null
-    if ($configured) { $synchronized = ($sourceLine[0] -notmatch 'Local CMOS Clock|Free-running') }
+    try {
+      $w32Params = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' -ErrorAction SilentlyContinue
+      $timeType = if ($w32Params -and $null -ne $w32Params.Type) { [string]$w32Params.Type } else { '' }
+      $w32Service = Get-Service -Name W32Time -ErrorAction SilentlyContinue
+      if ($null -ne $w32Service) {
+        $configured = ($timeType -ne 'NoSync')
+        if ($configured -and $status.Count -gt 0) {
+          $synchronized = -not ($stdoutText -match 'LOCL|Local CMOS Clock|CMOS local|Free-running|Free running')
+        }
+      }
+    } catch {}
     [pscustomobject]@{
       synchronized = $synchronized
       configured = $configured

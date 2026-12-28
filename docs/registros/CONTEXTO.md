@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: corrección de time_sync Windows (bloque 2AR)
+
+### Objetivo
+
+Corregir el mojibake CP437/OEM en `servers.time_sync.detail`, hacer independiente del idioma la detección de sincronización horaria y dejar el script WinRM validado sintácticamente.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/winrm-connector.ts`:
+  - `timeSync` ejecuta `w32tm.exe /query /status` mediante `ProcessStartInfo` con `StandardOutputEncoding`/`StandardErrorEncoding` usando la página OEM instalada (con fallback 437/Default), evitando el mojibake CP437 (`¢`/`¡`) y decodificando correctamente `Precisión`, `raíz`, `Dispersión`.
+  - `configured` y `synchronized` se calculan desde el registro (`W32Time\Parameters\Type`) y el servicio `W32Time` en lugar de buscar la clave inglesa `Source:`, por lo que funciona en Windows en español; se detecta referencia local mediante `LOCL`/`Local CMOS Clock`/`CMOS local`/`Free-running`.
+- `backend/test/diagnostics.test.mjs`: prueba de normalización de `time_sync` con detalle Unicode y sin caracteres corruptos.
+- Script PowerShell extraído y validado con `System.Management.Automation.Language.Parser` (sintaxis OK).
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 133 pruebas totales, 128 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Observaciones de entorno VMware sin cambio de código: `windows_disk_quotas.volume=null` por WMI en la VM, contadores SMART de horas/errores nulos por firmware virtual, DNS de `example.com` restringido en el laboratorio.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: robustez concurrente de inventario Windows (bloque 2AQ)
 
 ### Objetivo
