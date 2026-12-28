@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: aviso de aprobación parcial en el panel (bloque 2AV)
+
+### Objetivo
+
+Mostrar en el panel un estado/alerta explícito cuando una operación crítica queda `pending` con aprobaciones parciales (por ejemplo 1/2), actualizar el mensaje tras aprobar y evitar que el panel diga que la operación se ejecutó cuando en realidad falta otra aprobación.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (incluye el arreglo de verificación de servicios del bloque 2AU en `ca65662`, pendiente de desplegar y revalidar en vivo).
+- `frontend/src/operations.ts`: `operationApprovalProgress` calcula `partial`, `remaining` y la etiqueta `Aprobación parcial 1/2 · falta 1 aprobación` para operaciones `pending` con aprobaciones parciales.
+- `frontend/src/hooks/useApprovals.ts`: la consulta GraphQL de operaciones ahora solicita `requiredApprovals`, `approvalCount` y `approverIds`; la mutación de aprobación devuelve esos campos y el toast diferencia aprobación parcial (indica cuántas faltan) de operación encolada/ejecutada.
+- `frontend/src/pages/DashboardPages.tsx`: en **Aprobaciones** se muestra un badge y una alerta con el número de operaciones con aprobación parcial, un badge por fila con el progreso exacto y el detalle del plan indica cuántas aprobaciones faltan; `approverIds` ya llega desde GraphQL para ocultar el botón a quien ya aprobó.
+- Pruebas: `frontend/test/operations.test.mjs` (helper de progreso parcial) y `frontend/test/ui-standards.test.mjs` (consulta GraphQL, aviso en panel y mensaje de falta de aprobación).
+- `docs/guias/GUIA_MCP_OPERACIONES.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 144 pruebas totales, 139 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Pendiente de validar visualmente en el panel desplegado tras actualizar el servidor; no se ejecutaron mutaciones reales.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: verificación estable de servicios Windows y detalle de fallo saneado (bloque 2AU)
 
 ### Objetivo
@@ -48,6 +71,7 @@ Validar por MCP contra el servidor `infraops` las capacidades de la sección 1 p
 - Flujo completo en vivo con aprobación múltiple (solicitud `caafce88-47f6-458f-8120-b8e768232603`, `windows.rdp.set_enabled` con RDP ya deshabilitado, sin cambio real): tras la primera aprobación de un Admin quedó `pending` con `approvalCount=1`, `requiredApprovals=2` y `approverIds` con un aprobador; la segunda aprobación de otra cuenta Admin distinta pasó a cola y el worker ejecutó en 1 intento: `status=succeeded`, `approvalCount=2`, `approverIds` con dos IDs distintos, `result.auditRef=operation:caafce88-47f6-458f-8120-b8e768232603`, `verified=true`, `observed=false`, `finishedAt=2026-12-28T02:45:14.447Z`.
 - Mejora de UX detectada durante la prueba: al registrar una aprobación parcial (1/2) el panel debe mostrar una alerta/estado temporal explícito de que faltan aprobaciones (pendiente por implementar).
 - Flujo de aprobación única en vivo (solicitud `2d2772c0-0e4a-41d1-af2e-3edc8340f26f`, `windows.service.control` restart de `Spooler`, ticket `TEST-MCP-005`): aprobada por una cuenta Admin y ejecutada por el worker en 1 intento, pero terminó `failed` con `lastError="No se pudo completar la operación (rollback: succeeded)"`, `rollback=succeeded` y `auditRef=operation:2d2772c0-0e4a-41d1-af2e-3edc8340f26f`. El servicio Spooler sí se reinició: PID pasó de `2060` a `6424` y quedó `Running`. Posible causa: la verificación inmediata leyó un estado transitorio del servicio tras el reinicio; requiere revisar el log del backend (`Fallo al ejecutar operación (windows.service.control)`) y considerar reintento acotado de verificación. Validado en vivo que el resultado fallido también incluye `auditRef`.
+- Repetición de la Prueba A (solicitud `86b79184-f328-4fdb-a3d5-d32a6414e9bf`, mismo `windows.service.control` restart de `Spooler`, ticket `TEST-MCP-006`): aprobada por una cuenta Admin y ejecutada en 1 intento con `status=succeeded`, `auditRef=operation:86b79184-f328-4fdb-a3d5-d32a6414e9bf`, `before/requested/observed=running`, `verified=true`, `finishedAt=2026-12-28T03:09:44.196Z`; el PID de Spooler pasó de `6424` a `3932`. Confirma que el fallo anterior fue intermitente (carrera en la verificación inmediata tras el reinicio) y refuerza la necesidad de reintento/espera acotada en la verificación de servicios.
 - No cubierto en vivo: entrega de webhooks y `OPERATION_CATALOG_DIGEST` fijado (solo pruebas unitarias). La auditoría no se pudo consultar por MCP porque el token actual no tiene `audit:read`.
 
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: alta de usuarios locales desde Usuarios y roles (bloque 2AT)

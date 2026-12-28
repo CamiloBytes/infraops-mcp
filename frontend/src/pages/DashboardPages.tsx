@@ -6,7 +6,7 @@ import { ActivityList, CreateLocalUserForm, RoleGuide, UserPolicyRow } from "../
 import { EmptyState, PageHeading, SectionHeading, RequestError } from "../molecules";
 import { Badge, Button, ButtonLink, Panel, Status } from "../atoms";
 import { date, serverLocationLabels } from "../format";
-import { formatOperationValue, interpretOperation, operationActions } from "../operations";
+import { formatOperationValue, interpretOperation, operationActions, operationApprovalProgress } from "../operations";
 import type { ApiError } from "../api";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
@@ -193,6 +193,7 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
 }) {
   const [decisionId, setDecisionId] = useState<string | null>(null);
   const canRequestOperation = can(user, "actions:request");
+  const partialOperations = operations.filter((item) => operationApprovalProgress(item).partial);
   async function decide(id: string, approve: boolean) {
     setDecisionId(id);
     try { await decideAction(id, approve); }
@@ -246,11 +247,18 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
       </table>{!fileChanges.length && <EmptyState title="No hay solicitudes de archivos" text="Los cambios de carpetas y permisos aparecerán aquí." />}</div>
     </div>
     <div className="mt-8">
-      <h2 className="mb-3 font-display text-xl font-bold tracking-tight text-ink">Operaciones controladas</h2>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h2 className="m-0 font-display text-xl font-bold tracking-tight text-ink">Operaciones controladas</h2>
+        {partialOperations.length > 0 && <Badge tone="warn" role="status">{partialOperations.length} con aprobación parcial</Badge>}
+      </div>
+      {partialOperations.length > 0 && <div role="status" className="mb-3 rounded-lg border border-[#f0d0c1] bg-[#fff7f3] px-3 py-2 text-[12px] text-[#8a4b2a]">
+        Hay {partialOperations.length === 1 ? "una operación pendiente" : `${partialOperations.length} operaciones pendientes`} de aprobaciones adicionales. Cada operación crítica requiere aprobadores distintos antes de ejecutarse.
+      </div>}
       <div className={table.wrap}><table className={table.root}>
         <thead><tr><th className={table.th}>Operación</th><th className={table.th}>Servidor</th><th className={table.th}>Solicitó</th><th className={table.th}>Estado</th><th className={table.th}>Fecha</th><th className={table.th} /></tr></thead>
         <tbody>{operations.map((item) => {
           const view = interpretOperation(item);
+          const approval = operationApprovalProgress(item);
           const allowed = operationActions(item, user.id, { canApprove, canRequest: canRequestOperation });
           return <tr key={item.id}>
             <td className={table.td}><div className="font-semibold text-ink">{view.summary}</div><div className="mt-1 font-mono text-[11px] text-muted">{item.operationId} · {item.id.slice(0, 8)}</div>
@@ -266,13 +274,13 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
                   {view.plan.target && <><dt className="font-semibold">Recurso</dt><dd className="m-0 break-all">{view.plan.target}</dd></>}
                   {view.plan.before !== undefined && <><dt className="font-semibold">Antes</dt><dd className="m-0 break-all">{formatOperationValue(view.plan.before)}</dd></>}
                   {view.plan.requested !== undefined && <><dt className="font-semibold">Solicitado</dt><dd className="m-0 break-all">{formatOperationValue(view.plan.requested)}</dd></>}
-                  <dt className="font-semibold">Aprobaciones</dt><dd className="m-0">{item.approvalCount}/{item.requiredApprovals}</dd>
+                  <dt className="font-semibold">Aprobaciones</dt><dd className="m-0">{approval.approvalCount}/{approval.requiredApprovals}{approval.partial ? ` · ${approval.remaining === 1 ? "falta 1 aprobación" : `faltan ${approval.remaining} aprobaciones`}` : ""}</dd>
                   {view.warnings.length > 0 && <><dt className="font-semibold">Advertencias</dt><dd className="m-0"><ul className="m-0 list-disc space-y-0.5 pl-4">{view.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></dd></>}
                 </dl>
               </details>}
             </td>
             <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
-            <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
+            <td className={table.td}><div className="flex flex-col items-start gap-1"><Status status={item.status} />{approval.partial && <Badge tone="warn" role="status" className="max-w-[240px] whitespace-normal text-left">{approval.label}</Badge>}</div></td><td className={table.td}>{date(item.createdAt)}</td>
             <td className={table.td}>{item.status === "pending" || item.status === "queued"
               ? <div className="flex flex-wrap items-center gap-1.5">
                 {allowed.approve && <>

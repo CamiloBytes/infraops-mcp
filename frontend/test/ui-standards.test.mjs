@@ -74,6 +74,12 @@ test("las operaciones comparten presentación, acciones y carga de datos en el f
   assert.match(module, /runConfirmedMutation/);
   assert.match(dashboard, /interpretOperation/);
   assert.match(dashboard, /operationActions/);
+  assert.match(dashboard, /operationApprovalProgress/);
+  assert.match(dashboard, /aprobación parcial/);
+  assert.match(approvals, /requiredApprovals/);
+  assert.match(approvals, /approvalCount/);
+  assert.match(approvals, /approverIds/);
+  assert.match(approvals, /Falta 1 aprobación/);
   assert.match(history, /usePanelResource/);
   assert.match(history, /interpretOperation/);
   assert.match(windows, /usePanelResource/);

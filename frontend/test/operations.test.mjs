@@ -6,6 +6,7 @@ const {
   initialOperationValues,
   interpretOperation,
   operationActions,
+  operationApprovalProgress,
   operationFieldLabel,
   operationFormFields,
   parseOperationListValue,
@@ -124,6 +125,26 @@ test("operations frontend: acciones permitidas según estado, solicitante y perm
   assert.equal(noRetry.retry, false);
   const finished = operationActions({ ...base, status: "succeeded" }, "user-1", { canApprove: true, canRequest: true });
   assert.equal(finished.approve || finished.cancel || finished.retry, false);
+});
+
+test("operations frontend: aprobación parcial muestra aviso y aprobaciones faltantes", () => {
+  const partial = operationApprovalProgress({ status: "pending", approvalCount: 1, requiredApprovals: 2 });
+  assert.equal(partial.partial, true);
+  assert.equal(partial.remaining, 1);
+  assert.match(partial.label, /Aprobación parcial 1\/2/);
+  assert.match(partial.label, /falta 1 aprobación/);
+
+  const several = operationApprovalProgress({ status: "pending", approvalCount: 1, requiredApprovals: 3 });
+  assert.equal(several.partial, true);
+  assert.match(several.label, /faltan 2 aprobaciones/);
+
+  const waiting = operationApprovalProgress({ status: "pending", approvalCount: 0, requiredApprovals: 2 });
+  assert.equal(waiting.partial, false);
+  assert.equal(waiting.remaining, 2);
+  assert.equal(waiting.label, "0/2");
+
+  const queued = operationApprovalProgress({ status: "queued", approvalCount: 1, requiredApprovals: 2 });
+  assert.equal(queued.partial, false);
 });
 
 test("operations frontend: formulario dinámico soporta listas como kbArticleIds", () => {

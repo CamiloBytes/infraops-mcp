@@ -5,7 +5,7 @@ import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
 import { useFeedback } from "../providers/FeedbackProvider";
 
-const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } fileChanges { id serverId serverName operation paramsJson requestedBy requestedByName approvedBy status createdAt finishedAt result } operations { id operationId serverId serverName paramsJson planJson requestedBy requestedByName approvedBy status createdAt finishedAt result justification ticket attempts maxAttempts availableAt lastError breakGlass } }";
+const query = "query { actions { id serverId serverName serviceName action requestedBy requestedByName approvedBy status createdAt finishedAt result } fileChanges { id serverId serverName operation paramsJson requestedBy requestedByName approvedBy status createdAt finishedAt result } operations { id operationId serverId serverName paramsJson planJson requestedBy requestedByName approvedBy status createdAt finishedAt result justification ticket attempts maxAttempts requiredApprovals approvalCount approverIds availableAt lastError breakGlass } }";
 
 export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
@@ -81,16 +81,27 @@ export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
         confirmLabel: approve ? "Aprobar y ejecutar" : "Rechazar",
         tone: approve ? "default" : "danger",
       },
-      mutate: () => gql<Record<typeof field, { status: OperationStatus }>>(
-        `mutation($id: ID!) { ${field}(id: $id) { id status } }`, { id },
+      mutate: () => gql<Record<typeof field, { id: string; status: OperationStatus; approvalCount: number; requiredApprovals: number; approverIds: string[] }>>(
+        `mutation($id: ID!) { ${field}(id: $id) { id status approvalCount requiredApprovals approverIds } }`, { id },
       ),
       toast: showToast,
       refresh,
       handleError,
       message: (response) => {
-        const status = response[field].status;
+        const operation = response[field];
+        const status = operation.status;
         if (!approve) return { text: "Operación rechazada" };
         if (status === "failed") return { text: "Operación aprobada. Falló la ejecución o verificación.", error: true };
+        if (status === "pending") {
+          const required = Math.max(1, operation.requiredApprovals ?? 1);
+          const count = Math.max(0, operation.approvalCount ?? 0);
+          const remaining = Math.max(0, required - count);
+          return {
+            text: remaining > 0
+              ? `Aprobación registrada (${count}/${required}). ${remaining === 1 ? "Falta 1 aprobación" : `Faltan ${remaining} aprobaciones`} de otra persona.`
+              : "Aprobación registrada; la operación sigue pendiente.",
+          };
+        }
         if (status === "queued" || status === "running") return { text: "Operación aprobada y encolada para ejecución" };
         return { text: "Operación aprobada, ejecutada y verificada" };
       },

@@ -168,6 +168,27 @@ export function operationActions(
   };
 }
 
+export interface OperationApprovalProgress {
+  partial: boolean;
+  approvalCount: number;
+  requiredApprovals: number;
+  remaining: number;
+  label: string;
+}
+
+export function operationApprovalProgress(
+  item: Pick<OperationRequest, "status" | "approvalCount" | "requiredApprovals">,
+): OperationApprovalProgress {
+  const approvalCount = Number.isFinite(item.approvalCount) ? Math.max(0, item.approvalCount) : 0;
+  const requiredApprovals = Number.isFinite(item.requiredApprovals) ? Math.max(1, item.requiredApprovals) : 1;
+  const remaining = Math.max(0, requiredApprovals - approvalCount);
+  const partial = item.status === "pending" && approvalCount > 0 && remaining > 0;
+  const label = partial
+    ? `Aprobación parcial ${approvalCount}/${requiredApprovals} · ${remaining === 1 ? "falta 1 aprobación" : `faltan ${remaining} aprobaciones`}`
+    : `${approvalCount}/${requiredApprovals}`;
+  return { partial, approvalCount, requiredApprovals, remaining, label };
+}
+
 export type OperationFormFieldKind = "select" | "boolean" | "list" | "number" | "text" | "password";
 
 export interface OperationFormField {
