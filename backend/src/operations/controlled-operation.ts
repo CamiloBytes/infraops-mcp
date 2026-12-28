@@ -59,6 +59,9 @@ export interface CapabilityOperationDefinition<Id extends string, C extends Conn
   summarize: (params: never) => string;
   connectorCapability: C;
   secretParams?: readonly string[];
+  warnings?: readonly string[];
+  examples?: readonly Record<string, unknown>[];
+  requiredApprovals?: number;
   normalizeParams?: (params: Record<string, unknown>) => Record<string, unknown>;
   readState: (context: OperationContext<C>) => Promise<OperationState>;
   requestedValue: (params: Record<string, unknown>, currentValue?: OperationStateValue) => OperationStateValue;
@@ -86,6 +89,9 @@ export interface RegisteredOperation<Id extends string = string> {
   summarize: (params: never) => string;
   connectorCapability: ConnectorCapability;
   secretParams?: readonly string[];
+  warnings?: readonly string[];
+  examples?: readonly Record<string, unknown>[];
+  requiredApprovals?: number;
   normalizeParams?: (params: Record<string, unknown>) => Record<string, unknown>;
   readState: (context: OperationRuntimeContext) => Promise<OperationState>;
   requestedValue: (params: Record<string, unknown>, currentValue?: OperationStateValue) => OperationStateValue;
@@ -124,6 +130,9 @@ export function defineOperation<Id extends string, C extends ConnectorCapability
     summarize: definition.summarize,
     connectorCapability: definition.connectorCapability,
     ...(definition.secretParams ? { secretParams: definition.secretParams } : {}),
+    ...(definition.warnings ? { warnings: definition.warnings } : {}),
+    ...(definition.examples ? { examples: definition.examples } : {}),
+    ...(definition.requiredApprovals ? { requiredApprovals: definition.requiredApprovals } : {}),
     readState: (context) => definition.readState(capabilityContext(context)),
     requestedValue: definition.requestedValue,
     apply: (context, value, options) => definition.apply(capabilityContext(context), value, options),

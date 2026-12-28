@@ -80,6 +80,8 @@ export function OperationsHistoryPage() {
                     {plan.target && <><dt className="font-semibold">Objetivo</dt><dd className="m-0 break-all">{plan.target}</dd></>}
                     {plan.before !== undefined && <><dt className="font-semibold">Antes</dt><dd className="m-0 break-all">{formatOperationValue(plan.before)}</dd></>}
                     {plan.requested !== undefined && <><dt className="font-semibold">Solicitado</dt><dd className="m-0 break-all">{formatOperationValue(plan.requested)}</dd></>}
+                    <dt className="font-semibold">Aprobaciones</dt><dd className="m-0">{item.approvalCount}/{item.requiredApprovals}{item.approverIds?.length ? ` (${item.approverIds.map((id) => id.slice(0, 8)).join(", ")})` : ""}</dd>
+                    {view.warnings.length > 0 && <><dt className="font-semibold">Advertencias</dt><dd className="m-0"><ul className="m-0 list-disc space-y-0.5 pl-4">{view.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></dd></>}
                     {item.ticket && <><dt className="font-semibold">Ticket</dt><dd className="m-0">{item.ticket}</dd></>}
                     {item.justification && <><dt className="font-semibold">Justificación</dt><dd className="m-0 break-words">{item.justification}</dd></>}
                     {view.resultText && <><dt className="font-semibold">Resultado</dt><dd className="m-0 break-words">{view.resultText}</dd></>}

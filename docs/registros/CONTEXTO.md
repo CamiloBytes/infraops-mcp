@@ -1,5 +1,35 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: sección 1 del motor de operaciones (bloque 2AS)
+
+### Objetivo
+
+Cerrar la sección 1 del Subplan 02 (motor de operaciones controladas): metadatos de catálogo con ejemplos y advertencias por operación, firma/integridad SHA-256 del catálogo en despliegue, aprobación múltiple configurable para operaciones críticas, plantillas de runbook aprobadas y versionadas, vista previa de impacto/dry-run enriquecida, bloqueo por recurso, notificaciones webhook, verificación de retorno tras reinicio y referencia explícita de auditoría en el resultado.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/catalog-metadata.ts` (nuevo): `operationMetadata`, `operationRequiredApprovals` (críticas usan `CRITICAL_OPERATION_APPROVALS`, por defecto 2, rango 1-5; override explícito por operación), `operationWarnings` (aprobación, riesgo crítico, sin rollback, secretos y timeout largo), ejemplos por esquema y `computeOperationCatalogIntegrity` (SHA-256 canónico del catálogo).
+- `backend/src/operations/controlled-operation.ts`: metadatos opcionales `warnings`, `examples` y `requiredApprovals` en `defineOperation`; `catalog.ts` calcula `operationCatalogIntegrity` y expone `verifyOperationCatalogIntegrity`; `start.ts` valida `OPERATION_CATALOG_DIGEST` al arrancar y registra el digest.
+- `backend/src/operations/runbooks.ts` (nuevo): plantillas aprobadas/versionadas con pasos validados contra el catálogo y `runbookCatalogIntegrity`; `runbooks.list` en MCP y `GET /api/operations/runbooks`.
+- `backend/src/operations/windows/*`, `backend/src/operations/linux.ts`: ejemplos explícitos para tareas programadas, usuarios locales, binding IIS, certificados y systemd; advertencias específicas en operaciones críticas.
+- `backend/src/config.ts`, `backend/src/notifications.ts` (nuevo): `CRITICAL_OPERATION_APPROVALS`, `OPERATION_CATALOG_DIGEST` y `NOTIFICATION_WEBHOOK_URLS`; webhooks JSON best-effort (máx. 10, timeout 5 s) sin bloquear ni exponer secretos.
+- `backend/prisma/schema.prisma` + migración `20261227080000_operation_multi_approval`: columnas `required_approvals` y `approver_ids UUID[]`; `prisma-infrastructure-repository.ts` registra aprobadores y solo encola al alcanzar el número requerido (transacción con bloqueo `FOR UPDATE`).
+- `contracts/src/index.ts`, `backend/src/types/domain.ts`, `backend/src/graphql/schema.ts`: `requiredApprovals`, `approvalCount`, `approverIds`; catálogo con `warnings`, `examples` y `requiredApprovals`.
+- `backend/src/services/infrastructure-service.ts`: plan enriquecido (`warnings`, `requiredApprovals`, `impact`), bloqueo por recurso activo (mismo `target` en `pending`/`queued`/`running`), auditoría `operation.approval.recorded`, notificaciones de ciclo de vida, `auditRef` en resultado y `verifyReboot`.
+- `backend/src/capabilities/registry.ts`: `operations.catalog_integrity`, `runbooks.list` y `servers.reboot_verification` (total 70 capabilities).
+- `backend/src/validation/inputs.ts`, `backend/src/controllers/operations-controller.ts`: esquema de verificación de reinicio, integridad en `GET /api/operations/catalog` y ruta de runbooks.
+- Frontend: `frontend/src/operations.ts`, `frontend/src/organisms/ServerOperations.tsx`, `frontend/src/pages/DashboardPages.tsx`, `frontend/src/pages/OperationsHistoryPage.tsx`: advertencias/ejemplos/aprobaciones requeridas en la solicitud, plan de impacto y progreso de aprobaciones en **Aprobaciones**, detalle con aprobadores y advertencias en **Trabajos**; no se permite aprobar dos veces con la misma cuenta.
+- Pruebas: `backend/test/operations-engine.test.mjs` (nuevo), `operations.test.mjs`, `operations-queue.test.mjs`, `operations-timeout.test.mjs`, `capabilities.test.mjs` y `frontend/test/operations.test.mjs`; `docs/reglas/REGLAS_DESARROLLO.md`, `docs/guias/GUIA_MCP_OPERACIONES.md` y `docs/planes/PLAN_SUB_02_OPERACIONES_CONTROLADAS_WINDOWS.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 138 pruebas totales, 133 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Migración nueva requiere `prisma migrate deploy` (el arranque normal ya ejecuta `runMigrations`).
+- Sin secretos registrados. Las pruebas reales de mutación MCP/panel con aprobación múltiple quedan pendientes de autorización explícita y de un recurso reversible concreto en el laboratorio.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: corrección de time_sync Windows (bloque 2AR)
 
 ### Objetivo

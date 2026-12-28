@@ -6,7 +6,7 @@ import { ActivityList, RoleGuide, UserPolicyRow } from "../organisms";
 import { EmptyState, PageHeading, SectionHeading, RequestError } from "../molecules";
 import { Badge, Button, ButtonLink, Panel, Status } from "../atoms";
 import { date, serverLocationLabels } from "../format";
-import { interpretOperation, operationActions } from "../operations";
+import { formatOperationValue, interpretOperation, operationActions } from "../operations";
 import type { ApiError } from "../api";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
@@ -259,7 +259,18 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
                 {item.ticket && <span className="font-medium text-ink">Ticket {item.ticket}</span>}
                 {item.ticket && item.justification ? " · " : ""}
                 {item.justification}
-              </div>}</td>
+              </div>}
+              {(view.plan.target || view.plan.before !== undefined || view.plan.requested !== undefined || view.warnings.length > 0 || item.status === "pending") && <details className="mt-1 text-[11px] text-muted">
+                <summary className="cursor-pointer font-semibold text-brand">Ver plan</summary>
+                <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 rounded-lg bg-brand-soft p-2">
+                  {view.plan.target && <><dt className="font-semibold">Recurso</dt><dd className="m-0 break-all">{view.plan.target}</dd></>}
+                  {view.plan.before !== undefined && <><dt className="font-semibold">Antes</dt><dd className="m-0 break-all">{formatOperationValue(view.plan.before)}</dd></>}
+                  {view.plan.requested !== undefined && <><dt className="font-semibold">Solicitado</dt><dd className="m-0 break-all">{formatOperationValue(view.plan.requested)}</dd></>}
+                  <dt className="font-semibold">Aprobaciones</dt><dd className="m-0">{item.approvalCount}/{item.requiredApprovals}</dd>
+                  {view.warnings.length > 0 && <><dt className="font-semibold">Advertencias</dt><dd className="m-0"><ul className="m-0 list-disc space-y-0.5 pl-4">{view.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></dd></>}
+                </dl>
+              </details>}
+            </td>
             <td className={table.td}>{item.serverName}</td><td className={table.td}>{item.requestedByName}</td>
             <td className={table.td}><Status status={item.status} /></td><td className={table.td}>{date(item.createdAt)}</td>
             <td className={table.td}>{item.status === "pending" || item.status === "queued"
@@ -268,6 +279,7 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
                   <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, true)}>{decisionId === item.id ? "Procesando…" : "Aprobar"}</Button>
                   <Button variant="mini" disabled={decisionId !== null} onClick={() => decideOp(item.id, false)}>Rechazar</Button>
                 </>}
+                {item.status === "pending" && item.approverIds?.includes(user.id) && <span className="text-[11px] font-semibold text-[#3f6da8]">Ya aprobaste</span>}
                 {allowed.cancel && <Button variant="outline" disabled={decisionId !== null} onClick={() => cancelOp(item.id)}>{decisionId === item.id ? "Procesando…" : allowed.cancelLabel}</Button>}
                 {item.status === "queued" && <span className="text-[11px] font-semibold text-[#3f6da8]">En cola</span>}
               </div>

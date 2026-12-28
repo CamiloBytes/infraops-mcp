@@ -25,10 +25,11 @@ const password = "password123";
 const passwordHash = await bcrypt.hash(password, 4);
 const admin1 = { id: randomUUID(), email: "admin1@test.local", displayName: "Admin Uno", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
 const admin2 = { id: randomUUID(), email: "admin2@test.local", displayName: "Admin Dos", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
+const admin3 = { id: randomUUID(), email: "admin3@test.local", displayName: "Admin Tres", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
 const reader = { id: randomUUID(), email: "reader@test.local", displayName: "Lector", role: "reader", provider: "local", allowedServerIds: null, permissionOverrides: {} };
 const scopedAdmin = { id: randomUUID(), email: "scoped@test.local", displayName: "Admin Acotado", role: "admin", provider: "local", allowedServerIds: [], permissionOverrides: {} };
 const rootUser = { id: randomUUID(), email: "root@test.local", displayName: "Root", role: "root", provider: "local", allowedServerIds: null, permissionOverrides: {} };
-const users = [admin1, admin2, reader, scopedAdmin, rootUser];
+const users = [admin1, admin2, admin3, reader, scopedAdmin, rootUser];
 
 const windowsServer = {
   id: randomUUID(),
@@ -105,6 +106,9 @@ const repository = {
       ticket: input.ticket ?? null,
       attempts: 0,
       maxAttempts: 1,
+      requiredApprovals: Math.max(1, Math.min(5, input.requiredApprovals ?? 1)),
+      approvalCount: 0,
+      approverIds: [],
       availableAt: new Date().toISOString(),
       lastError: null,
       lockedAt: null,
@@ -148,12 +152,18 @@ const repository = {
     const operation = operations.get(id);
     if (!operation || operation.status !== "pending" || operation.requestedBy === actor.id) return null;
     if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(operation.serverId)) return null;
-    operation.approvedBy = actor.id;
     if (decision === "rejected") {
+      operation.approvedBy = actor.id;
       operation.status = "rejected";
       operation.finishedAt = new Date().toISOString();
       operation.result = "Rechazada";
-    } else {
+      return structuredClone(operation);
+    }
+    if ((operation.approverIds ?? []).includes(actor.id)) return null;
+    operation.approverIds = [...(operation.approverIds ?? []), actor.id];
+    operation.approvalCount = operation.approverIds.length;
+    operation.approvedBy = actor.id;
+    if (operation.approvalCount >= (operation.requiredApprovals ?? 1)) {
       operation.status = "queued";
       operation.attempts = 0;
       operation.maxAttempts = options.maxAttempts ?? 1;
@@ -774,6 +784,11 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const text = await response.text();
     const initial = { status: response.status, json: text ? JSON.parse(text) : null };
     if (response.ok && method === "POST" && /^\/api\/operations\/[^/]+\/approve$/.test(path)) {
+      const operation = initial.json?.operation;
+      const finalResponse = response;
+      if (operation?.status === "pending" && operation.approvalCount < operation.requiredApprovals) {
+        await app.locals.infrastructure.approveOperation(rootUser, operation.id);
+      }
       for (let processed = 0; processed < 100; processed += 1) {
         if (!(await app.locals.infrastructure.processNextQueuedOperation("test-worker"))) break;
       }
@@ -782,9 +797,16 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
         headers: { origin: "http://localhost:5173", ...(cookie ? { cookie } : {}) },
       });
       const refreshedText = await refreshed.text();
-      return { status: response.status, json: refreshedText ? JSON.parse(refreshedText) : null };
+      return { status: finalResponse.status, json: refreshedText ? JSON.parse(refreshedText) : null };
     }
     return initial;
+  }
+  async function approveCritical(infrastructure, id) {
+    const first = await infrastructure.approveOperation(admin2, id);
+    if (first.status === "pending" && first.approvalCount < first.requiredApprovals) {
+      return infrastructure.approveOperation(admin3, id);
+    }
+    return first;
   }
   async function login(email) {
     const result = await request("/api/auth/local", { method: "POST", body: { email, password } });
@@ -829,6 +851,15 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sysctl.set" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_enabled" && entry.connector === "ssh"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
+    assert.equal(catalog.json.integrity.algorithm, "sha256");
+    assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
+    assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.power.control" && entry.requiredApprovals === 2));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.requiredApprovals === 1));
+    const runbooks = await request("/api/operations/runbooks", { cookie: admin1Cookie });
+    assert.equal(runbooks.status, 200);
+    assert.ok(runbooks.json.runbooks.length >= 4 && runbooks.json.runbooks.every((runbook) => runbook.approved && runbook.version >= 1 && runbook.steps.length > 0));
+    assert.match(runbooks.json.integrity.digest, /^[0-9a-f]{64}$/);
 
     const invalid = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
@@ -969,6 +1000,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(approved.json.operation.status, "succeeded");
     assert.deepEqual(JSON.parse(approved.json.operation.result), {
       operationId: "windows.firewall.rule.set_enabled",
+      auditRef: `operation:${operation.id}`,
       target: "firewall:Mi Regla",
       before: true,
       requested: false,
@@ -1449,7 +1481,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(installSecurityUpdates.status, 201);
     assert.equal(JSON.parse(installSecurityUpdates.json.operation.planJson).before, "pending");
     assert.equal(JSON.parse(installSecurityUpdates.json.operation.planJson).requested, "installed");
-    await app.locals.infrastructure.approveOperation(admin2, installSecurityUpdates.json.operation.id);
+    await approveCritical(app.locals.infrastructure, installSecurityUpdates.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const securityUpdatesApproved = await app.locals.infrastructure.getOperation(admin2, installSecurityUpdates.json.operation.id);
     assert.equal(securityUpdatesApproved.status, "succeeded");
@@ -1468,7 +1500,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.update.install_by_category", serverId: windowsServer.id, params: { category: "definition", maxUpdates: 5 } },
     });
     assert.equal(installDefinitionUpdates.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, installDefinitionUpdates.json.operation.id);
+    await approveCritical(app.locals.infrastructure, installDefinitionUpdates.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const definitionUpdatesApproved = await app.locals.infrastructure.getOperation(admin2, installDefinitionUpdates.json.operation.id);
     assert.equal(definitionUpdatesApproved.status, "succeeded");
@@ -1503,7 +1535,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(extendVolume.status, 201);
     assert.equal(JSON.parse(extendVolume.json.operation.planJson).before, String(10 * 1024 ** 3));
     assert.equal(JSON.parse(extendVolume.json.operation.planJson).requested, String(20 * 1024 ** 3));
-    await app.locals.infrastructure.approveOperation(admin2, extendVolume.json.operation.id);
+    await approveCritical(app.locals.infrastructure, extendVolume.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const extendedVolume = await app.locals.infrastructure.getOperation(admin2, extendVolume.json.operation.id);
     assert.equal(extendedVolume.status, "succeeded");
@@ -1516,7 +1548,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.volume.extend", serverId: windowsServer.id, params: { driveLetter: "D", sizeGB: 30 } },
     });
     assert.equal(failedVolumeExtend.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, failedVolumeExtend.json.operation.id);
+    await approveCritical(app.locals.infrastructure, failedVolumeExtend.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const failedVolumeExtendApproved = await app.locals.infrastructure.getOperation(admin2, failedVolumeExtend.json.operation.id);
     assert.equal(failedVolumeExtendApproved.status, "failed");
@@ -1557,7 +1589,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.match(storedImportCertificate.paramsJson, /enc:v1:/);
     assert.doesNotMatch(storedImportCertificate.paramsJson, /PfxPassword-123/);
     assert.ok(!storedImportCertificate.paramsJson.includes(testPfxBase64));
-    await app.locals.infrastructure.approveOperation(admin2, importCertificate.json.operation.id);
+    await approveCritical(app.locals.infrastructure, importCertificate.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const importedCertificate = await app.locals.infrastructure.getOperation(admin2, importCertificate.json.operation.id);
     assert.equal(importedCertificate.status, "succeeded");
@@ -1569,7 +1601,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.certificate.import", serverId: windowsServer.id, params: { thumbprint: otherCertificateThumbprint, pfxBase64: testPfxBase64, password: "PfxPassword-123" } },
     });
     assert.equal(failedImportCertificate.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, failedImportCertificate.json.operation.id);
+    await approveCritical(app.locals.infrastructure, failedImportCertificate.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const failedImportedCertificate = await app.locals.infrastructure.getOperation(admin2, failedImportCertificate.json.operation.id);
     assert.equal(failedImportedCertificate.status, "failed");
@@ -1583,7 +1615,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(deleteCertificate.status, 201);
     assert.equal(JSON.parse(deleteCertificate.json.operation.planJson).before, "present");
     assert.equal(JSON.parse(deleteCertificate.json.operation.planJson).requested, "absent");
-    await app.locals.infrastructure.approveOperation(admin2, deleteCertificate.json.operation.id);
+    await approveCritical(app.locals.infrastructure, deleteCertificate.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const deletedCertificate = await app.locals.infrastructure.getOperation(admin2, deleteCertificate.json.operation.id);
     assert.equal(deletedCertificate.status, "succeeded");
@@ -1799,7 +1831,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const registryPlan = JSON.parse(registrySet.json.operation.planJson);
     assert.equal(registryPlan.before, "absent");
     assert.equal(registryPlan.requested, "1");
-    await app.locals.infrastructure.approveOperation(admin2, registrySet.json.operation.id);
+    await approveCritical(app.locals.infrastructure, registrySet.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const registryApproved = await app.locals.infrastructure.getOperation(admin2, registrySet.json.operation.id);
     assert.equal(registryApproved.status, "succeeded");
@@ -1814,7 +1846,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const registryRollbackPlan = JSON.parse(registryRollback.json.operation.planJson);
     assert.equal(registryRollbackPlan.before, "1");
     assert.equal(registryRollbackPlan.requested, "0");
-    await app.locals.infrastructure.approveOperation(admin2, registryRollback.json.operation.id);
+    await approveCritical(app.locals.infrastructure, registryRollback.json.operation.id);
     while (await app.locals.infrastructure.processNextQueuedOperation("test-worker")) { /* drena cola */ }
     const registryRollbackApproved = await app.locals.infrastructure.getOperation(admin2, registryRollback.json.operation.id);
     assert.equal(registryRollbackApproved.status, "failed");
@@ -1865,7 +1897,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(firewallProfileDisable.status, 201);
     assert.equal(JSON.parse(firewallProfileDisable.json.operation.planJson).before, true);
     assert.equal(JSON.parse(firewallProfileDisable.json.operation.planJson).requested, false);
-    await app.locals.infrastructure.approveOperation(admin2, firewallProfileDisable.json.operation.id);
+    await approveCritical(app.locals.infrastructure, firewallProfileDisable.json.operation.id);
     await drainOperations();
     const firewallProfileDisabled = await app.locals.infrastructure.getOperation(admin2, firewallProfileDisable.json.operation.id);
     assert.equal(firewallProfileDisabled.status, "succeeded");
@@ -1878,7 +1910,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.firewall.profile.set_enabled", serverId: windowsServer.id, params: { profile: "public", enabled: true } },
     });
     assert.equal(firewallProfileRollback.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, firewallProfileRollback.json.operation.id);
+    await approveCritical(app.locals.infrastructure, firewallProfileRollback.json.operation.id);
     await drainOperations();
     const firewallProfileRolledBack = await app.locals.infrastructure.getOperation(admin2, firewallProfileRollback.json.operation.id);
     assert.equal(firewallProfileRolledBack.status, "failed");
@@ -1894,7 +1926,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(firewallDefaults.status, 201);
     assert.equal(JSON.parse(firewallDefaults.json.operation.planJson).before, "block|allow");
     assert.equal(JSON.parse(firewallDefaults.json.operation.planJson).requested, "block|block");
-    await app.locals.infrastructure.approveOperation(admin2, firewallDefaults.json.operation.id);
+    await approveCritical(app.locals.infrastructure, firewallDefaults.json.operation.id);
     await drainOperations();
     const firewallDefaultsApproved = await app.locals.infrastructure.getOperation(admin2, firewallDefaults.json.operation.id);
     assert.equal(firewallDefaultsApproved.status, "succeeded");
@@ -1908,7 +1940,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(firewallLogging.status, 201);
     assert.equal(JSON.parse(firewallLogging.json.operation.planJson).before, "true|false|4096");
     assert.equal(JSON.parse(firewallLogging.json.operation.planJson).requested, "true|false|8192");
-    await app.locals.infrastructure.approveOperation(admin2, firewallLogging.json.operation.id);
+    await approveCritical(app.locals.infrastructure, firewallLogging.json.operation.id);
     await drainOperations();
     const firewallLoggingApproved = await app.locals.infrastructure.getOperation(admin2, firewallLogging.json.operation.id);
     assert.equal(firewallLoggingApproved.status, "succeeded");
@@ -1940,7 +1972,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(networkProfileChange.status, 201);
     assert.equal(JSON.parse(networkProfileChange.json.operation.planJson).before, "public");
     assert.equal(JSON.parse(networkProfileChange.json.operation.planJson).requested, "private");
-    await app.locals.infrastructure.approveOperation(admin2, networkProfileChange.json.operation.id);
+    await approveCritical(app.locals.infrastructure, networkProfileChange.json.operation.id);
     await drainOperations();
     const networkProfileApproved = await app.locals.infrastructure.getOperation(admin2, networkProfileChange.json.operation.id);
     assert.equal(networkProfileApproved.status, "succeeded", networkProfileApproved.result ?? "");
@@ -1984,7 +2016,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const storedLocalUserCreate = operations.get(localUserCreate.json.operation.id);
     assert.match(storedLocalUserCreate.paramsJson, /enc:v1:/);
     assert.doesNotMatch(storedLocalUserCreate.paramsJson, /ClaveSegura-1234!/);
-    await app.locals.infrastructure.approveOperation(admin2, localUserCreate.json.operation.id);
+    await approveCritical(app.locals.infrastructure, localUserCreate.json.operation.id);
     await drainOperations();
     const localUserCreated = await app.locals.infrastructure.getOperation(admin2, localUserCreate.json.operation.id);
     assert.equal(localUserCreated.status, "succeeded");
@@ -1998,7 +2030,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.local_user.create", serverId: windowsServer.id, params: { userName: "fallido.local", password: "OtraClave-1234!", description: "Temporal" } },
     });
     assert.equal(failedLocalUserCreate.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, failedLocalUserCreate.json.operation.id);
+    await approveCritical(app.locals.infrastructure, failedLocalUserCreate.json.operation.id);
     await drainOperations();
     const failedLocalUserCreateApproved = await app.locals.infrastructure.getOperation(admin2, failedLocalUserCreate.json.operation.id);
     assert.equal(failedLocalUserCreateApproved.status, "failed");
@@ -2017,7 +2049,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const storedLocalUserPassword = operations.get(localUserPassword.json.operation.id);
     assert.match(storedLocalUserPassword.paramsJson, /enc:v1:/);
     assert.doesNotMatch(storedLocalUserPassword.paramsJson, /NuevaClave-5678!/);
-    await app.locals.infrastructure.approveOperation(admin2, localUserPassword.json.operation.id);
+    await approveCritical(app.locals.infrastructure, localUserPassword.json.operation.id);
     await drainOperations();
     const localUserPasswordApproved = await app.locals.infrastructure.getOperation(admin2, localUserPassword.json.operation.id);
     assert.equal(localUserPasswordApproved.status, "succeeded");
@@ -2042,7 +2074,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(localUserDescription.status, 201);
     assert.equal(JSON.parse(localUserDescription.json.operation.planJson).before, "Cuenta de prueba");
     assert.equal(JSON.parse(localUserDescription.json.operation.planJson).requested, "Operador de turno");
-    await app.locals.infrastructure.approveOperation(admin2, localUserDescription.json.operation.id);
+    await approveCritical(app.locals.infrastructure, localUserDescription.json.operation.id);
     await drainOperations();
     const localUserDescriptionApproved = await app.locals.infrastructure.getOperation(admin2, localUserDescription.json.operation.id);
     assert.equal(localUserDescriptionApproved.status, "succeeded");
@@ -2055,7 +2087,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.local_user.set_description", serverId: windowsServer.id, params: { userName: "operador", description: "Otro texto" } },
     });
     assert.equal(failedLocalUserDescription.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, failedLocalUserDescription.json.operation.id);
+    await approveCritical(app.locals.infrastructure, failedLocalUserDescription.json.operation.id);
     await drainOperations();
     const failedLocalUserDescriptionApproved = await app.locals.infrastructure.getOperation(admin2, failedLocalUserDescription.json.operation.id);
     assert.equal(failedLocalUserDescriptionApproved.status, "failed");
@@ -2071,7 +2103,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(localUserDelete.status, 201);
     assert.equal(JSON.parse(localUserDelete.json.operation.planJson).before, "present");
     assert.equal(JSON.parse(localUserDelete.json.operation.planJson).requested, "absent");
-    await app.locals.infrastructure.approveOperation(admin2, localUserDelete.json.operation.id);
+    await approveCritical(app.locals.infrastructure, localUserDelete.json.operation.id);
     await drainOperations();
     const localUserDeleted = await app.locals.infrastructure.getOperation(admin2, localUserDelete.json.operation.id);
     assert.equal(localUserDeleted.status, "succeeded");
@@ -2103,7 +2135,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(startModeChange.status, 201);
     assert.equal(JSON.parse(startModeChange.json.operation.planJson).before, "ondemand");
     assert.equal(JSON.parse(startModeChange.json.operation.planJson).requested, "alwaysrunning");
-    await app.locals.infrastructure.approveOperation(admin2, startModeChange.json.operation.id);
+    await approveCritical(app.locals.infrastructure, startModeChange.json.operation.id);
     await drainOperations();
     const startModeApproved = await app.locals.infrastructure.getOperation(admin2, startModeChange.json.operation.id);
     assert.equal(startModeApproved.status, "succeeded");
@@ -2139,7 +2171,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(addHttpBinding.status, 201);
     assert.equal(JSON.parse(addHttpBinding.json.operation.planJson).before, "absent");
     assert.equal(JSON.parse(addHttpBinding.json.operation.planJson).requested, "present");
-    await app.locals.infrastructure.approveOperation(admin2, addHttpBinding.json.operation.id);
+    await approveCritical(app.locals.infrastructure, addHttpBinding.json.operation.id);
     await drainOperations();
     const httpBindingAdded = await app.locals.infrastructure.getOperation(admin2, addHttpBinding.json.operation.id);
     assert.equal(httpBindingAdded.status, "succeeded");
@@ -2168,7 +2200,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       },
     });
     assert.equal(addHttpsBinding.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, addHttpsBinding.json.operation.id);
+    await approveCritical(app.locals.infrastructure, addHttpsBinding.json.operation.id);
     await drainOperations();
     const httpsBindingAdded = await app.locals.infrastructure.getOperation(admin2, addHttpsBinding.json.operation.id);
     assert.equal(httpsBindingAdded.status, "succeeded");
@@ -2181,7 +2213,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(removeHttpBinding.status, 201);
     assert.equal(JSON.parse(removeHttpBinding.json.operation.planJson).before, "present");
     assert.equal(JSON.parse(removeHttpBinding.json.operation.planJson).requested, "absent");
-    await app.locals.infrastructure.approveOperation(admin2, removeHttpBinding.json.operation.id);
+    await approveCritical(app.locals.infrastructure, removeHttpBinding.json.operation.id);
     await drainOperations();
     const httpBindingRemoved = await app.locals.infrastructure.getOperation(admin2, removeHttpBinding.json.operation.id);
     assert.equal(httpBindingRemoved.status, "succeeded");
@@ -2200,7 +2232,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
       body: { operationId: "windows.iis.binding.remove", serverId: windowsServer.id, params: { siteName: "Default Web Site", protocol: "https", port: 8443, hostHeader: "secure.example.test" } },
     });
     assert.equal(failedRemoveHttpsBinding.status, 201);
-    await app.locals.infrastructure.approveOperation(admin2, failedRemoveHttpsBinding.json.operation.id);
+    await approveCritical(app.locals.infrastructure, failedRemoveHttpsBinding.json.operation.id);
     await drainOperations();
     const failedHttpsBindingRemoved = await app.locals.infrastructure.getOperation(admin2, failedRemoveHttpsBinding.json.operation.id);
     assert.equal(failedHttpsBindingRemoved.status, "failed");
@@ -2243,6 +2275,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(sysctlApproved.json.operation.status, "succeeded");
     assert.deepEqual(JSON.parse(sysctlApproved.json.operation.result), {
       operationId: "linux.sysctl.set",
+      auditRef: `operation:${sysctlRequest.json.operation.id}`,
       target: "sysctl:vm.swappiness",
       before: "60",
       requested: "10",

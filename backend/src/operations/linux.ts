@@ -78,6 +78,7 @@ export const linuxOperations = [
     schema: systemdUnitSchema,
     summarize: (params: { unitName: string; enabled: boolean }) => `${params.enabled ? "Habilitar" : "Deshabilitar"} unidad ${params.unitName}`,
     connectorCapability: "linux.systemd",
+    examples: [{ unitName: "nginx.service", enabled: true }],
     async readState({ connector, server, credentials, params }) {
       const unitName = String(params.unitName);
       const state = await connector.getSystemdUnitEnabledState(server, credentials, unitName);
@@ -109,6 +110,7 @@ export const linuxOperations = [
     schema: systemdActiveSchema,
     summarize: (params: { unitName: string; action: string }) => `Ejecutar systemctl ${params.action} sobre ${params.unitName}`,
     connectorCapability: "linux.systemd",
+    examples: [{ unitName: "nginx.service", action: "restart" }],
     async readState({ connector, server, credentials, params }) {
       const unitName = String(params.unitName);
       const state = await connector.getSystemdUnitActiveState(server, credentials, unitName);

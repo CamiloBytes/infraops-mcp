@@ -10,9 +10,11 @@ import { InfrastructureService, replaceRolePermissionOverrides } from "./service
 import { connectors } from "./connectors/index.js";
 import { attachTerminalGateway } from "./controllers/index.js";
 import { OperationWorker } from "./operations/worker.js";
+import { operationCatalogIntegrity, verifyOperationCatalogIntegrity } from "./operations/catalog.js";
 
 export async function startServer(): Promise<void> {
   validateCredentialEncryptionKey();
+  if (config.operationCatalogDigest) verifyOperationCatalogIntegrity(config.operationCatalogDigest);
   const server = config.isHttps ? https.createServer(readTlsMaterial(), app) : http.createServer(app);
   const workerService = new InfrastructureService(infrastructureRepository, connectors);
   const operationWorker = new OperationWorker(workerService, {
@@ -38,7 +40,7 @@ export async function startServer(): Promise<void> {
     operationWorker.start();
     server.listen(config.port, config.bindHost);
     await once(server, "listening");
-    console.info(`InfraOps escucha en ${config.bindHost}:${config.port}. URL pública: ${config.publicUrl}. Frontend: ${publicDirectory}`);
+    console.info(`InfraOps escucha en ${config.bindHost}:${config.port}. URL pública: ${config.publicUrl}. Frontend: ${publicDirectory}. Catálogo operaciones: ${operationCatalogIntegrity.algorithm}:${operationCatalogIntegrity.digest}`);
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? error.code : undefined;
     const message = code === "EADDRINUSE" ? "puerto ocupado" : code === "EACCES" ? "sin permisos de escucha" : "revisa PostgreSQL y la configuración de escucha";

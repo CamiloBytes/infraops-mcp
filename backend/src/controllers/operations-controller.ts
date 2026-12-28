@@ -9,7 +9,10 @@ export function registerOperationsController(router: Router, repository: Infrast
 
   router.get("/api/operations/catalog", requireAuth, async (request, response, next) => {
     try {
-      response.json({ operations: await infrastructure.listOperationCatalog(request.user!) });
+      response.json({
+        operations: await infrastructure.listOperationCatalog(request.user!),
+        integrity: await infrastructure.getOperationCatalogIntegrity(request.user!),
+      });
     } catch (error) {
       if (!response.headersSent) next(error);
     }
@@ -44,6 +47,14 @@ export function registerOperationsController(router: Router, repository: Infrast
     try {
       const id = operationRequestIdSchema.parse(request.params.id);
       response.json({ deleted: await infrastructure.deleteOperationWindow(request.user!, id) });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.get("/api/operations/runbooks", requireAuth, async (request, response, next) => {
+    try {
+      response.json(await infrastructure.listRunbooks(request.user!));
     } catch (error) {
       if (!response.headersSent) next(error);
     }

@@ -73,7 +73,7 @@ export interface InfrastructureRepository extends OperationQueueStorage {
   addAudit(actorId: string | null, eventType: string, targetType?: string, targetId?: string, details?: AuditDetails): Promise<void>;
   listAudit(limit?: number, filter?: AuditFilter): Promise<AuditEntry[]>;
   listAuditForExport?(filter?: AuditFilter, limit?: number): Promise<AuditEntry[]>;
-  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null; breakGlass?: boolean }): Promise<OperationRequest>;
+  createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null; breakGlass?: boolean; requiredApprovals?: number }): Promise<OperationRequest>;
   listOperationWindows(): Promise<OperationWindow[]>;
   createOperationWindow(input: { name: string; kind: OperationWindowKind; serverId: string | null; startsAt: Date; endsAt: Date; createdBy: string }): Promise<OperationWindow>;
   deleteOperationWindow(id: string): Promise<boolean>;

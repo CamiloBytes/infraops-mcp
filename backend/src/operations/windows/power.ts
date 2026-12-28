@@ -29,6 +29,8 @@ export const windowsPowerOperations = [
     schema: windowsPowerControlSchema,
     summarize: (params: { action: string; delaySeconds?: number }) => `${params.action === "shutdown" ? "Programar apagado" : "Programar reinicio"} en ${params.delaySeconds ?? 60} s`,
     connectorCapability: "windows.power",
+    warnings: ["Tras el reinicio, confirma el retorno con servers.reboot_verification usando como since la hora de la solicitud."],
+    examples: [{ action: "restart", delaySeconds: 300 }],
     async readState({ connector, server, credentials }) {
       const state = await connector.getScheduledPowerAction(server, credentials);
       return {

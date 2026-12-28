@@ -70,6 +70,13 @@ export interface OperationPlan {
   target?: string;
   before?: unknown;
   requested?: unknown;
+  warnings?: string[];
+  requiredApprovals?: number;
+  impact?: { before?: unknown; requested?: unknown };
+}
+
+function planWarnings(plan: OperationPlan): string[] {
+  return Array.isArray(plan.warnings) ? plan.warnings.filter((warning): warning is string => typeof warning === "string") : [];
 }
 
 export function parseOperationPlan(item: OperationRequest): OperationPlan {
@@ -83,6 +90,7 @@ export function parseOperationPlan(item: OperationRequest): OperationPlan {
 export interface OperationInterpretation {
   plan: OperationPlan;
   summary: string;
+  warnings: string[];
   resultText: string;
   resultKind: "none" | "verified" | "failed" | "raw";
   rollback: string | null;
@@ -91,8 +99,9 @@ export interface OperationInterpretation {
 export function interpretOperation(item: OperationRequest): OperationInterpretation {
   const plan = parseOperationPlan(item);
   const summary = plan.summary ?? item.operationId;
+  const warnings = planWarnings(plan);
   if (!item.result) {
-    return { plan, summary, resultText: "", resultKind: "none", rollback: null };
+    return { plan, summary, warnings, resultText: "", resultKind: "none", rollback: null };
   }
   try {
     const result = JSON.parse(item.result) as { error?: string; rollback?: string; verified?: boolean };
@@ -101,18 +110,19 @@ export function interpretOperation(item: OperationRequest): OperationInterpretat
       return {
         plan,
         summary,
+        warnings,
         resultText: `${result.error}${rollback ? ` · rollback: ${rollback}` : ""}`,
         resultKind: "failed",
         rollback,
       };
     }
     if (result.verified) {
-      return { plan, summary, resultText: "Verificado", resultKind: "verified", rollback: null };
+      return { plan, summary, warnings, resultText: "Verificado", resultKind: "verified", rollback: null };
     }
   } catch {
     // Resultado no JSON: se muestra el texto original.
   }
-  return { plan, summary, resultText: item.result, resultKind: "raw", rollback: null };
+  return { plan, summary, warnings, resultText: item.result, resultKind: "raw", rollback: null };
 }
 
 export function operationResultLabel(item: OperationRequest): string {
@@ -146,7 +156,8 @@ export function operationActions(
   const own = item.requestedBy === viewerId;
   const pending = item.status === "pending";
   const queued = item.status === "queued";
-  const canReview = pending && permissions.canApprove && !own;
+  const alreadyApproved = item.approverIds?.includes(viewerId) === true;
+  const canReview = pending && permissions.canApprove && !own && !alreadyApproved;
   return {
     approve: canReview,
     reject: canReview,

@@ -173,6 +173,7 @@ export const windowsIdentityOperations = [
     supportsRollback: true,
     schema: windowsLocalUserCreateSchema,
     secretParams: ["password"],
+    examples: [{ userName: "operador.demo", password: "ExamplePassw0rd!", description: "Cuenta local de ejemplo" }],
     summarize: (params: { userName: string }) => `Crear usuario local "${params.userName}"`,
     connectorCapability: "windows.identity",
     async readState({ connector, server, credentials, params }) {
@@ -214,6 +215,8 @@ export const windowsIdentityOperations = [
     supportsRollback: false,
     schema: windowsLocalUserPasswordOperationSchema,
     secretParams: ["password"],
+    warnings: ["La contraseña anterior no puede recuperarse; no hay rollback automático."],
+    examples: [{ userName: "operador.demo", password: "ExamplePassw0rd!" }],
     summarize: (params: { userName: string }) => `Cambiar contraseña del usuario local "${params.userName}"`,
     connectorCapability: "windows.identity",
     async readState({ connector, server, credentials, params }) {
@@ -282,6 +285,8 @@ export const windowsIdentityOperations = [
     maxAttempts: 1,
     supportsRollback: false,
     schema: windowsLocalUserDeleteSchema,
+    warnings: ["La eliminación de la cuenta local no es reversible."],
+    examples: [{ userName: "operador.demo" }],
     summarize: (params: { userName: string }) => `Eliminar usuario local "${params.userName}"`,
     connectorCapability: "windows.identity",
     async readState({ connector, server, credentials, params }) {

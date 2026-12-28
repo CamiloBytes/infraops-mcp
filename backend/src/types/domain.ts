@@ -33,6 +33,9 @@ export interface OperationRequest {
   ticket: string | null;
   attempts: number;
   maxAttempts: number;
+  requiredApprovals: number;
+  approvalCount: number;
+  approverIds: string[];
   availableAt: string;
   lastError: string | null;
   breakGlass: boolean;

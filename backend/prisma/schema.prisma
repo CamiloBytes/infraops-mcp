@@ -198,6 +198,8 @@ model OperationRequest {
   status       OperationStatus @default(pending)
   attempts     Int             @default(0)
   maxAttempts  Int             @default(1) @map("max_attempts")
+  requiredApprovals Int       @default(1) @map("required_approvals")
+  approverIds  String[]        @default([]) @map("approver_ids") @db.Uuid
   availableAt  DateTime        @default(now()) @map("available_at") @db.Timestamptz(6)
   lockedAt     DateTime?       @map("locked_at") @db.Timestamptz(6)
   workerId     String?         @map("worker_id") @db.VarChar(120)

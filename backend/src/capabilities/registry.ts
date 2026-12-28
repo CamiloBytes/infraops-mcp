@@ -557,6 +557,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.windowsDiskQuotas(user, serverId),
   }),
   defineCapability({
+    name: "servers.reboot_verification",
+    description: "Verifica si un servidor Windows reinició después de una fecha ISO dada comparando el último arranque (lastBootAt) con since; devuelve supported=false en conectores sin detalles Windows.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema, since: z.string().trim().min(1).max(64).optional() },
+    errorMessage: "No se pudo verificar el reinicio del servidor",
+    handler: async ({ serverId, since }, { user, infrastructure }) => infrastructure.verifyReboot(user, serverId, { ...(since ? { since } : {}) }),
+  }),
+  defineCapability({
     name: "servers.windows_certificates",
     description: "Lista certificados de Windows en LocalMachine\\My, Root y CA (máximo 200) con huella, sujeto, emisor, serie, vigencia, días restantes, clave privada y nombre descriptivo. En servidores no Windows devuelve supported=false.",
     permission: "servers:inventory:read",
@@ -615,11 +623,27 @@ export const capabilities: readonly RegisteredCapability[] = [
 
   defineCapability({
     name: "operations.catalog",
-    description: "Lista el catálogo de operaciones controladas disponibles, su riesgo, si requieren aprobación y si la cuenta puede solicitarlas.",
+    description: "Lista el catálogo de operaciones controladas disponibles con riesgo, parámetros, advertencias, ejemplos, aprobaciones requeridas, timeout, rollback y si la cuenta puede solicitarlas.",
     permission: "servers:read",
     inputSchema: {},
     errorMessage: "No se pudo consultar el catálogo de operaciones",
     handler: async (_args, { user, infrastructure }) => infrastructure.listOperationCatalog(user),
+  }),
+  defineCapability({
+    name: "runbooks.list",
+    description: "Lista plantillas de runbook aprobadas y versionadas con sus pasos validados contra el catálogo de operaciones, advertencias e integridad SHA-256.",
+    permission: "servers:read",
+    inputSchema: {},
+    errorMessage: "No se pudieron consultar las plantillas de runbook",
+    handler: async (_args, { user, infrastructure }) => infrastructure.listRunbooks(user),
+  }),
+  defineCapability({
+    name: "operations.catalog_integrity",
+    description: "Devuelve el hash SHA-256 de integridad del catálogo de operaciones y si coincide con OPERATION_CATALOG_DIGEST configurado en el despliegue.",
+    permission: "servers:read",
+    inputSchema: {},
+    errorMessage: "No se pudo consultar la integridad del catálogo de operaciones",
+    handler: async (_args, { user, infrastructure }) => infrastructure.getOperationCatalogIntegrity(user),
   }),
   defineCapability({
     name: "operations.list",

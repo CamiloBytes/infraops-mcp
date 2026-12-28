@@ -111,6 +111,9 @@ function mapOperation(row: Prisma.OperationRequestGetPayload<{ include: typeof o
     ticket: row.ticket ?? null,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,
+    requiredApprovals: row.requiredApprovals,
+    approvalCount: row.approverIds.length,
+    approverIds: row.approverIds,
     availableAt: row.availableAt.toISOString(),
     lastError: row.lastError ?? null,
     breakGlass: row.breakGlass,
@@ -372,7 +375,7 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     await prisma.fileChangeRequest.updateMany({ where: { id, status: "approved" }, data: { status, result, finishedAt: new Date() } });
   }
 
-  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null; breakGlass?: boolean }): Promise<OperationRequest> {
+  async createOperation(input: { operationId: string; serverId: string; params: Record<string, unknown>; plan: Record<string, unknown>; requestedBy: User; justification?: string | null; ticket?: string | null; breakGlass?: boolean; requiredApprovals?: number }): Promise<OperationRequest> {
     const row = await prisma.operationRequest.create({
       data: {
         operationId: input.operationId,
@@ -383,6 +386,8 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
         justification: input.justification ?? null,
         ticket: input.ticket ?? null,
         breakGlass: input.breakGlass === true,
+        requiredApprovals: Math.max(1, Math.min(5, input.requiredApprovals ?? 1)),
+        approverIds: [],
       },
       include: operationRelations,
     });
@@ -445,18 +450,29 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
 
   async decideOperation(id: string, actor: ActionActor, decision: Extract<OperationStatus, "approved" | "rejected">, options?: { maxAttempts?: number }): Promise<OperationRequest | null> {
     return prisma.$transaction(async (transaction) => {
-      const result = await transaction.operationRequest.updateMany({
-        where: {
-          id,
-          status: "pending",
-          requestedBy: { not: actor.id },
-          ...(actor.allowedServerIds === null ? {} : { serverId: { in: actor.allowedServerIds } }),
-        },
-        data: decision === "rejected"
-          ? { status: "rejected", approvedBy: actor.id, finishedAt: new Date(), result: "Rechazada" }
-          : {
+      await transaction.$queryRaw`SELECT id FROM operation_requests WHERE id = ${id}::uuid FOR UPDATE`;
+      const current = await transaction.operationRequest.findUnique({ where: { id }, include: operationRelations });
+      if (!current || current.status !== "pending" || current.requestedBy === actor.id) return null;
+      if (actor.allowedServerIds !== null && !actor.allowedServerIds.includes(current.serverId)) return null;
+      if (decision === "rejected") {
+        const rejected = await transaction.operationRequest.update({
+          where: { id },
+          data: { status: "rejected", approvedBy: actor.id, finishedAt: new Date(), result: "Rechazada" },
+          include: operationRelations,
+        });
+        return mapOperation(rejected);
+      }
+      if (current.approverIds.includes(actor.id)) return null;
+      const approverIds = [...current.approverIds, actor.id];
+      const requiredApprovals = Math.max(1, Math.min(5, current.requiredApprovals));
+      const approved = approverIds.length >= requiredApprovals;
+      const updated = await transaction.operationRequest.update({
+        where: { id },
+        data: approved
+          ? {
             status: "queued",
             approvedBy: actor.id,
+            approverIds,
             attempts: 0,
             maxAttempts: Math.max(1, Math.min(10, options?.maxAttempts ?? 1)),
             availableAt: new Date(),
@@ -465,11 +481,11 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
             lastError: null,
             result: null,
             finishedAt: null,
-          },
+          }
+          : { status: "pending", approvedBy: actor.id, approverIds, result: null },
+        include: operationRelations,
       });
-      if (!result.count) return null;
-      const row = await transaction.operationRequest.findUnique({ where: { id }, include: operationRelations });
-      return row ? mapOperation(row) : null;
+      return mapOperation(updated);
     });
   }
 

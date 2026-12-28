@@ -26,6 +26,9 @@ const baseOperation = {
   timeoutMs: 900_000,
   maxAttempts: 1,
   supportsRollback: false,
+  requiredApprovals: 2,
+  warnings: ["Requiere aprobación de otra persona antes de ejecutarse."],
+  examples: [{ kbArticleIds: ["KB5031234"] }],
   allowed: true,
   paramsSchema: {
     type: "object",
@@ -45,11 +48,13 @@ test("operations frontend: interpreta plan, resultado, rollback y valores persis
   const pending = interpretOperation({
     id: "op-1",
     operationId: "windows.firewall.rule.set_enabled",
-    planJson: JSON.stringify({ summary: "Activar regla", target: "firewall:WinRM", before: false, requested: true }),
+    planJson: JSON.stringify({ summary: "Activar regla", target: "firewall:WinRM", before: false, requested: true, warnings: ["Operación crítica"], requiredApprovals: 2 }),
     result: null,
   });
   assert.equal(pending.summary, "Activar regla");
   assert.equal(pending.plan.target, "firewall:WinRM");
+  assert.deepEqual(pending.warnings, ["Operación crítica"]);
+  assert.equal(pending.plan.requiredApprovals, 2);
   assert.equal(pending.resultText, "");
   assert.equal(pending.resultKind, "none");
 
@@ -92,6 +97,9 @@ test("operations frontend: acciones permitidas según estado, solicitante y perm
   assert.equal(reviewable.approve, true);
   assert.equal(reviewable.reject, true);
   assert.equal(reviewable.cancel, false);
+  const alreadyApproved = operationActions({ ...base, approverIds: ["approver-1"] }, "approver-1", { canApprove: true, canRequest: false });
+  assert.equal(alreadyApproved.approve, false);
+  assert.equal(alreadyApproved.reject, false);
 
   const queued = operationActions({ ...base, status: "queued" }, "user-1", { canApprove: true, canRequest: true });
   assert.equal(queued.cancel, true);

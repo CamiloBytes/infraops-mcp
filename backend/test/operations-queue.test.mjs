@@ -64,6 +64,9 @@ function createHarness({ delayMs = 0 } = {}) {
         ticket: input.ticket ?? null,
         attempts: 0,
         maxAttempts: 1,
+        requiredApprovals: input.requiredApprovals ?? 1,
+        approvalCount: 0,
+        approverIds: [],
         availableAt: now,
         lastError: null,
         lockedAt: null,
@@ -76,6 +79,11 @@ function createHarness({ delayMs = 0 } = {}) {
     async getOperation(id) {
       const operation = operations.get(id);
       return operation ? structuredClone(operation) : null;
+    },
+    async listOperations(filter = {}) {
+      return [...operations.values()]
+        .filter((operation) => !filter.allowedServerIds || filter.allowedServerIds.includes(operation.serverId))
+        .map((operation) => structuredClone(operation));
     },
     async listOperationWindows() { return []; },
     async decideOperation(id, actor, decision, options = {}) {
@@ -103,13 +111,13 @@ function createHarness({ delayMs = 0 } = {}) {
   };
   attachOperationQueueStorage(repository, operations);
   const calls = [];
-  let startMode = "automatic";
+  const startModes = new Map();
   let active = 0;
   let maxActive = 0;
   const connector = {
     capabilities: ["windows.service"],
     async getWindowsServiceState(_server, _credentials, serviceName) {
-      return { serviceName, status: "running", startMode };
+      return { serviceName, status: "running", startMode: startModes.get(serviceName) ?? "automatic" };
     },
     async setWindowsServiceStartupType(_server, _credentials, serviceName, startupType) {
       active += 1;
@@ -117,8 +125,8 @@ function createHarness({ delayMs = 0 } = {}) {
       calls.push({ serviceName, startupType });
       try {
         if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-        startMode = startupType;
-        return { serviceName, status: "running", startMode };
+        startModes.set(serviceName, startupType);
+        return { serviceName, status: "running", startMode: startupType };
       } finally {
         active -= 1;
       }
@@ -129,11 +137,11 @@ function createHarness({ delayMs = 0 } = {}) {
     requester, approver, server, operations, audits, calls, repository, service, connector,
     maxActive: () => maxActive,
     failNextGetServer() { failGetServerOnce = true; },
-    async queueOperation(startupType) {
+    async queueOperation(startupType, serviceName = "Spooler") {
       const pending = await service.requestOperation(requester, {
         operationId: "windows.service.set_start_mode",
         serverId: server.id,
-        params: { serviceName: "Spooler", startupType },
+        params: { serviceName, startupType },
         justification: "Cambio de modo de inicio para mantenimiento",
         ticket: "INC-QUEUE",
       });
@@ -144,8 +152,8 @@ function createHarness({ delayMs = 0 } = {}) {
 
 test("cola persistente: serializa operaciones por servidor y respeta el orden FIFO", async () => {
   const harness = createHarness({ delayMs: 25 });
-  const first = await harness.queueOperation("manual");
-  const second = await harness.queueOperation("disabled");
+  const first = await harness.queueOperation("manual", "Spooler");
+  const second = await harness.queueOperation("disabled", "W32Time");
   assert.equal(first.status, "queued");
   assert.equal(second.status, "queued");
 

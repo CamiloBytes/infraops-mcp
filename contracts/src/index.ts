@@ -64,6 +64,9 @@ export interface OperationRequest {
   ticket: string | null;
   attempts: number;
   maxAttempts: number;
+  requiredApprovals: number;
+  approvalCount: number;
+  approverIds: string[];
   availableAt: string;
   lastError: string | null;
   breakGlass: boolean;
@@ -106,6 +109,9 @@ export interface OperationCatalogEntry {
   timeoutMs: number;
   maxAttempts: number;
   supportsRollback: boolean;
+  requiredApprovals: number;
+  warnings: string[];
+  examples: Record<string, unknown>[];
   allowed: boolean;
   paramsSchema: OperationParamsSchema;
 }

@@ -130,6 +130,9 @@ export const networkProbeFields = {
   target: z.string().trim().min(1).max(253),
   port: z.number().int().min(1).max(65535).optional(),
 };
+export const rebootVerificationSchema = z.object({
+  since: isoDateSchema.optional(),
+}).strict();
 export const windowsEventExportSchema = z.object({
   logName: z.enum(["Application", "System", "Security"], "El registro de eventos debe ser Application, System o Security"),
   level: z.enum(["critical", "error", "warning", "info", "debug"], "El nivel de evento no es válido").optional(),

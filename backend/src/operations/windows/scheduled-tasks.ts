@@ -98,6 +98,7 @@ export const windowsScheduledTaskOperations = [
     schema: scheduledTaskSchema,
     summarize: (params: { taskName: string; taskPath: string; enabled: boolean }) => `${params.enabled ? "Activar" : "Desactivar"} tarea "${params.taskPath}${params.taskName}"`,
     connectorCapability: "windows.scheduled_task",
+    examples: [{ taskName: "LimpiezaTemporal", taskPath: "\\InfraOps\\", enabled: true }],
     async readState({ connector, server, credentials, params }) {
       const { taskName, taskPath } = taskRef(params);
       const state = await connector.getScheduledTaskState(server, credentials, taskName, taskPath);
@@ -127,6 +128,8 @@ export const windowsScheduledTaskOperations = [
     schema: scheduledTaskRunSchema,
     summarize: (params: { taskName: string; taskPath: string }) => `Ejecutar ahora tarea "${params.taskPath}${params.taskName}"`,
     connectorCapability: "windows.scheduled_task",
+    warnings: ["La ejecución de la tarea no se puede deshacer una vez iniciada."],
+    examples: [{ taskName: "LimpiezaTemporal", taskPath: "\\InfraOps\\" }],
     async readState({ connector, server, credentials, params }) {
       const { taskName, taskPath } = taskRef(params);
       const state = await connector.getScheduledTaskRunState(server, credentials, taskName, taskPath);
@@ -161,6 +164,7 @@ export const windowsScheduledTaskOperations = [
     schema: scheduledTaskDefinitionSchema,
     summarize: (params: { taskPath: string; taskName: string; program: string; triggerType: string; startTime?: string }) => `Crear tarea "${params.taskPath}${params.taskName}" (${params.triggerType}${params.startTime ? ` ${params.startTime}` : ""}) con ${params.program}`,
     connectorCapability: "windows.scheduled_task",
+    examples: [{ taskName: "LimpiezaTemporal", taskPath: "\\InfraOps\\", program: "C:\\Windows\\System32\\notepad.exe", triggerType: "startup" }],
     readState: readTaskSnapshot,
     requestedValue: () => "present",
     validateState(state) {
@@ -194,6 +198,7 @@ export const windowsScheduledTaskOperations = [
     schema: scheduledTaskDefinitionSchema,
     summarize: (params: { taskPath: string; taskName: string; program: string; triggerType: string; startTime?: string }) => `Actualizar tarea "${params.taskPath}${params.taskName}" (${params.triggerType}${params.startTime ? ` ${params.startTime}` : ""}) con ${params.program}`,
     connectorCapability: "windows.scheduled_task",
+    examples: [{ taskName: "LimpiezaTemporal", taskPath: "\\InfraOps\\", program: "C:\\Windows\\System32\\notepad.exe", triggerType: "startup" }],
     readState: readTaskSnapshot,
     requestedValue: () => "present",
     validateState(state) {
@@ -228,6 +233,8 @@ export const windowsScheduledTaskOperations = [
     schema: scheduledTaskRefSchema,
     summarize: (params: { taskPath: string; taskName: string }) => `Eliminar tarea "${params.taskPath}${params.taskName}"`,
     connectorCapability: "windows.scheduled_task",
+    warnings: ["La eliminación definitiva de la tarea no es reversible si no hay snapshot válido."],
+    examples: [{ taskName: "LimpiezaTemporal", taskPath: "\\InfraOps\\" }],
     readState: readTaskSnapshot,
     requestedValue: () => "absent",
     validateState(state) {

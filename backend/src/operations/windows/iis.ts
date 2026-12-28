@@ -222,6 +222,7 @@ export const windowsIisOperations = [
     maxAttempts: 1,
     supportsRollback: true,
     schema: windowsIisBindingAddSchema,
+    examples: [{ siteName: "Default Web Site", protocol: "http", port: 8080, hostHeader: "ejemplo.local" }],
     summarize: (params: { siteName: string; protocol: string; port: number; hostHeader?: string }) => `Agregar binding ${params.protocol} al sitio IIS "${params.siteName}" en puerto ${params.port}${params.hostHeader ? ` (${params.hostHeader})` : ""}`,
     connectorCapability: "windows.iis",
     normalizeParams: normalizeIisBindingParams,

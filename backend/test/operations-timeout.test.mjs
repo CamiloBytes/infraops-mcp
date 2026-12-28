@@ -56,6 +56,9 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
         ticket: input.ticket ?? null,
         attempts: 0,
         maxAttempts: 1,
+        requiredApprovals: input.requiredApprovals ?? 1,
+        approvalCount: 0,
+        approverIds: [],
         availableAt: new Date().toISOString(),
         lastError: null,
         lockedAt: null,
@@ -66,6 +69,7 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
       return structuredClone(operation);
     },
     async getOperation(id) { const op = operations.get(id); return op ? structuredClone(op) : null; },
+    async listOperations() { return [...operations.values()].map((operation) => structuredClone(operation)); },
     async listOperationWindows() { return []; },
     async decideOperation(id, actor, decision, options = {}) {
       const op = operations.get(id);

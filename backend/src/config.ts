@@ -43,6 +43,13 @@ export const config = {
   operationTimeoutMs: process.env.OPERATION_TIMEOUT_MS?.trim()
     ? Math.max(1, Number(process.env.OPERATION_TIMEOUT_MS) || 30_000)
     : Number.MAX_SAFE_INTEGER,
+  operationCatalogDigest: process.env.OPERATION_CATALOG_DIGEST?.trim() || "",
+  operationCriticalApprovals: integerEnv("CRITICAL_OPERATION_APPROVALS", 2, 1, 5),
+  notificationWebhookUrls: (process.env.NOTIFICATION_WEBHOOK_URLS ?? "")
+    .split(/[\s,]+/)
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .slice(0, 10),
   operationWorkerConcurrency: integerEnv("OPERATION_WORKER_CONCURRENCY", 2, 1, 16),
   operationWorkerPollMs: integerEnv("OPERATION_WORKER_POLL_MS", 500, 25, 30_000),
   operationLeaseTimeoutMs: integerEnv("OPERATION_LEASE_TIMEOUT_MS", 120_000, 1_000, 3_600_000),

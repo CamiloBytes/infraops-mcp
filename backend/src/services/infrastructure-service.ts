@@ -67,6 +67,7 @@ import {
   getOperationDefinition,
   OperationPreconditionError,
   operationCatalog,
+  operationCatalogIntegrity,
   parseControlledOperationParams,
   type OperationDefinition,
   type OperationState,
@@ -75,6 +76,9 @@ import {
 import { validateNetworkProbe } from "../network-probe.js";
 import { OperationQueue, type OperationAuditDetails, type OperationExecutionOutcome } from "../operations/queue.js";
 import { protectOperationParams, redactOperationParamsJson, revealOperationParams } from "../operations/secret-params.js";
+import { operationMetadata, operationRequiredApprovals, operationWarnings } from "../operations/catalog-metadata.js";
+import { sendWebhookNotifications, validWebhookUrls } from "../notifications.js";
+import { runbookCatalog, runbookCatalogIntegrity } from "../operations/runbooks.js";
 import { adminInvocationPolicy, ConnectorInvocation, connectorInvocationPresets, filesInvocationPolicy } from "./connector-invocation.js";
 import { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 import {
@@ -94,6 +98,7 @@ import {
   serviceActionSchema,
   serviceNameSchema,
   windowsEventExportSchema,
+  rebootVerificationSchema,
 } from "../validation/inputs.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
@@ -1218,23 +1223,80 @@ export class InfrastructureService {
 
   async listOperationCatalog(user: User) {
     this.require(user, "servers:read");
-    return operationCatalog.map((operation) => ({
-      id: operation.id,
-      version: operation.version,
-      title: operation.title,
-      description: operation.description,
-      os: operation.os,
-      connector: operation.connector,
-      permission: operation.permission,
-      risk: operation.risk,
-      requiresApproval: operation.requiresApproval,
-      supportsDryRun: operation.supportsDryRun,
-      timeoutMs: operation.timeoutMs,
-      maxAttempts: operation.maxAttempts,
-      supportsRollback: operation.supportsRollback,
-      allowed: can(user, operation.permission),
-      paramsSchema: z.toJSONSchema(operation.schema),
-    }));
+    return operationCatalog.map((operation) => {
+      const metadata = operationMetadata(operation);
+      return {
+        id: operation.id,
+        version: operation.version,
+        title: operation.title,
+        description: operation.description,
+        os: operation.os,
+        connector: operation.connector,
+        permission: operation.permission,
+        risk: operation.risk,
+        requiresApproval: operation.requiresApproval,
+        supportsDryRun: operation.supportsDryRun,
+        timeoutMs: operation.timeoutMs,
+        maxAttempts: operation.maxAttempts,
+        supportsRollback: operation.supportsRollback,
+        requiredApprovals: metadata.requiredApprovals,
+        warnings: metadata.warnings,
+        examples: metadata.examples,
+        allowed: can(user, operation.permission),
+        paramsSchema: metadata.paramsSchema,
+      };
+    });
+  }
+
+  async listRunbooks(user: User) {
+    this.require(user, "servers:read");
+    return { runbooks: runbookCatalog, integrity: runbookCatalogIntegrity };
+  }
+
+  async getOperationCatalogIntegrity(user: User) {
+    this.require(user, "servers:read");
+    const pinned = config.operationCatalogDigest.toLowerCase();
+    return {
+      ...operationCatalogIntegrity,
+      pinned: Boolean(pinned),
+      matchesPinned: pinned ? pinned === operationCatalogIntegrity.digest : null,
+    };
+  }
+
+  private async notifyOperation(
+    event: string,
+    operation: OperationRequest,
+    extra: { actorId?: string; target?: string; approvalCount?: number; requiredApprovals?: number; status?: string },
+  ): Promise<void> {
+    const urls = validWebhookUrls(config.notificationWebhookUrls);
+    if (!urls.length) return;
+    let summary: string | null = null;
+    let target: string | null = extra.target ?? null;
+    try {
+      const plan = JSON.parse(operation.planJson) as { summary?: unknown; target?: unknown };
+      if (!target && typeof plan.target === "string") target = plan.target;
+      if (typeof plan.summary === "string") summary = plan.summary;
+    } catch {
+      // Plan inválido: la notificación sigue siendo válida con los campos básicos.
+    }
+    try {
+      await sendWebhookNotifications(urls, {
+        event,
+        operationId: operation.id,
+        operationType: operation.operationId,
+        serverId: operation.serverId,
+        serverName: operation.serverName,
+        status: extra.status ?? operation.status,
+        target,
+        summary,
+        approvalCount: extra.approvalCount ?? operation.approvalCount ?? null,
+        requiredApprovals: extra.requiredApprovals ?? operation.requiredApprovals ?? null,
+        actorId: extra.actorId ?? null,
+        timestamp: new Date().toISOString(),
+      });
+    } catch {
+      // Las notificaciones son best-effort: nunca afectan la solicitud, aprobación o ejecución.
+    }
   }
 
   private redactOperation(operation: OperationRequest): OperationRequest {
@@ -1372,6 +1434,20 @@ export class InfrastructureService {
     }
     const requestedValue = definition.requestedValue(params, state.value);
     const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
+    const requiredApprovals = operationRequiredApprovals(definition);
+    const warnings = operationWarnings(definition);
+    const activeOperations = await this.repository.listOperations({ allowedServerIds: [server.id] });
+    for (const active of activeOperations) {
+      if (!["pending", "queued", "running"].includes(active.status)) continue;
+      try {
+        const activePlan = JSON.parse(active.planJson) as { target?: unknown };
+        if (typeof activePlan.target === "string" && activePlan.target === state.target) {
+          throw new ValidationError("Ya existe una operación activa sobre el mismo recurso");
+        }
+      } catch (error) {
+        if (error instanceof ValidationError) throw error;
+      }
+    }
     const plan = {
       operationId: definition.id,
       version: definition.version,
@@ -1379,6 +1455,9 @@ export class InfrastructureService {
       target: state.target,
       before: state.value,
       requested: requestedValue,
+      warnings,
+      requiredApprovals,
+      impact: { before: state.value, requested: requestedValue },
       ...(state.snapshot !== undefined ? { snapshot: state.snapshot } : {}),
     };
     const pending = await this.repository.createOperation({
@@ -1390,6 +1469,7 @@ export class InfrastructureService {
       justification,
       ticket,
       breakGlass,
+      requiredApprovals,
     });
     await this.repository.addAudit(user.id, "operation.requested", "operation", pending.id, {
       operationId: definition.id,
@@ -1398,6 +1478,7 @@ export class InfrastructureService {
       target: state.target,
       ticket,
       breakGlass,
+      requiredApprovals,
     });
     if (breakGlass) {
       await this.repository.addAudit(user.id, "operation.break_glass.used", "operation", pending.id, {
@@ -1406,6 +1487,7 @@ export class InfrastructureService {
         ticket,
       });
     }
+    await this.notifyOperation("operation.requested", pending, { actorId: user.id, target: state.target });
     return this.redactOperation(pending);
   }
 
@@ -1422,12 +1504,30 @@ export class InfrastructureService {
       "approved",
       { maxAttempts: definition?.maxAttempts ?? 1 },
     );
-    if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
+    if (!decided) {
+      if ((current.approverIds ?? []).includes(user.id)) throw new ValidationError("Tu cuenta ya aprobó esta solicitud");
+      throw new MissingEntityError("La solicitud ya fue revisada");
+    }
+    const approvalCount = decided.approvalCount ?? 1;
+    const requiredApprovals = decided.requiredApprovals ?? 1;
+    if (decided.status === "pending") {
+      await this.repository.addAudit(user.id, "operation.approval.recorded", "operation", id, {
+        operationId: decided.operationId,
+        serverId: decided.serverId,
+        approvalCount,
+        requiredApprovals,
+      });
+      await this.notifyOperation("operation.approval.recorded", decided, { actorId: user.id, approvalCount, requiredApprovals });
+      return this.redactOperation(decided);
+    }
     await this.repository.addAudit(user.id, "operation.approved", "operation", id, {
       operationId: decided.operationId,
       serverId: decided.serverId,
       maxAttempts: decided.maxAttempts,
+      approvalCount,
+      requiredApprovals,
     });
+    await this.notifyOperation("operation.approved", decided, { actorId: user.id, approvalCount, requiredApprovals });
     return this.redactOperation(decided);
   }
 
@@ -1451,6 +1551,7 @@ export class InfrastructureService {
       serverId: current.serverId,
       requestedBy: current.requestedBy,
     });
+    await this.notifyOperation("operation.cancelled", cancelled, { actorId: user.id });
     return this.redactOperation(cancelled);
   }
 
@@ -1505,11 +1606,20 @@ export class InfrastructureService {
       operationId: current.operationId,
       serverId: current.serverId,
     });
+    await this.notifyOperation("operation.rejected", decided, { actorId: user.id });
     return this.redactOperation(decided);
   }
 
   async processNextQueuedOperation(workerId: string, now = new Date()): Promise<boolean> {
-    return this.operationQueue.processNext(workerId, (operation) => this.executeClaimedOperation(operation), now);
+    return this.operationQueue.processNext(workerId, async (operation) => {
+      const outcome = await this.executeClaimedOperation(operation);
+      const willRetry = outcome.status === "failed" && outcome.retryable && operation.attempts < operation.maxAttempts;
+      const event = outcome.status === "succeeded" ? "operation.succeeded" : willRetry ? "operation.retry.scheduled" : "operation.failed";
+      await this.notifyOperation(event, operation, {
+        status: outcome.status === "succeeded" ? "succeeded" : willRetry ? "queued" : "failed",
+      });
+      return outcome;
+    }, now);
   }
 
   private async executeClaimedOperation(operation: OperationRequest): Promise<OperationExecutionOutcome> {
@@ -1586,6 +1696,7 @@ export class InfrastructureService {
       if (after.value !== requestedValue) throw new Error("La verificación posterior no coincide con el estado solicitado");
       const result = {
         operationId: definition.id,
+        auditRef: `operation:${operation.id}`,
         target,
         before: previousValue,
         requested: requestedValue,
@@ -1622,6 +1733,7 @@ export class InfrastructureService {
         status: "failed",
         result: JSON.stringify({
           operationId: definition.id,
+          auditRef: `operation:${operation.id}`,
           target,
           before: previousValue ?? null,
           requested: requestedValue,
@@ -1720,6 +1832,39 @@ export class InfrastructureService {
           maxEvents,
           format,
         });
+      },
+    );
+  }
+
+  async verifyReboot(user: User, serverId: string, input: { since?: string } = {}): Promise<{
+    supported: boolean;
+    rebooted: boolean | null;
+    lastBootAt: string | null;
+    since: string | null;
+    checkedAt: string;
+  }> {
+    const parsed = parseDiagnostic(rebootVerificationSchema, input ?? {}, "Los parámetros de verificación de reinicio no son válidos");
+    const since = parsed.since ?? null;
+    return this.connectorInvocation.invoke(
+      user,
+      serverId,
+      connectorInvocationPresets.inventory,
+      "windows.reboot_verification",
+      { since },
+      async (connector, server, credentials) => {
+        const checkedAt = new Date().toISOString();
+        if (typeof connector.getWindowsDetails !== "function") {
+          return { supported: false, rebooted: null, lastBootAt: null, since, checkedAt };
+        }
+        const details = await connector.getWindowsDetails(server, credentials);
+        const lastBootAt = details.supported ? (details.os?.lastBootAt ?? null) : null;
+        let rebooted: boolean | null = null;
+        if (details.supported && since && lastBootAt) {
+          const bootTime = Date.parse(lastBootAt);
+          const sinceTime = Date.parse(since);
+          if (!Number.isNaN(bootTime) && !Number.isNaN(sinceTime)) rebooted = bootTime > sinceTime;
+        }
+        return { supported: details.supported, rebooted, lastBootAt, since, checkedAt };
       },
     );
   }
