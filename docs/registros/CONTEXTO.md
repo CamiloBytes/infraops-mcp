@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: alta de usuarios locales desde Usuarios y roles (bloque 2AT)
+
+### Objetivo
+
+Permitir crear cuentas locales desde el panel para probar el flujo completo de solicitudes, aprobación múltiple, ejecución y auditoría sin depender de cuentas SSO o del seed.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/validation/inputs.ts`: `localUserCreateSchema` compartido (correo válido normalizado, nombre 2-80 visible sin controles, rol `root`/`admin`/`operator`/`reader`, contraseña 12-128 ASCII imprimible y alcance opcional de hasta 200 servidores UUID).
+- `backend/src/interfaces/infrastructure-repository.ts` y `backend/src/models/prisma-infrastructure-repository.ts`: `createLocalUser` con proveedor `local`, hash bcrypt, `allowedServerIds`/`allServersAllowed`, detección de correo duplicado sin distinguir mayúsculas.
+- `backend/src/services/authentication-service.ts`: `createLocalUser(actor, input)` exige `users:write` y sesión local habilitada, bloquea rol Root para actores no Root, impide que un admin con alcance acotado cree usuarios generales o fuera de su alcance, hashea con bcrypt (costo 12), audita `user.local.created` sin contraseña y devuelve el usuario sin hash.
+- `backend/src/controllers/settings-controller.ts`: `POST /api/settings/users` con `requireAuth`, `requirePermission("users:write")` y rate limit; responde 201 con datos públicos del usuario.
+- `frontend/src/hooks/useUserPolicies.ts` y `frontend/src/hooks/index.ts`: `createUser` envía el alta por REST, muestra toast y refresca la lista.
+- `frontend/src/organisms/UserPolicyTable.tsx` y `frontend/src/organisms/index.ts`: `CreateLocalUserForm` con nombre, correo, rol, contraseña y confirmación, alcance de servidores y validaciones locales; enmascara la contraseña y no muestra secretos.
+- `frontend/src/pages/DashboardPages.tsx` y `frontend/src/routes/panel.tsx`: botón **Agregar usuario local** en **Usuarios y roles** (visible con `users:write`), apertura/cierre del formulario y alta conectada al hook.
+- Pruebas: `backend/test/settings-users.test.mjs` (nuevo) y `frontend/test/ui-standards.test.mjs`.
+- `docs/guias/MANUAL_USUARIO.md` y `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 142 pruebas totales, 137 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados; las contraseñas nunca se devuelven en respuestas, auditoría ni logs.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: sección 1 del motor de operaciones (bloque 2AS)
 
 ### Objetivo

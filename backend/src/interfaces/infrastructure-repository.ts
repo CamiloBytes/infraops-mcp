@@ -51,6 +51,7 @@ export interface InfrastructureRepository extends OperationQueueStorage {
   upsertOidcUser(input: { sub: string; email: string; name: string; role: Role }): Promise<User>;
   getUserById(id: string): Promise<User | null>;
   listUsers(): Promise<User[]>;
+  createLocalUser(input: { email: string; displayName: string; role: Role; passwordHash: string; allowedServerIds: string[] | null }): Promise<User | null>;
   updateUserPolicy(id: string, role: Role, allowedServerIds: string[] | null, permissionOverrides: Record<string, boolean>): Promise<User | null>;
   listRolePermissions(): Promise<Array<{ role: Role; overrides: Record<string, boolean> }>>;
   getRolePermission(role: Role): Promise<Record<string, boolean> | null>;

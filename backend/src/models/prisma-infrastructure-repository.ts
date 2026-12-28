@@ -211,6 +211,30 @@ export class PrismaInfrastructureRepository implements InfrastructureRepository 
     return rows.map(mapUser);
   }
 
+  async createLocalUser(input: { email: string; displayName: string; role: Role; passwordHash: string; allowedServerIds: string[] | null }): Promise<User | null> {
+    const existing = await prisma.user.findFirst({ where: { email: { equals: input.email, mode: "insensitive" } } });
+    if (existing) return null;
+    try {
+      const row = await prisma.user.create({
+        data: {
+          provider: "local",
+          subject: input.email,
+          email: input.email,
+          displayName: input.displayName,
+          role: input.role,
+          passwordHash: input.passwordHash,
+          allowedServerIds: input.allowedServerIds ?? [],
+          allServersAllowed: input.allowedServerIds === null,
+          permissionOverrides: {},
+        },
+      });
+      return mapUser(row);
+    } catch (error) {
+      if (typeof error === "object" && error && "code" in error && (error as { code?: unknown }).code === "P2002") return null;
+      throw error;
+    }
+  }
+
   async updateUserPolicy(id: string, role: Role, allowedServerIds: string[] | null, permissionOverrides: Record<string, boolean>): Promise<User | null> {
     const updated = await prisma.user.updateMany({
       where: { id },

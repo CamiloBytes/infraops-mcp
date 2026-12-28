@@ -169,6 +169,15 @@ Root administra las excepciones mediante el campo JSON del editor de políticas.
 
 Admin puede gestionar políticas dentro de su alcance. Las políticas de Root, la asignación del rol Root y las excepciones requieren Root. Los roles OIDC se vuelven a calcular desde los grupos corporativos al iniciar sesión, por lo que una asignación manual del rol puede cambiar en el siguiente acceso SSO.
 
+### Agregar usuarios locales para probar aprobaciones
+
+Con una cuenta que tenga `users:write` y el inicio de sesión local habilitado, abre **Usuarios y roles** y pulsa **Agregar usuario local**. Completa nombre visible, correo, rol, contraseña (mínimo 12 caracteres ASCII imprimibles), confirmación y el alcance de servidores; pulsa **Crear usuario**. La cuenta aparece en la tabla y puede iniciar sesión con correo y contraseña en otra ventana o navegador.
+
+- Para probar una operación reversible solicita con un usuario `Operator` (o `Admin`) y aprueba con otra cuenta `Admin` o `Root`.
+- Las operaciones críticas requieren dos aprobadores distintos: crea al menos dos cuentas `Admin` y pide la operación con una cuenta distinta; una cuenta no puede aprobar dos veces la misma solicitud.
+- Un `Admin` sin alcance general solo puede crear usuarios con servidores dentro de su propio alcance; solo `Root` puede crear o asignar el rol `Root`.
+- El correo no puede repetirse y la contraseña nunca se muestra ni se guarda en texto plano; el alta queda auditada como `user.local.created`.
+
 ## Conectar un cliente de IA
 
 1. Abre **Acceso MCP**.

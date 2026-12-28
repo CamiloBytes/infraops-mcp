@@ -1,10 +1,18 @@
 import type { FormEvent } from "react";
-import type { PublicUser } from "@infraops/contracts";
-import { ApiError, gql } from "../api";
+import type { PublicUser, Role } from "@infraops/contracts";
+import { ApiError, gql, request } from "../api";
 import { useQuery } from "./useQuery";
 import { useRevision, type SessionFeedback } from "./useRevision";
 
 const query = "query { users { id email displayName role provider allowedServerIds permissionOverridesJson } }";
+
+export interface LocalUserCreateInput {
+  email: string;
+  displayName: string;
+  role: Role;
+  password: string;
+  allowedServerIds: string[] | null;
+}
 
 export function useUserPolicies(enabled: boolean, currentUserId: string, onPolicyChange: () => void, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
@@ -34,5 +42,19 @@ export function useUserPolicies(enabled: boolean, currentUserId: string, onPolic
     } catch (error) { handleError(error); }
   }
 
-  return { result, refresh, save };
+  async function createUser(input: LocalUserCreateInput) {
+    try {
+      await request<{ user: PublicUser }>("/api/settings/users", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      showToast("Usuario local creado");
+      refresh();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
+      throw error;
+    }
+  }
+
+  return { result, refresh, save, createUser };
 }

@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type { ActionRequest, ApiToken, AuditEvent, FileChangeOperation, FileChangeRequest, OperationRequest, PublicServer, PublicUser } from "@infraops/contracts";
 import { can } from "../permissions";
-import { ActivityList, RoleGuide, UserPolicyRow } from "../organisms";
+import { ActivityList, CreateLocalUserForm, RoleGuide, UserPolicyRow } from "../organisms";
 import { EmptyState, PageHeading, SectionHeading, RequestError } from "../molecules";
 import { Badge, Button, ButtonLink, Panel, Status } from "../atoms";
 import { date, serverLocationLabels } from "../format";
@@ -11,7 +11,7 @@ import type { ApiError } from "../api";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Chart } from "primereact/chart";
-import type { ReadinessStatus } from "../hooks";
+import type { LocalUserCreateInput, ReadinessStatus } from "../hooks";
 import { cx, table } from "../ui";
 
 const statusLabels: Record<string, string> = { pending: "Pendientes", approved: "Aprobadas", queued: "En cola", running: "En ejecución", rejected: "Rechazadas", succeeded: "Completadas", failed: "Fallidas", cancelled: "Canceladas" };
@@ -296,14 +296,17 @@ export function ActionsPage({ actions, fileChanges, operations, pending, canAppr
   </>;
 }
 
-export function UsersPage({ users, servers, canWrite, editor, savePolicy }: { users: PublicUser[]; servers: Pick<PublicServer, "id" | "name">[]; canWrite: boolean; editor: PublicUser; savePolicy: (event: FormEvent<HTMLFormElement>, user: PublicUser) => void; }) {
+export function UsersPage({ users, servers, canWrite, editor, savePolicy, createUser }: { users: PublicUser[]; servers: Pick<PublicServer, "id" | "name">[]; canWrite: boolean; editor: PublicUser; savePolicy: (event: FormEvent<HTMLFormElement>, user: PublicUser) => void; createUser: (input: LocalUserCreateInput) => Promise<void>; }) {
+  const [showCreate, setShowCreate] = useState(false);
   return <>
-    <PageHeading eyebrow="Identidad y alcance" title="Usuarios y roles" subtitle="El rol define capacidades; el alcance limita los servidores visibles." />
+    <PageHeading eyebrow="Identidad y alcance" title="Usuarios y roles" subtitle="El rol define capacidades; el alcance limita los servidores visibles."
+      action={canWrite ? <Button variant="outline" onClick={() => setShowCreate((value) => !value)}>{showCreate ? "Cerrar formulario" : "Agregar usuario local"}</Button> : undefined} />
     <RoleGuide />
+    {showCreate && canWrite && <CreateLocalUserForm servers={servers} editor={editor} onCancel={() => setShowCreate(false)} onCreate={async (input) => { await createUser(input); setShowCreate(false); }} />}
     <div className={table.wrap}><table className="min-w-[850px] w-full border-collapse text-[13px]">
       <thead><tr><th className={table.th}>Persona</th><th className={table.th}>Origen</th><th className={table.th}>Rol</th><th className={table.th}>Alcance y excepciones</th><th className={table.th} /></tr></thead>
       <tbody>{users.map((item) => <UserPolicyRow key={item.id} user={item} servers={servers} editor={editor} editable={canWrite} onSave={savePolicy} />)}</tbody>
-    </table>{!users.length && <EmptyState title="Los usuarios aparecen al iniciar sesión" text="Conecta el proveedor SSO para cargar las cuentas corporativas." />}</div>
+    </table>{!users.length && <EmptyState title="Los usuarios aparecen al iniciar sesión" text="Agrega un usuario local con el botón superior o conecta el proveedor SSO para cargar las cuentas corporativas." />}</div>
   </>;
 }
 

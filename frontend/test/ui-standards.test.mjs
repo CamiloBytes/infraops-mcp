@@ -104,3 +104,19 @@ test("el panel incluye historial de trabajos con intentos y detalle de cola", ()
   assert.match(router, /OperationsHistoryPage/);
   assert.match(router, /\/trabajos/);
 });
+
+test("usuarios y roles permite crear usuarios locales para probar aprobaciones", () => {
+  const dashboard = readFileSync(join(sourceRoot, "pages", "DashboardPages.tsx"), "utf8");
+  const table = readFileSync(join(sourceRoot, "organisms", "UserPolicyTable.tsx"), "utf8");
+  const hook = readFileSync(join(sourceRoot, "hooks", "useUserPolicies.ts"), "utf8");
+  const panel = readFileSync(join(sourceRoot, "routes", "panel.tsx"), "utf8");
+  assert.match(dashboard, /CreateLocalUserForm/);
+  assert.match(dashboard, /Agregar usuario local/);
+  assert.match(dashboard, /createUser/);
+  assert.match(table, /Crear usuario local/);
+  assert.match(table, /Confirmar contraseña/);
+  assert.match(table, /allServers/);
+  assert.match(hook, /\/api\/settings\/users/);
+  assert.match(hook, /createUser/);
+  assert.match(panel, /createUser=\{users\.createUser\}/);
+});

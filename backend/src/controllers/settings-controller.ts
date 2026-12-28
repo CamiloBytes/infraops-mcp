@@ -5,6 +5,7 @@ import type { AuthenticationService, InfrastructureService } from "../services/i
 import { AccessError, MissingEntityError, ValidationError, getRolePermissionOverrides, setRolePermissionOverrides } from "../services/index.js";
 import { requireAuthentication, requirePermission, rateLimit } from "../middleware/index.js";
 import type { InfrastructureRepository } from "../interfaces/index.js";
+import { localUserCreateSchema } from "../validation/inputs.js";
 import {
   loadRuntimeConfig,
   storeCertificate,
@@ -80,7 +81,7 @@ const CRITICAL_SELF_PERMISSIONS = ["settings:manage", "permissions:manage"];
 export function registerSettingsController(
   router: Router,
   repository: InfrastructureRepository,
-  _authentication: AuthenticationService,
+  authentication: AuthenticationService,
   infrastructure: InfrastructureService,
 ): void {
   const requireAuth = requireAuthentication(repository);
@@ -155,6 +156,27 @@ export function registerSettingsController(
       const serverId = serverIdSchema.parse(request.params.serverId);
       const server = await infrastructure.updateServerFileRoots(request.user!, serverId, input.fileRoots);
       response.json({ server });
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  // --- Usuarios locales ---
+  router.post("/api/settings/users", requireAuth, requirePermission("users:write"), rateLimit(20, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const input = localUserCreateSchema.parse(request.body);
+      const created = await authentication.createLocalUser(request.user!, input);
+      response.status(201).json({
+        user: {
+          id: created.id,
+          email: created.email,
+          displayName: created.displayName,
+          role: created.role,
+          provider: created.provider,
+          allowedServerIds: created.allowedServerIds,
+          permissionOverridesJson: JSON.stringify(created.permissionOverrides),
+        },
+      });
     } catch (error) {
       if (!response.headersSent) next(error);
     }

@@ -101,7 +101,7 @@ export function UsersRoute() {
         ...(result.status === "ready" ? result.data.servers : []),
         ...(cloud.status === "ready" ? cloud.data.cloudInstances.map((instance) => ({ id: instance.id, name: `${instance.provider.toUpperCase()} · ${instance.name}` })) : []),
       ]}
-        canWrite={can(user, "users:write") && result.status === "ready" && (!can(user, "cloud:read") || cloud.status === "ready")} editor={user} savePolicy={users.save} />
+        canWrite={can(user, "users:write") && result.status === "ready" && (!can(user, "cloud:read") || cloud.status === "ready")} editor={user} savePolicy={users.save} createUser={users.createUser} />
       {result.status === "error" && <RequestError error={result.error} retry={inventory.refresh} />}
       {cloud.status === "error" && <RequestError error={cloud.error} retry={refreshScopes} />}
     </>}

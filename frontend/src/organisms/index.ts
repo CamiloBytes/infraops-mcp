@@ -7,4 +7,4 @@ export { CloudRequests } from "./CloudRequests";
 export { FileRootCard } from "./FileRootCard";
 export { ServerFormModal } from "./ServerFormModal";
 export { ServerOperations } from "./ServerOperations";
-export { RoleGuide, UserPolicyRow } from "./UserPolicyTable";
+export { CreateLocalUserForm, RoleGuide, UserPolicyRow } from "./UserPolicyTable";

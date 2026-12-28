@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { roles } from "@infraops/contracts";
 import { adminCommandIds } from "../interfaces/server-connector.js";
 
 const noControlChars = (value: string) => !/[\u0000-\u001f\u007f]/.test(value);
@@ -18,6 +19,26 @@ export const ticketSchema = z.string().trim()
   .max(100, "El ticket no puede superar 100 caracteres")
   .regex(/^[A-Za-z0-9_.\/-]+$/, "El ticket contiene caracteres no permitidos");
 export const operationParamsSchema = z.record(z.string(), z.unknown());
+
+export const localUserCreateSchema = z.object({
+  email: z.string().trim().toLowerCase()
+    .min(1, "El correo electrónico es obligatorio.")
+    .max(254, "El correo electrónico no puede superar 254 caracteres.")
+    .email("El correo electrónico no es válido."),
+  displayName: z.string().trim()
+    .min(2, "El nombre debe tener al menos 2 caracteres.")
+    .max(80, "El nombre no puede superar 80 caracteres.")
+    .regex(/^[^\u0000-\u001f\u007f]+$/, "El nombre contiene caracteres no permitidos."),
+  role: z.enum(roles, { message: "El rol no es válido." }),
+  password: z.string()
+    .min(12, "La contraseña debe tener al menos 12 caracteres.")
+    .max(128, "La contraseña no puede superar 128 caracteres.")
+    .regex(/^[\x20-\x7E]+$/, "La contraseña solo puede usar caracteres ASCII imprimibles."),
+  allowedServerIds: z.array(z.string().uuid("Identificador de servidor no válido."))
+    .max(200, "El alcance no puede superar 200 servidores.")
+    .nullable()
+    .optional(),
+}).strict();
 
 export const operationRequestFields = {
   operationId: z.string().trim().min(1).max(120),

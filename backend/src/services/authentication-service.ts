@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { InfrastructureRepository } from "../interfaces/infrastructure-repository.js";
 import { config } from "../config.js";
 import type { Role, User } from "../types/domain.js";
+import { localUserCreateSchema } from "../validation/inputs.js";
 import { can } from "./authorization-service.js";
 import { AccessError, MissingEntityError, ValidationError } from "./infrastructure-service.js";
 
@@ -97,6 +98,40 @@ export class AuthenticationService {
   async listUsers(user: User): Promise<User[]> {
     if (!can(user, "users:read")) throw new AccessError("No tienes permiso para ver usuarios");
     return this.repository.listUsers();
+  }
+
+  async createLocalUser(actor: User, input: unknown): Promise<User> {
+    if (!can(actor, "users:write")) throw new AccessError("No tienes permiso para crear usuarios");
+    if (!this.localEnabled) {
+      throw new ValidationError("El inicio de sesión local está deshabilitado; habilita LOCAL_AUTH_ENABLED para crear usuarios locales.");
+    }
+    const parsed = localUserCreateSchema.safeParse(input);
+    if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Los datos del usuario no son válidos.");
+    const { email, displayName, role, password } = parsed.data;
+    const scope = parsed.data.allowedServerIds ?? null;
+    if (actor.role !== "root") {
+      if (role === "root") throw new AccessError("Solo Root puede crear usuarios Root.");
+      if (actor.allowedServerIds !== null) {
+        if (scope === null) throw new AccessError("No puedes crear usuarios con alcance general.");
+        if (scope.some((id) => !actor.allowedServerIds?.includes(id))) {
+          throw new AccessError("El alcance solicitado excede tu alcance.");
+        }
+      }
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    const created = await this.repository.createLocalUser({
+      email,
+      displayName,
+      role,
+      passwordHash,
+      allowedServerIds: scope,
+    });
+    if (!created) throw new ValidationError("Ya existe una cuenta con ese correo electrónico.");
+    await this.repository.addAudit(actor.id, "user.local.created", "user", created.id, {
+      role: created.role,
+      scope: scope === null ? "all" : scope.length,
+    });
+    return created;
   }
 
   async listApiTokens(user: User) {

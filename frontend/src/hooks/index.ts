@@ -13,4 +13,4 @@ export { useRevision, type SessionFeedback } from "./useRevision";
 export { useSlidingIndicator, type SlidingIndicatorRect } from "./useSlidingIndicator";
 export { useServerDetails } from "./useServerDetails";
 export { useSession } from "./useSession";
-export { useUserPolicies } from "./useUserPolicies";
+export { useUserPolicies, type LocalUserCreateInput } from "./useUserPolicies";
