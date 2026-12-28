@@ -62,6 +62,10 @@ test("PowerShell aprobado: catálogo firmado, versionado y con parámetros valid
   assert.ok(getApprovedPowerShellScript("windows.service.dependencies"));
   assert.equal(getApprovedPowerShellScript("no.existe"), null);
 
+  const proxyScript = getApprovedPowerShellScript("windows.network.proxy");
+  assert.match(proxyScript.script, /Nls\\CodePage/);
+  assert.match(proxyScript.script, /StandardOutputEncoding/);
+
   const serviceScript = getApprovedPowerShellScript("windows.service.dependencies");
   assert.equal(parseApprovedPowerShellParams(serviceScript, { serviceName: "Spooler" }).success, true);
   assert.equal(parseApprovedPowerShellParams(serviceScript, { serviceName: "Spooler; Remove-Item C:\\" }).success, false);

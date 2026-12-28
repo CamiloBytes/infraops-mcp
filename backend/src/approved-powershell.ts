@@ -66,14 +66,31 @@ $cim = Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name 
     schema: z.object({}).strict(),
     script: String.raw`param($params)
 $winHttp = @()
-$previousEncoding = $null
+$oemCodePage = 437
 try {
-  $previousEncoding = [Console]::OutputEncoding
-  try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) } catch {}
-  $winHttp = @(& netsh.exe winhttp show proxy 2>$null | ForEach-Object { [string]$_ })
-} catch { $winHttp = @() } finally {
-  if ($null -ne $previousEncoding) { try { [Console]::OutputEncoding = $previousEncoding } catch {} }
+  $codePageValue = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -Name 'OEMCP' -ErrorAction SilentlyContinue).OEMCP
+  if ($codePageValue) { $oemCodePage = [int]$codePageValue }
+} catch {}
+if (-not $oemCodePage) {
+  try { $oemCodePage = [int][System.Globalization.CultureInfo]::InstalledUICulture.TextInfo.OEMCodePage } catch {}
 }
+$oemEncoding = $null
+try { $oemEncoding = [System.Text.Encoding]::GetEncoding([int]$oemCodePage) } catch { $oemEncoding = [System.Text.Encoding]::Default }
+try {
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = (Join-Path $env:SystemRoot 'System32\netsh.exe')
+  $startInfo.Arguments = 'winhttp show proxy'
+  $startInfo.UseShellExecute = $false
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $startInfo.CreateNoWindow = $true
+  $startInfo.StandardOutputEncoding = $oemEncoding
+  $startInfo.StandardErrorEncoding = $oemEncoding
+  $process = [System.Diagnostics.Process]::Start($startInfo)
+  $stdoutText = $process.StandardOutput.ReadToEnd()
+  $process.WaitForExit()
+  if ($stdoutText) { $winHttp = @($stdoutText -split '\r?\n' | Where-Object { $_.Trim() -ne '' }) }
+} catch { $winHttp = @() }
 $inet = $null
 try { $inet = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue } catch { $inet = $null }
 [pscustomobject]@{

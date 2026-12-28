@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: decodificación OEM de `netsh` en script proxy
+
+### Objetivo
+
+Corregir el mojibake persistente de `windows.network.proxy` tras `a87d4d1`: en cultura en-US `CurrentCulture.TextInfo.OEMCodePage` devolvió 437 mientras `netsh` emitía OEM 850.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/approved-powershell.ts`: el script `windows.network.proxy` lee `OEMCP` de `HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage` (con respaldo en `InstalledUICulture` y 437), crea `System.Diagnostics.ProcessStartInfo` para `%SystemRoot%\System32\netsh.exe winhttp show proxy` y decodifica stdout/stderr con `StandardOutputEncoding`/`StandardErrorEncoding` OEM, igual que `time_sync` con `w32tm.exe`; ya no depende de `[Console]::OutputEncoding` global.
+- `backend/test/windows-coverage.test.mjs`: verifica que el script use `Nls\CodePage` y `StandardOutputEncoding`.
+- Scripts PowerShell revalidados con `System.Management.Automation.Language.Parser` (0 errores).
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 150 pruebas totales, 145 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Pendiente de desplegar y revalidar en vivo la salida de `windows.network.proxy`; sin secretos registrados.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: ajustes tras validación MCP del bloque 2AX
 
 ### Objetivo
@@ -39,7 +59,7 @@ Validar por MCP el despliegue de `baa846e` (scripts PowerShell aprobados, operac
 - `servers.catalog_scripts`: 3 scripts versionados y firmados (`windows.service.dependencies`, `windows.network.proxy`, `windows.performance.snapshot`), hashes/firmas e integridad `a2e07824ddf6d185e7a4067dcddce77bee9f7a4dabad87c4f6e615af210bdbfe`; coincide con el build local.
 - `servers.run_catalog_script`: ejecutó los 3 scripts correctamente (`Spooler`: `Running`, `Auto`, requeridos `RPCSS`/`http`; proxy WinHTTP directo, WinINet deshabilitado; snapshot de rendimiento con procesos top y default `topProcesses=5` al omitirlo); `truncated=false`. Casos negativos rechazados: script inexistente, parámetro extra (`command`), inyección en `serviceName`, parámetro requerido faltante, `topProcesses=50` fuera de rango; servicio inexistente devolvió error genérico saneado.
 - `operations.preview`: dry-run de `windows.service.control` (Spooler) y `windows.rdp.set_enabled` (crítica, `requiredApprovals=2`), `windows.restore_point.create` (`before=absent`, `requested=present`, sin rollback) y `windows.volume.create` con disco inexistente rechazado; parámetros inválidos, operación inexistente y `breakGlass` no Root rechazados; `operations.list` antes/después idéntico (0 solicitudes creadas).
-- Observaciones: la salida de `windows.network.proxy` muestra texto de `netsh` con mojibake (“Configuraci¢n”); el JSON Schema de `windows.performance.snapshot` marca `topProcesses` como requerido aunque el script aplica default 5 al omitirlo.
+- Observaciones: la salida de `windows.network.proxy` muestra texto de `netsh` con mojibake (“Configuraci¢n”); el JSON Schema de `windows.performance.snapshot` marca `topProcesses` como requerido aunque el script aplica default 5 al omitirlo. Tras desplegar `a87d4d1`, revalidación MCP: integridad `975b27bf…`, hash de proxy `fcb688b3…` y schema de performance ya sin `required` (corregido; default `topProcesses=5` funciona), pero `windows.network.proxy` sigue devolviendo `"Configuraci¢n actual del proxy WinHTTP:"`. Posible causa: `CultureInfo.CurrentCulture.TextInfo.OEMCodePage` resuelve 437 en cultura en-US mientras `netsh` emite OEM 850; conviene usar el OEMCP instalado (registro o `ProcessStartInfo.StandardOutputEncoding`) como en `time_sync`. Prueba `windows-coverage.test.mjs` local: 4/4 aprobadas.
 - Pruebas unitarias dirigidas: 39 aprobadas, 0 fallidas.
 - No validado en vivo: panel de vista previa e historial por servidor; el token actual no tiene `audit:read`. `windows.volume.create` y `windows.restore_point.create` no se ejecutaron (solo preview).
 
