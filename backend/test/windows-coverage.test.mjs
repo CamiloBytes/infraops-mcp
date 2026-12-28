@@ -54,6 +54,10 @@ test("PowerShell aprobado: catálogo firmado, versionado y con parámetros valid
     const metadata = approvedPowerShellScriptMetadata(script);
     assert.equal("script" in metadata, false);
     assert.equal(metadata.paramsSchema.type, "object");
+    if (script.id === "windows.performance.snapshot") {
+      assert.equal(metadata.paramsSchema.properties.topProcesses.default, 5);
+      assert.equal((metadata.paramsSchema.required ?? []).includes("topProcesses"), false);
+    }
   }
   assert.ok(getApprovedPowerShellScript("windows.service.dependencies"));
   assert.equal(getApprovedPowerShellScript("no.existe"), null);

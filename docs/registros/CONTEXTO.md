@@ -1,5 +1,48 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: ajustes tras validación MCP del bloque 2AX
+
+### Objetivo
+
+Corregir las dos observaciones registradas en la validación en vivo del bloque 2AX: mojibake al capturar la salida de `netsh` en `windows.network.proxy` y `topProcesses` marcado como requerido en el JSON Schema pese a tener default 5.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (HEAD `baa846e` + este ajuste).
+- `backend/src/approved-powershell.ts`: el script `windows.network.proxy` cambia temporalmente `[Console]::OutputEncoding` a la página OEM del sistema antes de invocar `netsh.exe winhttp show proxy` y restaura la codificación UTF-8 previa; `approvedPowerShellScriptMetadata` usa `z.toJSONSchema(..., { io: "input" })` para que `topProcesses` quede opcional con `default: 5` en el esquema.
+- `backend/test/windows-coverage.test.mjs`: verifica que `topProcesses` no figure en `required` y conserve `default: 5`.
+- Scripts PowerShell revalidados con `System.Management.Automation.Language.Parser` (0 errores).
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 150 pruebas totales, 145 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Pendiente de desplegar y revalidar en vivo la salida de `windows.network.proxy` y el metadato de `windows.performance.snapshot`. Sin secretos registrados.
+
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: validación MCP en vivo de las secciones 3 y 4 (bloque 2AX)
+
+### Objetivo
+
+Validar por MCP el despliegue de `baa846e` (scripts PowerShell aprobados, operaciones críticas nuevas, vista previa/dry-run e historial por servidor).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (HEAD local `baa846e`).
+- Sin cambios de código en esta ronda; solo este registro en `docs/registros/CONTEXTO.md`.
+- Pruebas unitarias dirigidas: `windows-coverage.test.mjs`, `operations.test.mjs`, `capabilities.test.mjs`, `operations-engine.test.mjs` y `connector-capabilities.test.mjs`.
+
+### Resultado y validación
+
+- Catálogo MCP en vivo tras reconectar: 42 operaciones y herramientas nuevas `servers.catalog_scripts`, `servers.run_catalog_script` y `operations.preview` disponibles; integridad `494ec2a58a5c938c3f797cf366dddf5ee1876eec13cddf65ac66df1a20bf730e`, `pinned=false`, `matchesPinned=null`.
+- `windows.volume.create` y `windows.restore_point.create` presentes como `change_critical`, `requiredApprovals=2`, `maxOutputBytes=16384`, `idempotent=true`, `allowed=true`, con 5 advertencias y ejemplo válido cada una; parámetros y esquemas expuestos.
+- `servers.catalog_scripts`: 3 scripts versionados y firmados (`windows.service.dependencies`, `windows.network.proxy`, `windows.performance.snapshot`), hashes/firmas e integridad `a2e07824ddf6d185e7a4067dcddce77bee9f7a4dabad87c4f6e615af210bdbfe`; coincide con el build local.
+- `servers.run_catalog_script`: ejecutó los 3 scripts correctamente (`Spooler`: `Running`, `Auto`, requeridos `RPCSS`/`http`; proxy WinHTTP directo, WinINet deshabilitado; snapshot de rendimiento con procesos top y default `topProcesses=5` al omitirlo); `truncated=false`. Casos negativos rechazados: script inexistente, parámetro extra (`command`), inyección en `serviceName`, parámetro requerido faltante, `topProcesses=50` fuera de rango; servicio inexistente devolvió error genérico saneado.
+- `operations.preview`: dry-run de `windows.service.control` (Spooler) y `windows.rdp.set_enabled` (crítica, `requiredApprovals=2`), `windows.restore_point.create` (`before=absent`, `requested=present`, sin rollback) y `windows.volume.create` con disco inexistente rechazado; parámetros inválidos, operación inexistente y `breakGlass` no Root rechazados; `operations.list` antes/después idéntico (0 solicitudes creadas).
+- Observaciones: la salida de `windows.network.proxy` muestra texto de `netsh` con mojibake (“Configuraci¢n”); el JSON Schema de `windows.performance.snapshot` marca `topProcesses` como requerido aunque el script aplica default 5 al omitirlo.
+- Pruebas unitarias dirigidas: 39 aprobadas, 0 fallidas.
+- No validado en vivo: panel de vista previa e historial por servidor; el token actual no tiene `audit:read`. `windows.volume.create` y `windows.restore_point.create` no se ejecutaron (solo preview).
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: secciones 3 y 4 en conjunto (bloque 2AX)
 
 ### Objetivo

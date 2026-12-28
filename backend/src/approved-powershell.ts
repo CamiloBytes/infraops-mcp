@@ -66,7 +66,14 @@ $cim = Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name 
     schema: z.object({}).strict(),
     script: String.raw`param($params)
 $winHttp = @()
-try { $winHttp = @(& netsh.exe winhttp show proxy 2>$null | ForEach-Object { [string]$_ }) } catch { $winHttp = @() }
+$previousEncoding = $null
+try {
+  $previousEncoding = [Console]::OutputEncoding
+  try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) } catch {}
+  $winHttp = @(& netsh.exe winhttp show proxy 2>$null | ForEach-Object { [string]$_ })
+} catch { $winHttp = @() } finally {
+  if ($null -ne $previousEncoding) { try { [Console]::OutputEncoding = $previousEncoding } catch {} }
+}
 $inet = $null
 try { $inet = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue } catch { $inet = $null }
 [pscustomobject]@{
@@ -148,7 +155,7 @@ export function approvedPowerShellScriptMetadata(script: ApprovedPowerShellScrip
     signature: script.signature,
     approvedByRole: script.approvedByRole,
     approvedAt: script.approvedAt,
-    paramsSchema: z.toJSONSchema(script.schema) as Record<string, unknown>,
+    paramsSchema: z.toJSONSchema(script.schema, { io: "input" }) as Record<string, unknown>,
   };
 }
 
