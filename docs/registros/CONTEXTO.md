@@ -1,5 +1,50 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: secciones 3 y 4 en conjunto (bloque 2AX)
+
+### Objetivo
+
+Cubrir brechas funcionales de la sección 3 (PowerShell aprobado y firmado, proxy/rendimiento/dependencias de servicios, crear volumen y crear punto de restauración) y de la sección 4 (vista previa/dry-run antes de solicitar e historial de cambios por servidor con evidencia).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/approved-powershell.ts` (nuevo): catálogo inmutable de 3 scripts PowerShell versionados y firmados con SHA-256 (`windows.service.dependencies`, `windows.network.proxy`, `windows.performance.snapshot`), parámetros Zod, timeout, salida máxima e integridad del catálogo. Solo scripts de lectura; no acepta comandos ni código del usuario.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/winrm-connector.ts`, `backend/src/services/connector-invocation.ts`: nuevas capabilities declaradas `windows.approved_powershell` y `windows.vss`; modo WinRM `approvedPowerShell` con verificación de firma antes de ejecutar, métodos de creación/estado de volumen (`windowsVolumeCreationState`/`createWindowsVolume`) y de punto de restauración (`windowsRestorePointState`/`createWindowsRestorePoint`). Plantilla PowerShell validada sintácticamente con `System.Management.Automation.Language.Parser` (0 errores).
+- `backend/src/operations/windows/storage.ts`, `backend/src/operations/windows/vss.ts` (nuevo), `backend/src/operations/catalog.ts`: nuevas operaciones críticas `windows.volume.create` (partición + formato NTFS/ReFS, bloquea letras A/B/C, exige espacio libre y disco existente, sin rollback) y `windows.restore_point.create` (`Checkpoint-Computer`, requiere System Restore disponible, sin rollback automático). Catálogo ampliado a 42 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/validation/inputs.ts`, `backend/src/capabilities/registry.ts`, `backend/src/controllers/operations-controller.ts`: `servers.catalog_scripts` y `servers.run_catalog_script` (total 73 capabilities), `operations.preview` MCP y `POST /api/operations/preview` (dry-run con permisos, alcance, ventana, conflictos, estado actual/solicitado, impacto, advertencias y aprobaciones requeridas sin crear la operación). `requestOperation` y `previewOperation` comparten `prepareOperation`.
+- Frontend: `frontend/src/organisms/ServerOperations.tsx` añade botón **Vista previa** con panel de impacto/antes/solicitado/rollback/advertencias; `frontend/src/organisms/ServerHistory.tsx` (nuevo) y `frontend/src/pages/ServerDetailsPage.tsx` muestran **Historial de cambios** del servidor con estado, aprobaciones, parámetros/evidencia y resultados.
+- Pruebas: `backend/test/windows-coverage.test.mjs` (nuevo) cubre catálogo firmado, ejecución autorizada, salida truncada, firma WinRM, volumen y restore point; `backend/test/operations.test.mjs` cubre vista previa REST sin creación de solicitud; `backend/test/capabilities.test.mjs`, `backend/test/connector-capabilities.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `frontend/test/ui-standards.test.mjs` actualizados.
+- `docs/planes/PLAN_SUB_02_OPERACIONES_CONTROLADAS_WINDOWS.md`, `docs/guias/GUIA_MCP_OPERACIONES.md` y `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 150 pruebas totales, 145 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Sin secretos registrados.
+- Pendiente de validar en vivo tras desplegar: ejecución de los scripts aprobados, vista previa en panel, historial por servidor, `windows.volume.create` (requiere disco con espacio libre) y `windows.restore_point.create` (requiere System Restore habilitado); no se ejecutaron mutaciones reales. El catálogo PowerShell aprobado se limita intencionalmente a scripts de lectura de diagnóstico.
+
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: validación MCP en vivo de los bloques 2AU–2AW
+
+### Objetivo
+
+Validar por MCP el despliegue de los cambios de los bloques 2AU–2AW: verificación de servicios con espera de estados transitorios, aviso de aprobación parcial y metadatos/resultado acotado de la sección 2.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (HEAD local `51be2e2`, incluye `ca65662`, `6dc4b42` y `51be2e2`).
+- Sin cambios de código en esta ronda; solo este registro en `docs/registros/CONTEXTO.md`.
+- Pruebas unitarias dirigidas: `backend/test/operations-engine.test.mjs`, `operations.test.mjs`, `operations-lifecycle.test.mjs`, `capabilities.test.mjs` y `frontend/test/operations.test.mjs`.
+
+### Resultado y validación
+
+- Catálogo MCP: 40 operaciones, todas con `maxOutputBytes=16384` e `idempotent` booleano; solo `windows.scheduled_task.run` y `windows.iis.app_pool.recycle` con `idempotent=false`.
+- Integridad MCP: digest `83cb302d7966f12e260b018b9694b751003f5fe7bed62f8b9c7d7011a174eb47`, `pinned=false`, `matchesPinned=null`; coincide con el digest calculado por el build local (`backend/dist/operations/catalog.js`).
+- Ejecución en vivo nueva (solicitud `162c5afb-3ffa-4acc-a89c-45681e6e9519`, `windows.service.control` restart de `Spooler`, ticket `TEST-MCP-007`, aprobación única): `status=succeeded`, `attempts=1/1`, `result` estructurado con `status=succeeded`, `summary`, `target=service:Spooler`, `changes={before:"running",requested:"running",observed:"running"}`, `verified=true`, `auditRef=operation:162c5afb-3ffa-4acc-a89c-45681e6e9519`, `truncated=false`; PID de Spooler `3932 → 5676` y estado `Running`. La verificación con espera de estados transitorios funcionó en esta ejecución.
+- Pruebas unitarias dirigidas: 43 aprobadas, 0 fallidas.
+- No validado en vivo: truncado real de una salida voluminosa (cubierto por prueba unitaria a 512 B), indicador visual de truncado en panel, presentación de parámetros/auditRef en panel y aviso visual de aprobación parcial en panel; el token MCP actual no tiene `audit:read`.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: cierre de la sección 2 (resultado acotado, salida máxima, idempotencia y evidencia) (bloque 2AW)
 
 ### Objetivo

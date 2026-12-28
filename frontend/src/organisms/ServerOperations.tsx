@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { OperationCatalogEntry, PublicServer, PublicUser } from "@infraops/contracts";
 import { ApiError, request } from "../api";
-import { Button, Field, Input, Panel, Select, TextArea } from "../atoms";
-import { buildOperationParams, initialOperationValues, operationFormFields, operationOptionLabel, operationRiskLabels } from "../operations";
+import { Badge, Button, Field, Input, Panel, Select, TextArea } from "../atoms";
+import { buildOperationParams, formatOperationValue, initialOperationValues, operationFormFields, operationOptionLabel, operationRiskLabels } from "../operations";
 import { can } from "../permissions";
 import { useFeedback } from "../providers/FeedbackProvider";
 
@@ -39,6 +39,23 @@ function inputFor(
     onChange={(event) => onChange(event.target.value)} />;
 }
 
+interface OperationPreview {
+  dryRun: true;
+  operationId: string;
+  version: number;
+  title: string;
+  risk: OperationCatalogEntry["risk"];
+  summary: string;
+  target: string;
+  before: unknown;
+  requested: unknown;
+  impact: { before: unknown; requested: unknown };
+  warnings: string[];
+  requiredApprovals: number;
+  supportsRollback: boolean;
+  maxOutputBytes: number;
+}
+
 export function ServerOperations({ server, user, onExpired }: { server: PublicServer; user: PublicUser; onExpired: () => void }) {
   const { toast } = useFeedback();
   const canRequest = can(user, "actions:request") && can(user, "servers:read");
@@ -52,6 +69,9 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
   const [breakGlass, setBreakGlass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastRequestId, setLastRequestId] = useState<string>();
+  const [preview, setPreview] = useState<OperationPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string>();
+  const [previewing, setPreviewing] = useState(false);
 
   useEffect(() => {
     if (!canRequest) return;
@@ -77,9 +97,46 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
   useEffect(() => {
     setValues(initialOperationValues(selected));
     setLastRequestId(undefined);
+    setPreview(null);
+    setPreviewError(undefined);
   }, [selected]);
 
   if (!canRequest) return null;
+
+  function clearPreview() {
+    setPreview(null);
+    setPreviewError(undefined);
+  }
+
+  async function runPreview() {
+    if (!selected) return;
+    const built = buildOperationParams(selected, values);
+    if (!built.ok) {
+      setPreview(null);
+      setPreviewError(built.message);
+      return;
+    }
+    setPreviewing(true);
+    setPreviewError(undefined);
+    try {
+      const response = await request<{ preview: OperationPreview }>("/api/operations/preview", {
+        method: "POST",
+        body: JSON.stringify({
+          operationId: selected.id,
+          serverId: server.id,
+          params: built.params,
+          ...(user.role === "root" && breakGlass ? { breakGlass: true } : {}),
+        }),
+      });
+      setPreview(response.preview);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
+      else setPreviewError(error instanceof Error ? error.message : "No se pudo calcular la vista previa");
+      setPreview(null);
+    } finally {
+      setPreviewing(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,6 +165,7 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
       setJustification("");
       setTicket("");
       setBreakGlass(false);
+      clearPreview();
       toast("Solicitud de operación enviada para aprobación", { tone: "success" });
     } catch (error) {
       if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
@@ -145,7 +203,7 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
       {selected && <div className="grid gap-3 sm:grid-cols-2">
         {operationFormFields(selected).map((field) => (
           <Field key={field.name} label={`${field.label}${field.required ? " *" : ""}`} hint={field.hint}>
-            {inputFor(field, values[field.name] ?? "", (value) => setValues((current) => ({ ...current, [field.name]: value })))}
+            {inputFor(field, values[field.name] ?? "", (value) => { clearPreview(); setValues((current) => ({ ...current, [field.name]: value })); })}
           </Field>
         ))}
       </div>}
@@ -158,11 +216,29 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
         </Field>
       </div>}
       {selected && user.role === "root" && <label className="flex items-start gap-2.5 rounded-xl border border-line bg-paper px-3.5 py-3 text-[12px] text-muted">
-        <input type="checkbox" className="mt-0.5 size-4 accent-[#b66339]" checked={breakGlass} onChange={(event) => setBreakGlass(event.target.checked)} />
+        <input type="checkbox" className="mt-0.5 size-4 accent-[#b66339]" checked={breakGlass} onChange={(event) => { clearPreview(); setBreakGlass(event.target.checked); }} />
         <span><strong className="block text-ink">Usar break-glass (solo emergencia)</strong>Permite solicitar la operación durante un congelamiento o fuera de una ventana de mantenimiento. Queda auditado como uso de emergencia de Root.</span>
       </label>}
+      {previewError && <p role="alert" className="m-0 rounded-lg border border-[#f0d0c1] bg-[#fff7f3] px-3.5 py-3 text-[12px] text-[#b55032]">{previewError}</p>}
+      {preview && <div className="rounded-xl border border-line bg-paper p-4 text-[12px] text-muted" aria-label="Vista previa de impacto">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-ink">Vista previa del impacto</strong>
+          <Badge tone="warn">{preview.requiredApprovals > 1 ? `${preview.requiredApprovals} aprobaciones` : "1 aprobación"}</Badge>
+        </div>
+        <p className="m-0 font-semibold text-ink">{preview.summary}</p>
+        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+          <dt className="font-semibold">Recurso</dt><dd className="m-0 break-all font-mono text-[11px]">{preview.target}</dd>
+          <dt className="font-semibold">Antes</dt><dd className="m-0 break-all">{formatOperationValue(preview.before)}</dd>
+          <dt className="font-semibold">Solicitado</dt><dd className="m-0 break-all">{formatOperationValue(preview.requested)}</dd>
+          <dt className="font-semibold">Rollback</dt><dd className="m-0">{preview.supportsRollback ? "Disponible" : "No automático"}</dd>
+        </dl>
+        {preview.warnings.length > 0 && <ul className="mb-0 mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-[#7a5b24]">{preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+      </div>}
       {lastRequestId && <p role="status" className="m-0 rounded-lg bg-brand-soft px-3.5 py-3 text-[13px] text-ink">Solicitud creada y pendiente en <strong>Aprobaciones</strong> (referencia {lastRequestId.slice(0, 8)}).</p>}
-      <div><Button type="submit" disabled={submitting || !selected || !justification.trim() || !ticket.trim()}>{submitting ? "Enviando…" : "Solicitar aprobación"}</Button></div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={runPreview} disabled={previewing || submitting || !selected}>{previewing ? "Calculando…" : "Vista previa"}</Button>
+        <Button type="submit" disabled={submitting || !selected || !justification.trim() || !ticket.trim()}>{submitting ? "Enviando…" : "Solicitar aprobación"}</Button>
+      </div>
     </form>}
   </Panel>;
 }

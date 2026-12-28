@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { WindowsVolumeExtendState } from "../../interfaces/server-connector.js";
+import type { WindowsVolumeCreationState, WindowsVolumeExtendState } from "../../interfaces/server-connector.js";
 import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
 const windowsVolumeExtendSchema = z.object({
@@ -8,6 +8,13 @@ const windowsVolumeExtendSchema = z.object({
   sizeGB: z.number().int("El tamaño debe ser un entero en GB.")
     .min(1, "El tamaño debe estar entre 1 y 1048576 GB.")
     .max(1_048_576, "El tamaño debe estar entre 1 y 1048576 GB."),
+}).strict();
+
+const windowsVolumeCreateSchema = z.object({
+  diskNumber: z.number().int("El número de disco debe ser un entero.").min(0, "El número de disco debe estar entre 0 y 999.").max(999, "El número de disco debe estar entre 0 y 999."),
+  driveLetter: z.string().trim().max(2, "Usa una letra de unidad válida (por ejemplo D o D:).").regex(/^[A-Za-z]:?$/, "Usa una letra de unidad válida (por ejemplo D o D:)."),
+  sizeGB: z.number().int("El tamaño debe ser un entero en GB.").min(1, "El tamaño debe estar entre 1 y 1048576 GB.").max(1_048_576, "El tamaño debe estar entre 1 y 1048576 GB."),
+  fileSystem: z.enum(["NTFS", "ReFS"], { message: "El sistema de archivos debe ser NTFS o ReFS." }).default("NTFS"),
 }).strict();
 
 const GIB = 1024 ** 3;
@@ -75,6 +82,69 @@ export const windowsStorageOperations = [
     resultExtras(state) {
       if (state.snapshot && typeof state.snapshot === "object" && "fileSystem" in state.snapshot) {
         return { fileSystem: (state.snapshot as { fileSystem?: unknown }).fileSystem };
+      }
+      return {};
+    },
+  }),
+  defineOperation({
+    id: "windows.volume.create",
+    version: 1,
+    title: "Crear volumen en disco Windows",
+    description: "Crea una partición nueva y la formatea con NTFS o ReFS en un disco y letra de unidad validados. La operación no es reversible automáticamente y requiere confirmar disco, letra y espacio libre antes de aprobar; requiere aprobación crítica.",
+    os: "windows",
+    connector: "winrm",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 120_000,
+    maxAttempts: 1,
+    supportsRollback: false,
+    schema: windowsVolumeCreateSchema,
+    summarize: (params: { diskNumber: number; driveLetter: string; sizeGB: number; fileSystem: string }) => `Crear volumen ${params.driveLetter}: de ${params.sizeGB} GB (${params.fileSystem}) en disco ${params.diskNumber}`,
+    connectorCapability: "windows.storage",
+    normalizeParams: normalizeDriveLetter,
+    warnings: ["Formatea la partición nueva; verifica el número de disco, la letra y el espacio libre antes de aprobar."],
+    examples: [{ diskNumber: 1, driveLetter: "D", sizeGB: 10, fileSystem: "NTFS" }],
+    async readState({ connector, server, credentials, params }) {
+      const driveLetter = String(params.driveLetter);
+      const diskNumber = Number(params.diskNumber);
+      const state = await connector.getWindowsVolumeCreationState(server, credentials, diskNumber, driveLetter);
+      return {
+        value: state.volumeExists ? "present" : "absent",
+        target: `volume:${driveLetter}`,
+        snapshot: state,
+      };
+    },
+    requestedValue: () => "present",
+    validateState(state, { params }) {
+      if (state.value !== "absent") failPrecondition("La letra de unidad ya está en uso");
+      const driveLetter = String(params.driveLetter);
+      if (["A", "B", "C"].includes(driveLetter)) failPrecondition("No se puede crear un volumen en la letra de unidad reservada del sistema");
+      const snapshot = state.snapshot as WindowsVolumeCreationState | undefined;
+      if (!snapshot?.diskExists) failPrecondition("El disco indicado no existe");
+      const target = targetSizeBytes(params);
+      if (snapshot.diskFreeBytes === null || snapshot.diskFreeBytes < target) {
+        failPrecondition("El disco no tiene espacio libre suficiente para el volumen solicitado");
+      }
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      if (options.revert) return;
+      await connector.createWindowsVolume(server, credentials, {
+        diskNumber: Number(params.diskNumber),
+        driveLetter: String(params.driveLetter),
+        sizeBytes: targetSizeBytes(params),
+        fileSystem: String(params.fileSystem) as "NTFS" | "ReFS",
+      });
+    },
+    resultExtras(state) {
+      if (state.snapshot && typeof state.snapshot === "object") {
+        const snapshot = state.snapshot as Partial<WindowsVolumeCreationState>;
+        return {
+          ...(snapshot.volumeSizeBytes !== undefined ? { volumeSizeBytes: snapshot.volumeSizeBytes } : {}),
+          ...(snapshot.fileSystem !== undefined ? { fileSystem: snapshot.fileSystem } : {}),
+        };
       }
       return {};
     },

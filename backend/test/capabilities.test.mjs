@@ -14,14 +14,14 @@ const expectedNames = [
   "services.request_action", "actions.list",
   "servers.system_info", "servers.listening_ports", "servers.find_port", "servers.list_processes",
   "servers.disk_usage", "servers.tail_log", "servers.search_logs", "servers.log_sources",
-  "servers.list_system_users", "servers.network_info", "servers.network_probe", "servers.windows_event_export",
+  "servers.list_system_users", "servers.network_info", "servers.network_probe", "servers.windows_event_export", "servers.catalog_scripts", "servers.run_catalog_script",
   "servers.list_directory", "servers.read_text", "servers.search_files", "servers.get_permissions",
   "servers.list_shares", "servers.create_folder", "servers.write_text_file", "servers.copy_path", "servers.move_path", "servers.delete_path", "servers.create_shared_folder", "servers.set_permissions",
   "servers.list_certificates", "servers.list_packages", "servers.pending_updates",
   "servers.list_firewall_rules", "servers.list_scheduled_tasks", "servers.iis_inventory",
   "servers.windows_details", "servers.windows_features", "servers.windows_volumes", "servers.windows_hotfixes", "servers.windows_firewall_policy", "servers.windows_vss", "servers.windows_sessions", "servers.windows_network_profiles", "servers.windows_local_users", "servers.windows_update_compliance", "servers.windows_disks", "servers.windows_disk_quotas", "servers.windows_certificates", "servers.reboot_verification", "servers.reboot_required", "servers.time_sync", "servers.list_connections",
   "audit.search", "infra.overview",
-  "runbooks.list", "operations.catalog", "operations.catalog_integrity", "operations.list", "operations.request", "operations.cancel", "operations.retry",
+  "runbooks.list", "operations.catalog", "operations.catalog_integrity", "operations.preview", "operations.list", "operations.request", "operations.cancel", "operations.retry",
 ];
 
 test("capabilities: registro único cubre todas las herramientas MCP con metadatos y contrato uniforme", () => {

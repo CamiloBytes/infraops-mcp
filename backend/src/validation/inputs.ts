@@ -20,6 +20,12 @@ export const ticketSchema = z.string().trim()
   .regex(/^[A-Za-z0-9_.\/-]+$/, "El ticket contiene caracteres no permitidos");
 export const operationParamsSchema = z.record(z.string(), z.unknown());
 
+export const approvedPowerShellRunFields = {
+  scriptId: z.string().trim().min(1, "El script aprobado es obligatorio.").max(80, "El identificador del script no es válido."),
+  params: z.record(z.string(), z.unknown()).optional(),
+};
+export const approvedPowerShellRunSchema = z.object(approvedPowerShellRunFields).strict();
+
 export const localUserCreateSchema = z.object({
   email: z.string().trim().toLowerCase()
     .min(1, "El correo electrónico es obligatorio.")
@@ -49,6 +55,13 @@ export const operationRequestFields = {
   breakGlass: z.boolean().optional(),
 };
 export const operationRequestSchema = z.object(operationRequestFields);
+export const operationPreviewFields = {
+  operationId: operationRequestFields.operationId,
+  serverId: operationRequestFields.serverId,
+  params: operationRequestFields.params,
+  breakGlass: operationRequestFields.breakGlass,
+};
+export const operationPreviewSchema = z.object(operationPreviewFields);
 
 export const operationWindowInputSchema = z.object({
   name: z.string().trim()

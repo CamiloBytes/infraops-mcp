@@ -340,6 +340,8 @@ export const connectorCapabilityIds = [
   "windows.registry",
   "windows.storage",
   "windows.certificate",
+  "windows.vss",
+  "windows.approved_powershell",
 ] as const;
 
 export type ConnectorCapability = (typeof connectorCapabilityIds)[number];
@@ -706,6 +708,39 @@ export interface WindowsVolumeExtendState {
   maxSupportedBytes: number | null;
   fileSystem: string | null;
   partitionNumber: number | null;
+}
+
+export interface WindowsVolumeCreationState {
+  driveLetter: string;
+  volumeExists: boolean;
+  volumeSizeBytes: number | null;
+  fileSystem: string | null;
+  diskNumber: number;
+  diskExists: boolean;
+  diskSizeBytes: number | null;
+  diskAllocatedBytes: number | null;
+  diskFreeBytes: number | null;
+  partitionStyle: string | null;
+}
+
+export interface WindowsRestorePointState {
+  supported: boolean;
+  description: string;
+  exists: boolean;
+  sequenceNumber: number | null;
+  createdAt: string | null;
+}
+
+export interface ApprovedPowerShellRequest {
+  scriptId: string;
+  script: string;
+  scriptHash: string;
+  params: Record<string, unknown>;
+}
+
+export interface ApprovedPowerShellResult {
+  scriptId: string;
+  result: unknown;
 }
 
 export interface WindowsShadowCopyInfo {
@@ -1109,6 +1144,21 @@ export interface WindowsRegistryConnector {
 export interface WindowsStorageConnector {
   getWindowsVolumeExtendState(server: ServerRecord, credentials: ServerCredentials, driveLetter: string): Promise<WindowsVolumeExtendState>;
   extendWindowsVolume(server: ServerRecord, credentials: ServerCredentials, driveLetter: string, sizeBytes: number): Promise<WindowsVolumeExtendState>;
+  getWindowsVolumeCreationState(server: ServerRecord, credentials: ServerCredentials, diskNumber: number, driveLetter: string): Promise<WindowsVolumeCreationState>;
+  createWindowsVolume(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { diskNumber: number; driveLetter: string; sizeBytes: number; fileSystem: "NTFS" | "ReFS" },
+  ): Promise<WindowsVolumeCreationState>;
+}
+
+export interface WindowsRestorePointConnector {
+  getWindowsRestorePointState(server: ServerRecord, credentials: ServerCredentials, description: string): Promise<WindowsRestorePointState>;
+  createWindowsRestorePoint(server: ServerRecord, credentials: ServerCredentials, description: string): Promise<WindowsRestorePointState>;
+}
+
+export interface WindowsApprovedPowerShellConnector {
+  runApprovedPowerShell(server: ServerRecord, credentials: ServerCredentials, request: ApprovedPowerShellRequest): Promise<ApprovedPowerShellResult>;
 }
 
 export interface WindowsCertificateConnector {
@@ -1174,6 +1224,8 @@ export interface ConnectorCapabilityMap {
   "windows.registry": WindowsRegistryConnector;
   "windows.storage": WindowsStorageConnector;
   "windows.certificate": WindowsCertificateConnector;
+  "windows.vss": WindowsRestorePointConnector;
+  "windows.approved_powershell": WindowsApprovedPowerShellConnector;
 }
 
 export type CapabilityConnector<C extends ConnectorCapability> = ConnectorCapabilityMap[C];

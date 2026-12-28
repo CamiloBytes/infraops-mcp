@@ -55,9 +55,12 @@ test("el formulario de operaciones controladas se genera desde paramsSchema del 
   assert.match(operations, /operationFormFields/);
   assert.match(operations, /buildOperationParams/);
   assert.match(operations, /\/api\/operations\/catalog/);
+  assert.match(operations, /\/api\/operations\/preview/);
+  assert.match(operations, /Vista previa/);
   assert.match(operations, /\/api\/operations/);
   assert.match(operations, /useFeedback/);
   assert.match(details, /<ServerOperations/);
+  assert.match(details, /<ServerOperationsHistory/);
 });
 
 test("las operaciones comparten presentación, acciones y carga de datos en el frontend", () => {
@@ -112,6 +115,14 @@ test("el panel incluye historial de trabajos con intentos y detalle de cola", ()
   assert.match(page, /parseOperationParams/);
   assert.match(router, /OperationsHistoryPage/);
   assert.match(router, /\/trabajos/);
+});
+
+test("el detalle de servidor muestra historial de cambios con evidencia", () => {
+  const history = readFileSync(join(sourceRoot, "organisms", "ServerHistory.tsx"), "utf8");
+  assert.match(history, /\/api\/operations/);
+  assert.match(history, /Historial de cambios/);
+  assert.match(history, /Evidencia/);
+  assert.match(history, /operationAuditRef/);
 });
 
 test("usuarios y roles permite crear usuarios locales para probar aprobaciones", () => {

@@ -3,6 +3,7 @@ import { can } from "../services/authorization-service.js";
 import {
   accessSchema,
   aclEntrySchema,
+  approvedPowerShellRunFields,
   adminCommandIdSchema,
   auditSearchSchema,
   diagnosticLogSchema,
@@ -15,6 +16,7 @@ import {
   inventoryLimitSchema,
   modeSchema,
   networkProbeFields,
+  operationPreviewFields,
   operationRequestFields,
   operationRequestIdSchema,
   ownerSchema,
@@ -245,6 +247,22 @@ export const capabilities: readonly RegisteredCapability[] = [
     inputSchema: { serverId: serverIdSchema },
     errorMessage: "No se pudo consultar la información de red",
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.networkInfo(user, serverId),
+  }),
+  defineCapability({
+    name: "servers.catalog_scripts",
+    description: "Lista los scripts PowerShell aprobados, versionados y firmados por SHA-256 del catálogo, con sus parámetros validados, timeout y salida máxima.",
+    permission: "servers:diagnostics:read",
+    inputSchema: {},
+    errorMessage: "No se pudieron consultar los scripts aprobados",
+    handler: async (_args, { user, infrastructure }) => infrastructure.listApprovedPowerShellScripts(user),
+  }),
+  defineCapability({
+    name: "servers.run_catalog_script",
+    description: "Ejecuta un script PowerShell aprobado del catálogo (servicios, proxy o rendimiento) en un servidor Windows/WinRM con parámetros validados, salida acotada y timeout; no acepta scripts ni comandos arbitrarios.",
+    permission: "servers:diagnostics:read",
+    inputSchema: { serverId: serverIdSchema, ...approvedPowerShellRunFields },
+    errorMessage: "No se pudo ejecutar el script aprobado",
+    handler: async ({ serverId, scriptId, params }, { user, infrastructure }) => infrastructure.runApprovedPowerShellScript(user, serverId, { scriptId, ...(params !== undefined ? { params } : {}) }),
   }),
   defineCapability({
     name: "servers.network_probe",
@@ -652,6 +670,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     inputSchema: {},
     errorMessage: "No se pudieron consultar las operaciones",
     handler: async (_args, { user, infrastructure }) => infrastructure.listOperations(user),
+  }),
+  defineCapability({
+    name: "operations.preview",
+    description: "Calcula una vista previa dry-run de una operación controlada: permisos, ventana, conflictos, estado actual y solicitado, impacto, advertencias y aprobaciones requeridas, sin crear la solicitud.",
+    permission: "actions:request",
+    inputSchema: operationPreviewFields,
+    errorMessage: "No se pudo calcular la vista previa de la operación",
+    handler: async (input, { user, infrastructure }) => infrastructure.previewOperation(user, input),
   }),
   defineCapability({
     name: "operations.request",

@@ -826,7 +826,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 40);
+    assert.equal(catalog.json.operations.length, 42);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -862,6 +862,41 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(runbooks.status, 200);
     assert.ok(runbooks.json.runbooks.length >= 4 && runbooks.json.runbooks.every((runbook) => runbook.approved && runbook.version >= 1 && runbook.steps.length > 0));
     assert.match(runbooks.json.integrity.digest, /^[0-9a-f]{64}$/);
+
+    const operationsBeforePreview = operations.size;
+    const preview = await request("/api/operations/preview", {
+      method: "POST",
+      cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Mi Regla", enabled: false } },
+    });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.json.preview.dryRun, true);
+    assert.equal(preview.json.preview.target, "firewall:Mi Regla");
+    assert.equal(preview.json.preview.before, true);
+    assert.equal(preview.json.preview.requested, false);
+    assert.deepEqual(preview.json.preview.impact, { before: true, requested: false });
+    assert.equal(preview.json.preview.requiredApprovals, 1);
+    assert.ok(preview.json.preview.warnings.length > 0);
+    assert.equal(operations.size, operationsBeforePreview);
+    const criticalPreview = await request("/api/operations/preview", {
+      method: "POST",
+      cookie: admin1Cookie,
+      body: { operationId: "windows.power.control", serverId: windowsServer.id, params: { action: "restart", delaySeconds: 60 } },
+    });
+    assert.equal(criticalPreview.status, 200);
+    assert.equal(criticalPreview.json.preview.requiredApprovals, 2);
+    const previewReader = await request("/api/operations/preview", {
+      method: "POST",
+      cookie: readerCookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Mi Regla", enabled: false } },
+    });
+    assert.equal(previewReader.status, 403);
+    const previewInvalid = await request("/api/operations/preview", {
+      method: "POST",
+      cookie: admin1Cookie,
+      body: { operationId: "windows.firewall.rule.set_enabled", serverId: windowsServer.id, params: { ruleName: "Regla*", enabled: false } },
+    });
+    assert.equal(previewInvalid.status, 400);
 
     const invalid = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,

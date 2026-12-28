@@ -81,7 +81,14 @@ import { protectOperationParams, redactOperationParamsJson, revealOperationParam
 import { operationMetadata, operationRequiredApprovals, operationWarnings } from "../operations/catalog-metadata.js";
 import { sendWebhookNotifications, validWebhookUrls } from "../notifications.js";
 import { runbookCatalog, runbookCatalogIntegrity } from "../operations/runbooks.js";
-import { adminInvocationPolicy, ConnectorInvocation, connectorInvocationPresets, filesInvocationPolicy } from "./connector-invocation.js";
+import { adminInvocationPolicy, approvedPowerShellInvocationPolicy, ConnectorInvocation, connectorInvocationPresets, filesInvocationPolicy } from "./connector-invocation.js";
+import {
+  APPROVED_POWERSHELL_SCRIPTS,
+  approvedPowerShellCatalogIntegrity,
+  approvedPowerShellScriptMetadata,
+  getApprovedPowerShellScript,
+  parseApprovedPowerShellParams,
+} from "../approved-powershell.js";
 import { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 import {
   auditSearchSchema,
@@ -92,6 +99,7 @@ import {
   fileDirectorySchema,
   fileSearchSchema,
   inventoryLimitSchema,
+  operationPreviewSchema,
   operationRequestSchema,
   operationWindowInputSchema,
   packageQuerySchema,
@@ -101,6 +109,7 @@ import {
   serviceNameSchema,
   windowsEventExportSchema,
   rebootVerificationSchema,
+  approvedPowerShellRunSchema,
 } from "../validation/inputs.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
@@ -1397,21 +1406,17 @@ export class InfrastructureService {
     return connector;
   }
 
-  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
-    this.require(user, "actions:request");
-    const parsedInput = operationRequestSchema.safeParse(input);
-    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Parámetros de operación no válidos");
-    const { operationId, serverId, params: rawParams, justification, ticket, breakGlass: breakGlassInput } = parsedInput.data;
-    const definition = getOperationDefinition(operationId);
+  private async prepareOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; breakGlass?: boolean }) {
+    const definition = getOperationDefinition(input.operationId);
     if (!definition) throw new ValidationError("Operación no permitida");
-    const server = await this.authorizedServer(user, serverId, "actions:request");
+    const server = await this.authorizedServer(user, input.serverId, "actions:request");
     if (server.os !== definition.os || server.connector !== definition.connector) {
       throw new ValidationError("La operación no aplica al servidor seleccionado");
     }
-    const parsed = parseControlledOperationParams(definition, rawParams ?? {});
+    const parsed = parseControlledOperationParams(definition, input.params ?? {});
     if (!parsed.success) throw new ValidationError(parsed.message);
     const params = parsed.params;
-    const breakGlass = breakGlassInput === true;
+    const breakGlass = input.breakGlass === true;
     if (breakGlass && user.role !== "root") throw new AccessError("Solo el rol Root puede usar break-glass");
     await this.ensureOperationAllowed(server.id, new Date(), breakGlass);
     const connector = this.operationConnector(server, definition);
@@ -1452,6 +1457,50 @@ export class InfrastructureService {
         if (error instanceof ValidationError) throw error;
       }
     }
+    return { definition, server, params, breakGlass, state, requestedValue, summary, requiredApprovals, warnings };
+  }
+
+  async previewOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; breakGlass?: boolean }) {
+    this.require(user, "actions:request");
+    const parsedInput = operationPreviewSchema.safeParse(input);
+    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Parámetros de vista previa no válidos");
+    const prepared = await this.prepareOperation(user, {
+      operationId: parsedInput.data.operationId,
+      serverId: parsedInput.data.serverId,
+      params: parsedInput.data.params ?? {},
+      ...(parsedInput.data.breakGlass !== undefined ? { breakGlass: parsedInput.data.breakGlass } : {}),
+    });
+    const { definition, state, requestedValue, summary, requiredApprovals, warnings } = prepared;
+    return {
+      dryRun: true,
+      operationId: definition.id,
+      version: definition.version,
+      title: definition.title,
+      risk: definition.risk,
+      summary,
+      target: state.target,
+      before: state.value,
+      requested: requestedValue,
+      impact: { before: state.value, requested: requestedValue },
+      warnings,
+      requiredApprovals,
+      supportsRollback: definition.supportsRollback,
+      maxOutputBytes: definition.maxOutputBytes,
+    };
+  }
+
+  async requestOperation(user: User, input: { operationId: string; serverId: string; params?: Record<string, unknown>; justification: string; ticket: string; breakGlass?: boolean }): Promise<OperationRequest> {
+    this.require(user, "actions:request");
+    const parsedInput = operationRequestSchema.safeParse(input);
+    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Parámetros de operación no válidos");
+    const { operationId, serverId, params: rawParams, justification, ticket, breakGlass: breakGlassInput } = parsedInput.data;
+    const prepared = await this.prepareOperation(user, {
+      operationId,
+      serverId,
+      params: rawParams ?? {},
+      ...(breakGlassInput !== undefined ? { breakGlass: breakGlassInput } : {}),
+    });
+    const { definition, server, params, state, requestedValue, summary, requiredApprovals, warnings } = prepared;
     const plan = {
       operationId: definition.id,
       version: definition.version,
@@ -1472,7 +1521,7 @@ export class InfrastructureService {
       requestedBy: user,
       justification,
       ticket,
-      breakGlass,
+      breakGlass: prepared.breakGlass,
       requiredApprovals,
     });
     await this.repository.addAudit(user.id, "operation.requested", "operation", pending.id, {
@@ -1481,10 +1530,10 @@ export class InfrastructureService {
       risk: definition.risk,
       target: state.target,
       ticket,
-      breakGlass,
+      breakGlass: prepared.breakGlass,
       requiredApprovals,
     });
-    if (breakGlass) {
+    if (prepared.breakGlass) {
       await this.repository.addAudit(user.id, "operation.break_glass.used", "operation", pending.id, {
         operationId: definition.id,
         serverId: server.id,
@@ -1860,6 +1909,52 @@ export class InfrastructureService {
           maxEvents,
           format,
         });
+      },
+    );
+  }
+
+  async listApprovedPowerShellScripts(user: User) {
+    this.require(user, "servers:diagnostics:read");
+    return {
+      scripts: APPROVED_POWERSHELL_SCRIPTS.map((script) => approvedPowerShellScriptMetadata(script)),
+      integrity: approvedPowerShellCatalogIntegrity,
+    };
+  }
+
+  async runApprovedPowerShellScript(user: User, serverId: string, input: unknown) {
+    this.require(user, "servers:diagnostics:read");
+    const parsedInput = approvedPowerShellRunSchema.safeParse(input);
+    if (!parsedInput.success) throw new ValidationError(parsedInput.error.issues[0]?.message ?? "Los parámetros del script no son válidos");
+    const script = getApprovedPowerShellScript(parsedInput.data.scriptId);
+    if (!script) throw new ValidationError("Script aprobado no encontrado");
+    const parsedParams = parseApprovedPowerShellParams(script, parsedInput.data.params ?? {});
+    if (!parsedParams.success) throw new ValidationError(parsedParams.message);
+    return this.connectorInvocation.invoke(
+      user,
+      serverId,
+      approvedPowerShellInvocationPolicy(),
+      "powershell.approved",
+      { scriptId: script.id, version: script.version, scriptHash: script.scriptHash },
+      async (connector, server, credentials) => {
+        const response = await connector.runApprovedPowerShell(server, credentials, {
+          scriptId: script.id,
+          script: script.script,
+          scriptHash: script.scriptHash,
+          params: parsedParams.params,
+        });
+        const result = response.result ?? null;
+        const serialized = JSON.stringify(result);
+        const truncated = Buffer.byteLength(serialized, "utf8") > script.maxOutputBytes;
+        return {
+          scriptId: script.id,
+          version: script.version,
+          scriptHash: script.scriptHash,
+          signature: script.signature,
+          params: parsedParams.params,
+          result: truncated ? null : result,
+          truncated,
+          outputLimitBytes: script.maxOutputBytes,
+        };
       },
     );
   }

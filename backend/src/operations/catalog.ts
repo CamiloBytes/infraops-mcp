@@ -11,6 +11,7 @@ import { windowsRegistryOperations } from "./windows/registry.js";
 import { windowsScheduledTaskOperations } from "./windows/scheduled-tasks.js";
 import { windowsServiceOperations } from "./windows/services.js";
 import { windowsStorageOperations } from "./windows/storage.js";
+import { windowsVssOperations } from "./windows/vss.js";
 
 const definitions = [
   ...windowsFirewallOperations,
@@ -23,6 +24,7 @@ const definitions = [
   ...windowsRegistryOperations,
   ...windowsStorageOperations,
   ...windowsCertificateOperations,
+  ...windowsVssOperations,
   ...linuxOperations,
 ];
 

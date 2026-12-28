@@ -2,7 +2,7 @@ import type { Router } from "express";
 import type { InfrastructureRepository } from "../interfaces/index.js";
 import type { InfrastructureService } from "../services/index.js";
 import { requireAuthentication, rateLimit } from "../middleware/index.js";
-import { operationRequestIdSchema, operationRequestSchema, operationWindowInputSchema } from "../validation/inputs.js";
+import { operationPreviewSchema, operationRequestIdSchema, operationRequestSchema, operationWindowInputSchema } from "../validation/inputs.js";
 
 export function registerOperationsController(router: Router, repository: InfrastructureRepository, infrastructure: InfrastructureService): void {
   const requireAuth = requireAuthentication(repository);
@@ -55,6 +55,15 @@ export function registerOperationsController(router: Router, repository: Infrast
   router.get("/api/operations/runbooks", requireAuth, async (request, response, next) => {
     try {
       response.json(await infrastructure.listRunbooks(request.user!));
+    } catch (error) {
+      if (!response.headersSent) next(error);
+    }
+  });
+
+  router.post("/api/operations/preview", requireAuth, rateLimit(120, 15 * 60 * 1000), async (request, response, next) => {
+    try {
+      const input = operationPreviewSchema.parse(request.body);
+      response.json({ preview: await infrastructure.previewOperation(request.user!, input) });
     } catch (error) {
       if (!response.headersSent) next(error);
     }

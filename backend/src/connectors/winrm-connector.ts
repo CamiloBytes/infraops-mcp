@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,10 +120,17 @@ import type {
   WindowsSessionsInventory,
   WindowsStorageConnector,
   WindowsStorageDiskInfo,
+  WindowsVolumeCreationState,
   WindowsVolumeExtendState,
   WindowsVssInventory,
   WindowsVolumesInventory,
+  WindowsRestorePointState,
+  ApprovedPowerShellRequest,
+  ApprovedPowerShellResult,
+  WindowsApprovedPowerShellConnector,
+  WindowsRestorePointConnector,
 } from "../interfaces/server-connector.js";
+import { getApprovedPowerShellScript } from "../approved-powershell.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { config } from "../config.js";
 import { isProtectedWindowsLocalUser, isProtectedWindowsProcess, isProtectedWindowsProgram, isProtectedWindowsService, windowsLocalGroupSids } from "../operations/catalog.js";
@@ -184,7 +192,10 @@ export type WinRmMode =
   | "windowsLocalUserState" | "createWindowsLocalUser" | "setWindowsLocalUserPassword" | "setWindowsLocalUserDescription" | "removeWindowsLocalUser" | "windowsLocalUsers"
   | "iisSiteState" | "setIisSiteState" | "iisAppPoolState" | "setIisAppPoolState" | "recycleIisAppPool" | "iisInventory"
   | "iisBindingState" | "addIisBinding" | "removeIisBinding" | "iisAppPoolStartMode" | "setIisAppPoolStartMode"
-  | "exportEventLog";
+  | "exportEventLog"
+  | "approvedPowerShell"
+  | "windowsVolumeCreationState" | "createWindowsVolume"
+  | "windowsRestorePointState" | "createWindowsRestorePoint";
 
 export type PowerShellRunner = (server: ServerRecord, credentials: ServerCredentials, mode: WinRmMode, extra?: Record<string, unknown>) => Promise<unknown>;
 
@@ -1025,6 +1036,12 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       timezone = [string](Get-TimeZone).Id
       detail = $(if ($status.Count -gt 0) { (($status | Select-Object -First 5) -join ' | ') } else { $null })
     }
+  } elseif ($mode -eq 'approvedPowerShell') {
+  $scriptBody = [string]$req.script
+  $scriptParams = $req.params
+  if ($null -eq $scriptParams) { $scriptParams = [pscustomobject]@{} }
+  $result = & ([scriptblock]::Create($scriptBody)) $scriptParams
+  [pscustomobject]@{ scriptId = [string]$req.scriptId; result = $result }
   } elseif ($mode -eq 'listConnections') {
     @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object {
       $proc = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
@@ -2037,7 +2054,76 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         partitionNumber = if ($null -ne $partition.PartitionNumber) { [int]$partition.PartitionNumber } else { $null }
       }
     }
-  } elseif ($mode -eq 'windowsVss') {
+  } elseif ($mode -eq 'windowsVolumeCreationState' -or $mode -eq 'createWindowsVolume') {
+  $driveLetter = ([string]$req.driveLetter).TrimEnd(':').ToUpper()
+  if ($driveLetter -notmatch '^[A-Z]$') { throw 'Letra de volumen no válida' }
+  $diskNumber = [int]$req.diskNumber
+  if ($mode -eq 'createWindowsVolume') {
+    $sizeBytes = [int64]$req.sizeBytes
+    $fileSystem = [string]$req.fileSystem
+    if ($sizeBytes -le 0) { throw 'Tamaño de volumen no válido' }
+    if (@('NTFS', 'ReFS') -notcontains $fileSystem) { throw 'Sistema de archivos no permitido' }
+    $existing = Get-Volume -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $existing) { throw 'La letra de unidad ya está en uso' }
+    $disk = Get-Disk -Number $diskNumber -ErrorAction Stop
+    $diskSizeValue = if ($null -ne $disk.Size) { [int64]$disk.Size } else { 0 }
+    $diskAllocatedValue = if ($null -ne $disk.AllocatedSize) { [int64]$disk.AllocatedSize } else { 0 }
+    if (($diskSizeValue - $diskAllocatedValue) -lt $sizeBytes) { throw 'Espacio libre insuficiente en el disco' }
+    $createdPartition = New-Partition -DiskNumber $diskNumber -Size $sizeBytes -DriveLetter $driveLetter -ErrorAction Stop
+    if ($null -eq $createdPartition) { throw 'No se pudo crear la partición' }
+    Format-Volume -DriveLetter $driveLetter -FileSystem $fileSystem -Confirm:$false -Force -ErrorAction Stop | Out-Null
+  }
+  $volume = Get-Volume -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+  $disk = $null
+  try { $disk = Get-Disk -Number $diskNumber -ErrorAction Stop } catch { $disk = $null }
+  $diskSize = $null
+  $diskAllocated = $null
+  $diskFree = $null
+  $partitionStyle = $null
+  if ($disk) {
+    if ($null -ne $disk.Size) { $diskSize = [int64]$disk.Size }
+    if ($null -ne $disk.AllocatedSize) { $diskAllocated = [int64]$disk.AllocatedSize }
+    if ($null -ne $diskSize -and $null -ne $diskAllocated) { $diskFree = $diskSize - $diskAllocated }
+    $partitionStyle = if ($disk.PartitionStyle) { [string]$disk.PartitionStyle } else { $null }
+  }
+  [pscustomobject]@{
+    driveLetter = $driveLetter
+    volumeExists = ($null -ne $volume)
+    volumeSizeBytes = if ($volume -and $null -ne $volume.Size) { [int64]$volume.Size } else { $null }
+    fileSystem = if ($volume -and $volume.FileSystem) { [string]$volume.FileSystem } else { $null }
+    diskNumber = $diskNumber
+    diskExists = ($null -ne $disk)
+    diskSizeBytes = $diskSize
+    diskAllocatedBytes = $diskAllocated
+    diskFreeBytes = $diskFree
+    partitionStyle = $partitionStyle
+  }
+} elseif ($mode -eq 'windowsRestorePointState' -or $mode -eq 'createWindowsRestorePoint') {
+  $description = [string]$req.description
+  if (-not $description -or $description.Length -lt 3) { throw 'Descripción de punto de restauración no válida' }
+  $supported = $null -ne (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue)
+  if ($mode -eq 'createWindowsRestorePoint') {
+    if (-not $supported) { throw 'System Restore no está disponible en este servidor' }
+    $existing = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Where-Object { [string]$_.Description -eq $description })
+    if ($existing.Count -gt 0) { throw 'Ya existe un punto de restauración con esa descripción' }
+    Checkpoint-Computer -Description $description -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
+  }
+  $point = $null
+  if ($supported) {
+    try { $point = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Where-Object { [string]$_.Description -eq $description } | Sort-Object SequenceNumber -Descending | Select-Object -First 1 } catch { $point = $null }
+  }
+  $createdAt = $null
+  if ($point -and $point.CreationTime) {
+    try { $createdAt = ([datetime]$point.CreationTime).ToUniversalTime().ToString('o') } catch { $createdAt = [string]$point.CreationTime }
+  }
+  [pscustomobject]@{
+    supported = $supported
+    description = $description
+    exists = ($null -ne $point)
+    sequenceNumber = if ($point -and $null -ne $point.SequenceNumber) { [int]$point.SequenceNumber } else { $null }
+    createdAt = $createdAt
+  }
+} elseif ($mode -eq 'windowsVss') {
     $vssAvailable = $true
     $shadowCopies = @()
     $shadowStorage = @()
@@ -2453,8 +2539,8 @@ function asObject<T>(value: unknown, fallback: T): T {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as T : fallback;
 }
 
-export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector, WindowsRegistryConnector, WindowsStorageConnector, WindowsCertificateConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate"];
+export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, WindowsServiceConnector, WindowsFirewallConnector, WindowsScheduledTaskConnector, WindowsIisConnector, WindowsIdentityConnector, WindowsProcessConnector, WindowsUpdateConnector, WindowsPowerConnector, WindowsRegistryConnector, WindowsStorageConnector, WindowsCertificateConnector, WindowsRestorePointConnector, WindowsApprovedPowerShellConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["diagnostics", "files", "inventory", "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis", "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "windows.vss", "windows.approved_powershell"];
 
   constructor(private readonly run: PowerShellRunner = (server, credentials, mode, extra) => runPowerShell(server, credentials, mode, extra)) {}
 
@@ -3499,6 +3585,96 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error("El tamaño de volumen no es válido");
     const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "extendWindowsVolume", { driveLetter: letter, sizeBytes }), {});
     return this.normalizeWindowsVolumeExtendState(result, letter);
+  }
+
+  private optionalInteger(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric) : null;
+  }
+
+  private normalizeWindowsVolumeCreationState(result: Record<string, unknown>, diskNumber: number, driveLetter: string): WindowsVolumeCreationState {
+    const volumeExists = result.volumeExists === true || String(result.volumeExists).toLowerCase() === "true";
+    const diskExists = result.diskExists === true || String(result.diskExists).toLowerCase() === "true";
+    return {
+      driveLetter: this.normalizeWindowsDriveLetter(String(result.driveLetter ?? driveLetter)),
+      volumeExists,
+      volumeSizeBytes: volumeExists ? this.optionalInteger(result.volumeSizeBytes) : null,
+      fileSystem: volumeExists && result.fileSystem !== null && result.fileSystem !== undefined && result.fileSystem !== ""
+        ? String(result.fileSystem).slice(0, 32)
+        : null,
+      diskNumber: this.optionalInteger(result.diskNumber) ?? diskNumber,
+      diskExists,
+      diskSizeBytes: diskExists ? this.optionalInteger(result.diskSizeBytes) : null,
+      diskAllocatedBytes: diskExists ? this.optionalInteger(result.diskAllocatedBytes) : null,
+      diskFreeBytes: diskExists ? this.optionalInteger(result.diskFreeBytes) : null,
+      partitionStyle: diskExists && result.partitionStyle !== null && result.partitionStyle !== undefined && result.partitionStyle !== ""
+        ? String(result.partitionStyle).slice(0, 32)
+        : null,
+    };
+  }
+
+  async getWindowsVolumeCreationState(server: ServerRecord, credentials: ServerCredentials, diskNumber: number, driveLetter: string): Promise<WindowsVolumeCreationState> {
+    if (!Number.isInteger(diskNumber) || diskNumber < 0 || diskNumber > 999) throw new Error("El número de disco no es válido");
+    const letter = this.normalizeWindowsDriveLetter(driveLetter);
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsVolumeCreationState", { diskNumber, driveLetter: letter }), {});
+    return this.normalizeWindowsVolumeCreationState(result, diskNumber, letter);
+  }
+
+  async createWindowsVolume(
+    server: ServerRecord,
+    credentials: ServerCredentials,
+    input: { diskNumber: number; driveLetter: string; sizeBytes: number; fileSystem: "NTFS" | "ReFS" },
+  ): Promise<WindowsVolumeCreationState> {
+    if (!Number.isInteger(input.diskNumber) || input.diskNumber < 0 || input.diskNumber > 999) throw new Error("El número de disco no es válido");
+    const letter = this.normalizeWindowsDriveLetter(input.driveLetter);
+    if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes <= 0) throw new Error("El tamaño de volumen no es válido");
+    if (input.fileSystem !== "NTFS" && input.fileSystem !== "ReFS") throw new Error("El sistema de archivos no es válido");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "createWindowsVolume", {
+      diskNumber: input.diskNumber,
+      driveLetter: letter,
+      sizeBytes: input.sizeBytes,
+      fileSystem: input.fileSystem,
+    }), {});
+    return this.normalizeWindowsVolumeCreationState(result, input.diskNumber, letter);
+  }
+
+  private normalizeWindowsRestorePointState(result: Record<string, unknown>, description: string): WindowsRestorePointState {
+    const exists = result.exists === true || String(result.exists).toLowerCase() === "true";
+    return {
+      supported: result.supported === true || String(result.supported).toLowerCase() === "true",
+      description: String(result.description ?? description),
+      exists,
+      sequenceNumber: exists ? this.optionalInteger(result.sequenceNumber) : null,
+      createdAt: exists && result.createdAt !== null && result.createdAt !== undefined && result.createdAt !== "" ? String(result.createdAt) : null,
+    };
+  }
+
+  async getWindowsRestorePointState(server: ServerRecord, credentials: ServerCredentials, description: string): Promise<WindowsRestorePointState> {
+    if (!description || description.length < 3 || description.length > 100 || /[\u0000-\u001f\u007f]/.test(description)) throw new Error("La descripción del punto de restauración no es válida");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "windowsRestorePointState", { description }), {});
+    return this.normalizeWindowsRestorePointState(result, description);
+  }
+
+  async createWindowsRestorePoint(server: ServerRecord, credentials: ServerCredentials, description: string): Promise<WindowsRestorePointState> {
+    if (!description || description.length < 3 || description.length > 100 || /[\u0000-\u001f\u007f]/.test(description)) throw new Error("La descripción del punto de restauración no es válida");
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "createWindowsRestorePoint", { description }), {});
+    return this.normalizeWindowsRestorePointState(result, description);
+  }
+
+  async runApprovedPowerShell(server: ServerRecord, credentials: ServerCredentials, request: ApprovedPowerShellRequest): Promise<ApprovedPowerShellResult> {
+    const approved = getApprovedPowerShellScript(request.scriptId);
+    if (!approved) throw new Error("Script aprobado no encontrado");
+    const hash = createHash("sha256").update(request.script).digest("hex");
+    if (hash !== request.scriptHash || hash !== approved.scriptHash || request.script !== approved.script) {
+      throw new Error("El script aprobado no coincide con su firma");
+    }
+    const result = asObject<Record<string, unknown>>(await this.run(server, credentials, "approvedPowerShell", {
+      scriptId: approved.id,
+      script: approved.script,
+      params: request.params,
+    }), {});
+    return { scriptId: String(result.scriptId ?? approved.id), result: result.result ?? null };
   }
 
   async getWindowsLocalUsers(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsLocalUsersInventory> {

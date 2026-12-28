@@ -95,6 +95,19 @@ export function adminInvocationPolicy(permission: string, elevated: boolean): Co
   };
 }
 
+export function approvedPowerShellInvocationPolicy(): ConnectorInvocationOptions<"windows.approved_powershell"> {
+  return {
+    permission: "servers:diagnostics:read",
+    capability: "windows.approved_powershell",
+    auditScope: "diagnostic",
+    failureMessage: "No se pudo ejecutar el script aprobado",
+    logLabel: "script aprobado",
+    capabilityMessage: "El conector no admite scripts aprobados",
+    requiredConnector: { kind: "winrm", message: "Los scripts aprobados solo están disponibles en Windows" },
+    successDetails: ({ server }) => ({ connector: server.connector }),
+  };
+}
+
 function safeCorrelationId(value?: string): string {
   return value && /^[A-Za-z0-9._:-]{1,64}$/.test(value) ? value : randomUUID();
 }
