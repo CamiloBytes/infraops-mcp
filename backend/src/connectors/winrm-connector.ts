@@ -441,33 +441,63 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     }
   } elseif ($mode -eq 'processes') {
     $sortBy = [string]$req.sortBy
-    $perf = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' })
-    if ($perf.Count -gt 0) {
-      $sortProperty = if ($sortBy -eq 'memory') { 'WorkingSetPrivate' } else { 'PercentProcessorTime' }
-      @($perf | Sort-Object -Property $sortProperty -Descending | Select-Object -First 200 | ForEach-Object {
-        [pscustomobject]@{
-          user = $null
-          pid = [int]$_.IDProcess
-          cpuPercent = [double]$_.PercentProcessorTime
-          memoryPercent = $null
-          memoryMb = [math]::Round([double]$_.WorkingSetPrivate / 1MB, 1)
-          name = [string]$_.Name
-          command = $null
-        }
-      })
-    } else {
-      $fallbackSort = if ($sortBy -eq 'memory') { 'WorkingSet64' } else { 'CPU' }
-      @(Get-Process -ErrorAction SilentlyContinue | Sort-Object -Property $fallbackSort -Descending | Select-Object -First 200 | ForEach-Object {
+    if ($sortBy -eq 'cpu') {
+      $logicalProcessors = 1
+      try {
+        $computerSystem = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($computerSystem -and $computerSystem.NumberOfLogicalProcessors) { $logicalProcessors = [int]$computerSystem.NumberOfLogicalProcessors }
+      } catch {}
+      if ($logicalProcessors -lt 1) { $logicalProcessors = 1 }
+      $beforeCpu = @{}
+      foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try { if ($null -ne $proc.CPU) { $beforeCpu[[int]$proc.Id] = [double]$proc.CPU } } catch {}
+      }
+      Start-Sleep -Milliseconds 400
+      @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
+        $cpuPercent = 0.0
+        try {
+          if ($null -ne $_.CPU -and $beforeCpu.ContainsKey([int]$_.Id)) {
+            $deltaCpu = [double]$_.CPU - [double]$beforeCpu[[int]$_.Id]
+            if ($deltaCpu -gt 0) { $cpuPercent = [math]::Round(($deltaCpu / (0.4 * $logicalProcessors)) * 100, 1) }
+          }
+        } catch {}
         [pscustomobject]@{
           user = $null
           pid = [int]$_.Id
-          cpuPercent = $null
+          cpuPercent = $cpuPercent
           memoryPercent = $null
           memoryMb = [math]::Round([double]$_.WorkingSet64 / 1MB, 1)
           name = [string]$_.ProcessName
           command = $null
         }
-      })
+      } | Sort-Object -Property cpuPercent -Descending | Select-Object -First 200)
+    } else {
+      $perf = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' })
+      if ($perf.Count -gt 0) {
+        @($perf | Sort-Object -Property WorkingSetPrivate -Descending | Select-Object -First 200 | ForEach-Object {
+          [pscustomobject]@{
+            user = $null
+            pid = [int]$_.IDProcess
+            cpuPercent = [double]$_.PercentProcessorTime
+            memoryPercent = $null
+            memoryMb = [math]::Round([double]$_.WorkingSetPrivate / 1MB, 1)
+            name = [string]$_.Name
+            command = $null
+          }
+        })
+      } else {
+        @(Get-Process -ErrorAction SilentlyContinue | Sort-Object -Property WorkingSet64 -Descending | Select-Object -First 200 | ForEach-Object {
+          [pscustomobject]@{
+            user = $null
+            pid = [int]$_.Id
+            cpuPercent = $null
+            memoryPercent = $null
+            memoryMb = [math]::Round([double]$_.WorkingSet64 / 1MB, 1)
+            name = [string]$_.ProcessName
+            command = $null
+          }
+        })
+      }
     }
   } elseif ($mode -eq 'diskUsage') {
     @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | ForEach-Object {
@@ -1615,8 +1645,14 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
       }
       $bitLockerAvailable = $true
     } catch { $bitLockerAvailable = $false }
-    try {
-      $volumes = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter } | Select-Object -First 50 | ForEach-Object {
+    $rawVolumes = @()
+    for ($attempt = 0; $attempt -lt 2 -and $rawVolumes.Count -eq 0; $attempt++) {
+      if ($attempt -gt 0) { Start-Sleep -Milliseconds 400 }
+      try { $rawVolumes = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter }) } catch { $rawVolumes = @() }
+    }
+    $volumes = @()
+    if ($rawVolumes.Count -gt 0) {
+      $volumes = @($rawVolumes | Select-Object -First 50 | ForEach-Object {
         $letter = ([string]$_.DriveLetter).TrimEnd(':')
         $mount = $letter + ':'
         $bl = $bitLocker[$mount]
@@ -1632,10 +1668,9 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
           encryptedPercent = if ($bl) { [int]$bl.EncryptionPercentage } else { $null }
         }
       })
-    } catch { $volumes = @() }
-    if ($volumes.Count -eq 0) {
+    } else {
       try {
-        $volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction Stop | Select-Object -First 50 | ForEach-Object {
+        $volumes = @(Get-CimInstance Win32_LogicalDisk -ErrorAction Stop | Where-Object { $_.DeviceID -match '^[A-Za-z]:$' -and $_.DriveType -in @(2, 3, 5) } | Sort-Object DeviceID | Select-Object -First 50 | ForEach-Object {
           $letter = ([string]$_.DeviceID).TrimEnd(':')
           $mount = $letter + ':'
           $bl = $bitLocker[$mount]
@@ -1772,31 +1807,61 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
     [pscustomobject]@{ interfaceIndex = $state.interfaceIndex; name = $state.name; interfaceAlias = $state.interfaceAlias; networkCategory = $state.networkCategory }
   } elseif ($mode -eq 'windowsDisks') {
     $smartAvailable = $false
-    $disks = @(Get-PhysicalDisk -ErrorAction Stop | Sort-Object DeviceId | Select-Object -First 50 | ForEach-Object {
-      $disk = $_
-      $counter = $null
+    $disks = @()
+    $rawDisks = @()
+    for ($attempt = 0; $attempt -lt 2 -and $rawDisks.Count -eq 0; $attempt++) {
+      if ($attempt -gt 0) { Start-Sleep -Milliseconds 400 }
+      try { $rawDisks = @(Get-PhysicalDisk -ErrorAction Stop) } catch { $rawDisks = @() }
+    }
+    if ($rawDisks.Count -gt 0) {
+      $disks = @($rawDisks | Sort-Object DeviceId | Select-Object -First 50 | ForEach-Object {
+        $disk = $_
+        $counter = $null
+        try {
+          $counter = Get-StorageReliabilityCounter -PhysicalDisk $disk -ErrorAction Stop | Select-Object -First 1
+          if ($null -ne $counter) { $smartAvailable = $true }
+        } catch { $counter = $null }
+        [pscustomobject]@{
+          number = if ($null -ne $disk.DeviceId) { [int]$disk.DeviceId } else { 0 }
+          friendlyName = if ($disk.FriendlyName) { [string]$disk.FriendlyName } else { '' }
+          serialNumber = if ($disk.SerialNumber) { [string]$disk.SerialNumber } else { $null }
+          mediaType = if ($disk.MediaType) { [string]$disk.MediaType } else { $null }
+          busType = if ($disk.BusType) { [string]$disk.BusType } else { $null }
+          sizeBytes = if ($null -ne $disk.Size) { [int64]$disk.Size } else { $null }
+          healthStatus = if ($disk.HealthStatus) { [string]$disk.HealthStatus } else { $null }
+          operationalStatus = if ($disk.OperationalStatus) { (@($disk.OperationalStatus) -join ',') } else { $null }
+          usage = if ($disk.Usage) { [string]$disk.Usage } else { $null }
+          firmwareVersion = if ($disk.FirmwareVersion) { [string]$disk.FirmwareVersion } else { $null }
+          temperatureCelsius = if ($null -ne $counter -and $null -ne $counter.Temperature) { [int]$counter.Temperature } else { $null }
+          wearPercent = if ($null -ne $counter -and $null -ne $counter.Wear) { [int]$counter.Wear } else { $null }
+          powerOnHours = if ($null -ne $counter -and $null -ne $counter.PowerOnHours) { [int64]$counter.PowerOnHours } else { $null }
+          readErrorsTotal = if ($null -ne $counter -and $null -ne $counter.ReadErrorsTotal) { [int64]$counter.ReadErrorsTotal } else { $null }
+          writeErrorsTotal = if ($null -ne $counter -and $null -ne $counter.WriteErrorsTotal) { [int64]$counter.WriteErrorsTotal } else { $null }
+        }
+      })
+    } else {
       try {
-        $counter = Get-StorageReliabilityCounter -PhysicalDisk $disk -ErrorAction Stop | Select-Object -First 1
-        if ($null -ne $counter) { $smartAvailable = $true }
-      } catch { $counter = $null }
-      [pscustomobject]@{
-        number = if ($null -ne $disk.DeviceId) { [int]$disk.DeviceId } else { 0 }
-        friendlyName = if ($disk.FriendlyName) { [string]$disk.FriendlyName } else { '' }
-        serialNumber = if ($disk.SerialNumber) { [string]$disk.SerialNumber } else { $null }
-        mediaType = if ($disk.MediaType) { [string]$disk.MediaType } else { $null }
-        busType = if ($disk.BusType) { [string]$disk.BusType } else { $null }
-        sizeBytes = if ($null -ne $disk.Size) { [int64]$disk.Size } else { $null }
-        healthStatus = if ($disk.HealthStatus) { [string]$disk.HealthStatus } else { $null }
-        operationalStatus = if ($disk.OperationalStatus) { (@($disk.OperationalStatus) -join ',') } else { $null }
-        usage = if ($disk.Usage) { [string]$disk.Usage } else { $null }
-        firmwareVersion = if ($disk.FirmwareVersion) { [string]$disk.FirmwareVersion } else { $null }
-        temperatureCelsius = if ($null -ne $counter -and $null -ne $counter.Temperature) { [int]$counter.Temperature } else { $null }
-        wearPercent = if ($null -ne $counter -and $null -ne $counter.Wear) { [int]$counter.Wear } else { $null }
-        powerOnHours = if ($null -ne $counter -and $null -ne $counter.PowerOnHours) { [int64]$counter.PowerOnHours } else { $null }
-        readErrorsTotal = if ($null -ne $counter -and $null -ne $counter.ReadErrorsTotal) { [int64]$counter.ReadErrorsTotal } else { $null }
-        writeErrorsTotal = if ($null -ne $counter -and $null -ne $counter.WriteErrorsTotal) { [int64]$counter.WriteErrorsTotal } else { $null }
-      }
-    })
+        $disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction Stop | Sort-Object Index | Select-Object -First 50 | ForEach-Object {
+          [pscustomobject]@{
+            number = if ($null -ne $_.Index) { [int]$_.Index } else { 0 }
+            friendlyName = if ($_.Model) { [string]$_.Model } else { '' }
+            serialNumber = if ($_.SerialNumber) { [string]$_.SerialNumber } else { $null }
+            mediaType = if ($_.MediaType) { [string]$_.MediaType } else { $null }
+            busType = if ($_.InterfaceType) { [string]$_.InterfaceType } else { $null }
+            sizeBytes = if ($null -ne $_.Size) { [int64]$_.Size } else { $null }
+            healthStatus = if ($_.Status) { [string]$_.Status } else { $null }
+            operationalStatus = if ($_.Status) { [string]$_.Status } else { $null }
+            usage = $null
+            firmwareVersion = if ($_.FirmwareRevision) { [string]$_.FirmwareRevision } else { $null }
+            temperatureCelsius = $null
+            wearPercent = $null
+            powerOnHours = $null
+            readErrorsTotal = $null
+            writeErrorsTotal = $null
+          }
+        })
+      } catch { $disks = @() }
+    }
     [pscustomobject]@{ supported = $true; smartAvailable = $smartAvailable; disks = @($disks) }
   } elseif ($mode -eq 'windowsDiskQuotas') {
     $quotasAvailable = $true
@@ -1820,12 +1885,55 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         $volumeObj = $item.Volume
         if ($null -ne $volumeObj) {
           try {
-            $deviceProp = $volumeObj.PSObject.Properties['DeviceID']
-            $volumeNameProp = $volumeObj.PSObject.Properties['Name']
-            if ($null -ne $deviceProp -and $deviceProp.Value) { $volumeName = [string]$deviceProp.Value }
-            elseif ($null -ne $volumeNameProp -and $volumeNameProp.Value) { $volumeName = [string]$volumeNameProp.Value }
-            else { $volumeName = [string]$volumeObj }
+            if ($volumeObj -is [string]) {
+              $volumeName = $volumeObj
+            } else {
+              foreach ($volumePropName in @('DeviceID', 'DriveLetter', 'Name', 'Caption')) {
+                $candidateProp = $volumeObj.PSObject.Properties[$volumePropName]
+                if ($null -ne $candidateProp -and $candidateProp.Value) { $volumeName = [string]$candidateProp.Value; break }
+              }
+              if (-not $volumeName) {
+                $rawVolumeText = [string]$volumeObj
+                if ($rawVolumeText -and $rawVolumeText -notmatch '^Win32_Volume\s*$') {
+                  $deviceMatch = [regex]::Match($rawVolumeText, 'DeviceID="([^"]+)"')
+                  $volumeName = if ($deviceMatch.Success) { $deviceMatch.Groups[1].Value } else { $rawVolumeText }
+                }
+              }
+            }
           } catch { $volumeName = [string]$volumeObj }
+        }
+        if (-not $volumeName) {
+          try {
+            $quotaVolumeProp = $item.CimInstanceProperties['Volume']
+            if ($null -ne $quotaVolumeProp -and $quotaVolumeProp.Value) {
+              $rawQuotaValue = $quotaVolumeProp.Value
+              if ($rawQuotaValue -is [string]) {
+                $deviceMatch = [regex]::Match($rawQuotaValue, 'DeviceID="([^"]+)"')
+                $volumeName = if ($deviceMatch.Success) { $deviceMatch.Groups[1].Value } else { $rawQuotaValue }
+              } else {
+                foreach ($volumePropName in @('DeviceID', 'DriveLetter', 'Name', 'Caption')) {
+                  $candidateProp = $rawQuotaValue.PSObject.Properties[$volumePropName]
+                  if ($null -ne $candidateProp -and $candidateProp.Value) { $volumeName = [string]$candidateProp.Value; break }
+                }
+                if (-not $volumeName) {
+                  $rawQuotaText = [string]$rawQuotaValue
+                  $deviceMatch = [regex]::Match($rawQuotaText, 'DeviceID="([^"]+)"')
+                  if ($deviceMatch.Success) { $volumeName = $deviceMatch.Groups[1].Value }
+                  elseif ($rawQuotaText -and $rawQuotaText -notmatch '^Win32_Volume\s*$') { $volumeName = $rawQuotaText }
+                }
+              }
+            }
+          } catch {}
+        }
+        if (-not $volumeName) {
+          try {
+            $associatedVolume = Get-CimAssociatedInstance -InputObject $item -ResultClassName Win32_Volume -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $associatedVolume) {
+              if ($associatedVolume.DeviceID) { $volumeName = [string]$associatedVolume.DeviceID }
+              elseif ($associatedVolume.DriveLetter) { $volumeName = [string]$associatedVolume.DriveLetter }
+              elseif ($associatedVolume.Label) { $volumeName = [string]$associatedVolume.Label }
+            }
+          } catch {}
         }
         if (-not $volumeName) {
           try { if ($item.Caption) { $volumeName = [string]$item.Caption } } catch {}

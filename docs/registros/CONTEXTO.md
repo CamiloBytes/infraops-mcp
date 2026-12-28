@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-27 — Fase 2 / Subplan 02: robustez concurrente de inventario Windows (bloque 2AQ)
+
+### Objetivo
+
+Eliminar respuestas incompletas silenciosas en llamadas concurrentes a `windows_volumes`/`windows_disks`, mejorar la resolución de volumen en cuotas y corregir el muestreo de CPU por proceso.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/winrm-connector.ts`:
+  - `windowsDisks`: reintenta `Get-PhysicalDisk` y, si devuelve vacío o falla, cae a `Win32_DiskDrive` (con `smartAvailable=false`).
+  - `windowsVolumes`: reintenta `Get-Volume` y, si falla o devuelve vacío, cae a `Win32_LogicalDisk` incluyendo unidades 2/3/5 (removibles, fijas y CD/UDF) en lugar de solo `DriveType=3`, evitando perder D: UDF en concurrencia.
+  - `windowsDiskQuotas`: refuerza la extracción de `Volume` desde `DeviceID`/`DriveLetter`/`Name`/`Caption`, valor CIM/referencia y `Get-CimAssociatedInstance` a `Win32_Volume`.
+  - `processes`: para `sortBy=cpu` mide delta real de CPU de `Get-Process` en 400 ms dividido por procesadores lógicos, evitando `cpuPercent=0` sistemático de `Win32_PerfFormattedData`.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 132 pruebas totales, 127 aprobadas, 0 fallidas y 5 omitidas.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-27 — Fase 2 / Subplan 02: ajustes tras re-verificación MCP Windows (bloque 2AP)
 
 ### Objetivo
