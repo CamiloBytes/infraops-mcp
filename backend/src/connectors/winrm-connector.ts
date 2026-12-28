@@ -1384,9 +1384,11 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         try { if ($null -ne $binding.sslFlags) { $sslFlags = [string]$binding.sslFlags } } catch {}
         [pscustomobject]@{ protocol = [string]$binding.protocol; bindingInformation = [string]$binding.bindingInformation; certificateThumbprint = $certHash; sslFlags = $sslFlags }
       })
+      $physicalPath = $null
+      try { if ($site.PhysicalPath) { $physicalPath = [Environment]::ExpandEnvironmentVariables([string]$site.PhysicalPath) } } catch {}
       $logDirectory = $null
-      try { if ($site.logFile.directory) { $logDirectory = [string]$site.logFile.directory } } catch {}
-      [pscustomobject]@{ name = [string]$site.Name; state = ([string]$site.State).ToLower(); physicalPath = [string]$site.PhysicalPath; logDirectory = $logDirectory; bindings = $bindings }
+      try { if ($site.logFile.directory) { $logDirectory = [Environment]::ExpandEnvironmentVariables([string]$site.logFile.directory) } } catch {}
+      [pscustomobject]@{ name = [string]$site.Name; state = ([string]$site.State).ToLower(); physicalPath = $physicalPath; logDirectory = $logDirectory; bindings = $bindings }
     })
     $pools = @(Get-ChildItem 'IIS:\AppPools' -ErrorAction Stop | Select-Object -First 100 | ForEach-Object {
       $poolState = (Get-WebAppPoolState -Name $_.Name -ErrorAction SilentlyContinue).Value
@@ -1397,7 +1399,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
         siteName = [string]$_.Website
         path = [string]$_.Path
         applicationPool = if ($_.applicationPool) { [string]$_.applicationPool } else { $null }
-        physicalPath = if ($_.PhysicalPath) { [string]$_.PhysicalPath } else { $null }
+        physicalPath = if ($_.PhysicalPath) { [Environment]::ExpandEnvironmentVariables([string]$_.PhysicalPath) } else { $null }
         enabledProtocols = if ($_.enabledProtocols) { [string]$_.enabledProtocols } else { $null }
       }
     })
@@ -1408,7 +1410,7 @@ $out = Invoke-Command -ComputerName $p.host -UseSSL -Port $p.port -Authenticatio
           [pscustomobject]@{
             siteName = [string]$siteInfo.name
             path = if ($_.Path) { [string]$_.Path } else { $null }
-            physicalPath = if ($_.PhysicalPath) { [string]$_.PhysicalPath } else { $null }
+            physicalPath = if ($_.PhysicalPath) { [Environment]::ExpandEnvironmentVariables([string]$_.PhysicalPath) } else { $null }
             applicationPool = if ($_.applicationPool) { [string]$_.applicationPool } else { $null }
           }
         })

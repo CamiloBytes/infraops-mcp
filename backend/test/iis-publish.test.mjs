@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 Object.assign(process.env, {
@@ -210,4 +211,11 @@ test("WinRM: inventario IIS normaliza directorios virtuales", async () => {
     physicalPath: "C:\\inetpub\\app\\files",
     applicationPool: "DefaultAppPool",
   }]);
+});
+
+test("WinRM: inventario IIS expande variables de entorno en rutas físicas y logs", () => {
+  const source = readFileSync(new URL("../src/connectors/winrm-connector.ts", import.meta.url), "utf8");
+  assert.match(source, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$site\.PhysicalPath\)/);
+  assert.match(source, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$site\.logFile\.directory\)/);
+  assert.match(source, /\[Environment\]::ExpandEnvironmentVariables\(\[string\]\$_\.PhysicalPath\)/);
 });

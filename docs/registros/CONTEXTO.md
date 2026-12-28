@@ -1,5 +1,46 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: expansión de variables de entorno en rutas físicas IIS
+
+### Objetivo
+
+Corregir el hallazgo de la validación real: `servers.iis_inventory` devolvía `physicalPath="%SystemDrive%\inetpub\wwwroot"` sin expandir, por lo que `servers.iis_publish_targets` excluía `Default Web Site` y `servers.create_iis_web_page` no podía publicar directo en el sitio.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/winrm-connector.ts`: el modo `iisInventory` expande variables de entorno con `[Environment]::ExpandEnvironmentVariables(...)` en `physicalPath` de sitios, aplicaciones y directorios virtuales, y en `logDirectory` de sitios.
+- `backend/test/iis-publish.test.mjs`: prueba de regresión que verifica la expansión en la plantilla WinRM del inventario IIS.
+- `docs/registros/CONTEXTO.md`: se conserva el registro de la validación IIS real en vivo del usuario.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 156 pruebas totales, 151 aprobadas, 0 fallidas y 5 omitidas.
+- Plantilla PowerShell de WinRM validada con `System.Management.Automation.Language.Parser` (0 errores).
+- Pendiente de desplegar en el servidor y confirmar en vivo que `servers.iis_publish_targets` incluye `Default Web Site` con `C:\inetpub\wwwroot` y que `servers.create_iis_web_page` publica en el sitio.
+
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: validación IIS real y publicación de página web (sección 5)
+
+### Objetivo
+
+Validar contra IIS real instalado en la VM las herramientas de inventario/operaciones IIS y la publicación de una página web por MCP.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (HEAD local `c2612c7`).
+- Sin cambios de código en esta ronda; solo este registro en `docs/registros/CONTEXTO.md`.
+- Página publicada en el servidor `infraops`: `C:\inetpub\wwwroot\arcade\index.html` (20255 bytes UTF-8).
+
+### Resultado y validación
+
+- IIS instalado en la VM (`Web-Server`, `Web-Mgmt-Tools`, `Web-Scripting-Tools`); `servers.iis_inventory` devuelve `Default Web Site` (`started`, `DefaultAppPool` `started`, binding `*:80:`, logDirectory correcto).
+- Operaciones reales aprobadas y verificadas: detener y restaurar `Default Web Site` (`1f8ae2e1…`, `4393aaaf…`), agregar binding `*:8080:` (`c04e9d7a…`), reciclar `DefaultAppPool` (`514f398a…`, 2/2 aprobadores) y quitar el binding `*:8080:` (`5c3eefb8-e245-4ab3-b5a5-312086e4db4e`) con `succeeded`, resultado estructurado y `auditRef`. Inventario final: solo binding `*:80:`, sitio y pool `started`, sin operaciones activas; la página `http://win-pkpo53sgk9f/arcade/` sigue publicada.
+- Publicación web: `servers.create_web_page` escribió `C:\inetpub\wwwroot\arcade\index.html`; `servers.read_text` confirma documento completo (20206 caracteres), `truncated=false`, y `Invoke-WebRequest http://win-pkpo53sgk9f/arcade/` respondió HTTP 200 con la página.
+- Hallazgo: `servers.iis_publish_targets` excluye `Default Web Site` porque el inventario devuelve `physicalPath="%SystemDrive%\inetpub\wwwroot"` sin expandir la variable de entorno; se publicó usando `servers.create_web_page` con ruta física `C:\inetpub\wwwroot\arcade`. Conviene expandir variables de entorno en el inventario IIS para que `servers.create_iis_web_page` funcione directo sobre el sitio.
+- Permisos: el token MCP actual obtuvo `servers:write` tras el ajuste; `servers.write_text_file` (que exige `servers:files:write`) sigue sin permiso.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: publicación de páginas web en sitios, aplicaciones y directorios virtuales IIS (bloque 2AZ)
 
 ### Objetivo
