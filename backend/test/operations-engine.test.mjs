@@ -162,6 +162,11 @@ test("catálogo: metadatos completos, ejemplos válidos, integridad y runbooks v
     assert.ok(metadata.warnings.length > 0, `${operation.id} debe exponer advertencias`);
     assert.ok(metadata.examples.length > 0, `${operation.id} debe exponer ejemplos`);
     assert.ok(metadata.requiredApprovals >= 1 && metadata.requiredApprovals <= 5);
+    assert.ok(metadata.maxOutputBytes >= 512 && metadata.maxOutputBytes <= 262_144);
+    assert.equal(typeof metadata.idempotent, "boolean");
+    if (operation.id === "windows.scheduled_task.run" || operation.id === "windows.iis.app_pool.recycle") {
+      assert.equal(metadata.idempotent, false);
+    }
     for (const example of metadata.examples) {
       const parsed = parseControlledOperationParams(operation, example);
       assert.equal(parsed.success, true, `Ejemplo inválido en ${operation.id}: ${parsed.success ? "" : parsed.message}`);
@@ -252,7 +257,11 @@ test("aprobación múltiple: exige aprobadores distintos, audita progreso y refe
   assert.equal(finished.status, "succeeded");
   const result = JSON.parse(finished.result);
   assert.equal(result.auditRef, `operation:${requested.id}`);
+  assert.equal(result.status, "succeeded");
   assert.equal(result.verified, true);
+  assert.equal(result.truncated, false);
+  assert.equal(typeof result.summary, "string");
+  assert.deepEqual(result.changes, { before: "idle", requested: "restart", observed: "restart" });
   assert.ok(harness.audits.some((event) => event.eventType === "operation.succeeded" && event.targetId === requested.id));
 });
 
@@ -358,6 +367,42 @@ test("notificaciones: webhooks válidos, fallos aislados y eventos de ciclo de v
     config.operationCatalogDigest = originalDigest;
     globalThis.fetch = originalFetch;
   }
+});
+
+test("resultado estructurado: acota la salida a maxOutputBytes y marca truncated al exceder el límite", async () => {
+  const { serializeOperationResult } = await import("../dist/operations/result.js");
+  const smallPayload = {
+    operationId: "windows.service.control",
+    auditRef: "operation:op-1",
+    status: "succeeded",
+    summary: "Ejecutar restart sobre servicio \"Spooler\"",
+    target: "service:Spooler",
+    changes: { before: "running", requested: "running", observed: "running" },
+    before: "running",
+    requested: "running",
+    observed: "running",
+    verified: true,
+  };
+  const small = JSON.parse(serializeOperationResult(smallPayload, 4096));
+  assert.equal(small.status, "succeeded");
+  assert.equal(small.truncated, false);
+  assert.deepEqual(small.changes, smallPayload.changes);
+  assert.equal(small.auditRef, "operation:op-1");
+
+  const huge = serializeOperationResult({
+    ...smallPayload,
+    operationId: "windows.update.install",
+    updates: Array.from({ length: 200 }, (_, index) => ({ kb: `KB${1_000_000 + index}`, title: "x".repeat(120) })),
+  }, 512);
+  assert.ok(Buffer.byteLength(huge, "utf8") <= 512);
+  const parsed = JSON.parse(huge);
+  assert.equal(parsed.truncated, true);
+  assert.equal(parsed.status, "succeeded");
+  assert.equal(parsed.operationId, "windows.update.install");
+  assert.equal(parsed.auditRef, "operation:op-1");
+  assert.equal(parsed.verified, true);
+  assert.equal(parsed.updates, undefined);
+  assert.equal(parsed.outputLimitBytes, 512);
 });
 
 test("verificación de retorno tras reinicio: compara lastBootAt con since y respeta permisos", async () => {

@@ -110,6 +110,8 @@ export interface OperationCatalogEntry {
   maxAttempts: number;
   supportsRollback: boolean;
   requiredApprovals: number;
+  maxOutputBytes: number;
+  idempotent: boolean;
   warnings: string[];
   examples: Record<string, unknown>[];
   allowed: boolean;

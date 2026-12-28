@@ -8,6 +8,8 @@ export interface OperationMetadata {
   warnings: string[];
   examples: Record<string, unknown>[];
   requiredApprovals: number;
+  maxOutputBytes: number;
+  idempotent: boolean;
 }
 
 function clampApprovals(value: number): number {
@@ -98,6 +100,8 @@ export function operationMetadata(operation: RegisteredOperation): OperationMeta
     warnings: operationWarnings(operation),
     examples,
     requiredApprovals: operationRequiredApprovals(operation),
+    maxOutputBytes: operation.maxOutputBytes,
+    idempotent: operation.idempotent,
   };
 }
 
@@ -131,6 +135,8 @@ export function computeOperationCatalogIntegrity(catalog: readonly RegisteredOpe
       maxAttempts: operation.maxAttempts,
       supportsRollback: operation.supportsRollback,
       requiredApprovals: metadata.requiredApprovals,
+      maxOutputBytes: metadata.maxOutputBytes,
+      idempotent: metadata.idempotent,
       warnings: metadata.warnings,
       examples: metadata.examples,
       paramsSchema: metadata.paramsSchema,

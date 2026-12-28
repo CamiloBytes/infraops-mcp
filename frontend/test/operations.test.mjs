@@ -7,9 +7,11 @@ const {
   interpretOperation,
   operationActions,
   operationApprovalProgress,
+  operationAuditRef,
   operationFieldLabel,
   operationFormFields,
   parseOperationListValue,
+  parseOperationParams,
   runConfirmedMutation,
 } = await import("../src/operations.ts");
 
@@ -28,6 +30,8 @@ const baseOperation = {
   maxAttempts: 1,
   supportsRollback: false,
   requiredApprovals: 2,
+  maxOutputBytes: 16384,
+  idempotent: true,
   warnings: ["Requiere aprobación de otra persona antes de ejecutarse."],
   examples: [{ kbArticleIds: ["KB5031234"] }],
   allowed: true,
@@ -91,6 +95,22 @@ test("operations frontend: interpreta plan, resultado, rollback y valores persis
   });
   assert.equal(verified.resultKind, "verified");
   assert.equal(verified.resultText, "Verificado");
+
+  const truncated = interpretOperation({
+    id: "op-truncated",
+    operationId: "windows.update.install",
+    planJson: "{}",
+    result: JSON.stringify({ verified: true, truncated: true }),
+  });
+  assert.equal(truncated.resultText, "Verificado · resultado truncado");
+
+  assert.deepEqual(parseOperationParams({ paramsJson: JSON.stringify({ serviceName: "Spooler", password: "[redacted]" }) }), {
+    serviceName: "Spooler",
+    password: "[redacted]",
+  });
+  assert.equal(parseOperationParams({ paramsJson: "no-json" }), null);
+  assert.equal(operationAuditRef({ id: "abc", result: JSON.stringify({ auditRef: "operation:abc" }) }), "operation:abc");
+  assert.equal(operationAuditRef({ id: "abc", result: null }), "operation:abc");
 
   const raw = interpretOperation({
     id: "op-4",

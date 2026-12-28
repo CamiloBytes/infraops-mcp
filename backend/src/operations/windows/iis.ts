@@ -144,6 +144,7 @@ export const windowsIisOperations = [
   defineOperation({
     id: "windows.iis.app_pool.recycle",
     version: 1,
+    idempotent: false,
     title: "Reciclar pool de aplicaciones IIS",
     description: "Recicla un pool de aplicaciones IIS actualmente iniciado con Restart-WebAppPool. No es reversible: los procesos de trabajo del pool se reinician. Requiere aprobación de otra persona.",
     os: "windows",

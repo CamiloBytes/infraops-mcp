@@ -853,7 +853,9 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
-    assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1));
+    assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.idempotent === false));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.iis.app_pool.recycle" && entry.idempotent === false));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.power.control" && entry.requiredApprovals === 2));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.service.control" && entry.requiredApprovals === 1));
     const runbooks = await request("/api/operations/runbooks", { cookie: admin1Cookie });
@@ -1001,12 +1003,16 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.deepEqual(JSON.parse(approved.json.operation.result), {
       operationId: "windows.firewall.rule.set_enabled",
       auditRef: `operation:${operation.id}`,
+      status: "succeeded",
+      summary: "Desactivar regla de firewall \"Mi Regla\"",
       target: "firewall:Mi Regla",
+      changes: { before: true, requested: false, observed: false },
       before: true,
       requested: false,
       observed: false,
       enabled: false,
       verified: true,
+      truncated: false,
     });
     assert.ok(connector.calls.some((call) => call[0] === "setFirewallRuleEnabled" && call[2] === false));
     assert.ok(audits.some((event) => event.eventType === "operation.approved"));
@@ -2276,11 +2282,15 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.deepEqual(JSON.parse(sysctlApproved.json.operation.result), {
       operationId: "linux.sysctl.set",
       auditRef: `operation:${sysctlRequest.json.operation.id}`,
+      status: "succeeded",
+      summary: "Cambiar vm.swappiness a 10",
       target: "sysctl:vm.swappiness",
+      changes: { before: "60", requested: "10", observed: "10" },
       before: "60",
       requested: "10",
       observed: "10",
       verified: true,
+      truncated: false,
     });
 
     const systemdRequest = await request("/api/operations", {

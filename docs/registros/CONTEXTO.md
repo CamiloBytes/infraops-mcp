@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: cierre de la sección 2 (resultado acotado, salida máxima, idempotencia y evidencia) (bloque 2AW)
+
+### Objetivo
+
+Completar los puntos pendientes del motor de operaciones de la sección 2 del Subplan 02: metadatos declarativos de salida máxima e idempotencia, resultado estructurado y acotado en bytes, vista de parámetros redactados y evidencia de auditoría en el panel.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/controlled-operation.ts`: constantes y normalización de `maxOutputBytes` (512 B a 256 KiB; 16 KiB por defecto) y `idempotent` (por defecto `true`; las operaciones con efecto lateral repetible `windows.scheduled_task.run` y `windows.iis.app_pool.recycle` declaran `false`).
+- `backend/src/operations/result.ts` (nuevo): `serializeOperationResult` limita el JSON UTF-8 a `maxOutputBytes`; si se excede conserva estado, resumen, objetivo, cambios escalares, `verified`/`error`/`rollback` y `auditRef`, agrega `truncated: true` y `outputLimitBytes`, y descarta salidas voluminosas como listas de actualizaciones.
+- `backend/src/operations/catalog-metadata.ts` y `contracts/src/index.ts`: `maxOutputBytes` e `idempotent` en el catálogo, `GET /api/operations/catalog` y el digest SHA-256 de integridad.
+- `backend/src/services/infrastructure-service.ts`: el resultado de éxito y de fallo ahora es estructurado (`status`, `summary`, `changes`, `auditRef`, `truncated`, campos existentes por compatibilidad) y pasa por el serializador acotado; el fallo conserva `errorDetail` saneado.
+- Frontend: `frontend/src/operations.ts` (`parseOperationParams`, `operationAuditRef`, aviso de resultado truncado), `frontend/src/organisms/ServerOperations.tsx` (muestra salida máxima e idempotencia) y `frontend/src/pages/OperationsHistoryPage.tsx` (detalle con parámetros redactados y referencia de evidencia `auditRef`).
+- Pruebas: `backend/test/operations-engine.test.mjs` (metadatos y truncado a 512 B), `backend/test/operations.test.mjs` (resultado estructurado), `frontend/test/operations.test.mjs` y `frontend/test/ui-standards.test.mjs`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 145 pruebas totales, 140 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Pendiente de desplegar y validar en vivo el conjunto de cambios de los bloques 2AU–2AW; no se ejecutaron mutaciones reales.
+- Sin secretos registrados.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: aviso de aprobación parcial en el panel (bloque 2AV)
 
 ### Objetivo

@@ -3,7 +3,7 @@ import type { OperationRequest, OperationStatus } from "@infraops/contracts";
 import { Badge, Button, Select, Status } from "../atoms";
 import { EmptyState, PageHeading } from "../molecules";
 import { usePanelResource } from "../hooks/usePanelResource";
-import { formatOperationValue, interpretOperation } from "../operations";
+import { formatOperationValue, interpretOperation, operationAuditRef, parseOperationParams } from "../operations";
 import { usePanel } from "./Dashboard";
 import { table } from "../ui";
 
@@ -67,6 +67,8 @@ export function OperationsHistoryPage() {
           {filtered.map((item) => {
             const view = interpretOperation(item);
             const plan = view.plan;
+            const params = parseOperationParams(item);
+            const auditRef = operationAuditRef(item);
             return <tr key={item.id}>
               <td className={table.td}>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -82,8 +84,10 @@ export function OperationsHistoryPage() {
                     {plan.requested !== undefined && <><dt className="font-semibold">Solicitado</dt><dd className="m-0 break-all">{formatOperationValue(plan.requested)}</dd></>}
                     <dt className="font-semibold">Aprobaciones</dt><dd className="m-0">{item.approvalCount}/{item.requiredApprovals}{item.approverIds?.length ? ` (${item.approverIds.map((id) => id.slice(0, 8)).join(", ")})` : ""}</dd>
                     {view.warnings.length > 0 && <><dt className="font-semibold">Advertencias</dt><dd className="m-0"><ul className="m-0 list-disc space-y-0.5 pl-4">{view.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></dd></>}
+                    {params && Object.keys(params).length > 0 && <><dt className="font-semibold">Parámetros</dt><dd className="m-0"><pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px]">{JSON.stringify(params, null, 2)}</pre></dd></>}
                     {item.ticket && <><dt className="font-semibold">Ticket</dt><dd className="m-0">{item.ticket}</dd></>}
                     {item.justification && <><dt className="font-semibold">Justificación</dt><dd className="m-0 break-words">{item.justification}</dd></>}
+                    <dt className="font-semibold">Evidencia</dt><dd className="m-0 break-all font-mono text-[10px]">{auditRef}</dd>
                     {view.resultText && <><dt className="font-semibold">Resultado</dt><dd className="m-0 break-words">{view.resultText}</dd></>}
                     {item.lastError && <><dt className="font-semibold">Último error</dt><dd className="m-0 break-words">{item.lastError}</dd></>}
                     <dt className="font-semibold">Disponible desde</dt><dd className="m-0">{formatDate(item.availableAt)}</dd>

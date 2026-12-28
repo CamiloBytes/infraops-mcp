@@ -107,6 +107,9 @@ test("el panel incluye historial de trabajos con intentos y detalle de cola", ()
   assert.match(page, /attempts/);
   assert.match(page, /lastError/);
   assert.match(page, /Ver detalle/);
+  assert.match(page, /Parámetros/);
+  assert.match(page, /Evidencia/);
+  assert.match(page, /parseOperationParams/);
   assert.match(router, /OperationsHistoryPage/);
   assert.match(router, /\/trabajos/);
 });

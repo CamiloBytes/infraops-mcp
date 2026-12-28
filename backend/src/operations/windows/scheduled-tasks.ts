@@ -113,6 +113,7 @@ export const windowsScheduledTaskOperations = [
   defineOperation({
     id: "windows.scheduled_task.run",
     version: 1,
+    idempotent: false,
     title: "Ejecutar tarea programada ahora",
     description: "Inicia inmediatamente una tarea programada existente y habilitada con Start-ScheduledTask. No es reversible: no se puede deshacer una ejecución ya iniciada. Requiere aprobación de otra persona.",
     os: "windows",

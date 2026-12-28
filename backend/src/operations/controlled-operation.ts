@@ -4,6 +4,15 @@ import type { ServerCredentials, ServerRecord } from "../types/domain.js";
 
 export type OperationStateValue = string | boolean;
 
+export const DEFAULT_OPERATION_MAX_OUTPUT_BYTES = 16 * 1024;
+export const MIN_OPERATION_MAX_OUTPUT_BYTES = 512;
+export const MAX_OPERATION_MAX_OUTPUT_BYTES = 256 * 1024;
+
+export function normalizeMaxOutputBytes(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_OPERATION_MAX_OUTPUT_BYTES;
+  return Math.max(MIN_OPERATION_MAX_OUTPUT_BYTES, Math.min(MAX_OPERATION_MAX_OUTPUT_BYTES, Math.trunc(value)));
+}
+
 export interface OperationState {
   value: OperationStateValue;
   target: string;
@@ -55,6 +64,8 @@ export interface CapabilityOperationDefinition<Id extends string, C extends Conn
   timeoutMs: number;
   maxAttempts: number;
   supportsRollback: boolean;
+  maxOutputBytes?: number;
+  idempotent?: boolean;
   schema: z.ZodType;
   summarize: (params: never) => string;
   connectorCapability: C;
@@ -85,6 +96,8 @@ export interface RegisteredOperation<Id extends string = string> {
   timeoutMs: number;
   maxAttempts: number;
   supportsRollback: boolean;
+  maxOutputBytes: number;
+  idempotent: boolean;
   schema: z.ZodType;
   summarize: (params: never) => string;
   connectorCapability: ConnectorCapability;
@@ -126,6 +139,8 @@ export function defineOperation<Id extends string, C extends ConnectorCapability
     timeoutMs: definition.timeoutMs,
     maxAttempts: definition.maxAttempts,
     supportsRollback: definition.supportsRollback,
+    maxOutputBytes: normalizeMaxOutputBytes(definition.maxOutputBytes),
+    idempotent: definition.idempotent !== false,
     schema: definition.schema,
     summarize: definition.summarize,
     connectorCapability: definition.connectorCapability,

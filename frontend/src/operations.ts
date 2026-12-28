@@ -104,21 +104,22 @@ export function interpretOperation(item: OperationRequest): OperationInterpretat
     return { plan, summary, warnings, resultText: "", resultKind: "none", rollback: null };
   }
   try {
-    const result = JSON.parse(item.result) as { error?: string; errorDetail?: string; rollback?: string; verified?: boolean };
+    const result = JSON.parse(item.result) as { error?: string; errorDetail?: string; rollback?: string; verified?: boolean; truncated?: boolean };
     if (result.error) {
       const rollback = result.rollback && result.rollback !== "not_needed" ? result.rollback : null;
       const detail = typeof result.errorDetail === "string" && result.errorDetail.trim() ? ` (${result.errorDetail.trim()})` : "";
+      const truncated = result.truncated === true ? " · resultado truncado" : "";
       return {
         plan,
         summary,
         warnings,
-        resultText: `${result.error}${detail}${rollback ? ` · rollback: ${rollback}` : ""}`,
+        resultText: `${result.error}${detail}${truncated}${rollback ? ` · rollback: ${rollback}` : ""}`,
         resultKind: "failed",
         rollback,
       };
     }
     if (result.verified) {
-      return { plan, summary, warnings, resultText: "Verificado", resultKind: "verified", rollback: null };
+      return { plan, summary, warnings, resultText: result.truncated === true ? "Verificado · resultado truncado" : "Verificado", resultKind: "verified", rollback: null };
     }
   } catch {
     // Resultado no JSON: se muestra el texto original.
@@ -128,6 +129,28 @@ export function interpretOperation(item: OperationRequest): OperationInterpretat
 
 export function operationResultLabel(item: OperationRequest): string {
   return interpretOperation(item).resultText;
+}
+
+export function parseOperationParams(item: Pick<OperationRequest, "paramsJson">): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(item.paramsJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export function operationAuditRef(item: Pick<OperationRequest, "id" | "result">): string {
+  if (item.result) {
+    try {
+      const result = JSON.parse(item.result) as { auditRef?: unknown };
+      if (typeof result.auditRef === "string" && result.auditRef.trim()) return result.auditRef;
+    } catch {
+      // Resultado no JSON: se usa la referencia canónica del trabajo.
+    }
+  }
+  return `operation:${item.id}`;
 }
 
 export function formatOperationValue(value: unknown): string {

@@ -133,7 +133,7 @@ export function ServerOperations({ server, user, onExpired }: { server: PublicSe
       </Field>
       {selected && <div className="rounded-xl bg-brand-soft px-4 py-3 text-[12px] leading-relaxed text-muted">
         <p className="m-0 text-ink">{selected.description}</p>
-        <p className="m-0 mt-1">{operationRiskLabels[selected.risk]} · {selected.requiredApprovals > 1 ? `${selected.requiredApprovals} aprobaciones requeridas` : "Aprobación obligatoria"} · Timeout {Math.round(selected.timeoutMs / 1000)} s{selected.supportsRollback === false ? " · Sin rollback automático" : ""}</p>
+        <p className="m-0 mt-1">{operationRiskLabels[selected.risk]} · {selected.requiredApprovals > 1 ? `${selected.requiredApprovals} aprobaciones requeridas` : "Aprobación obligatoria"} · Timeout {Math.round(selected.timeoutMs / 1000)} s · Salida máx. {Math.round(selected.maxOutputBytes / 1024)} KiB{selected.supportsRollback === false ? " · Sin rollback automático" : ""}{selected.idempotent === false ? " · No idempotente" : ""}</p>
         {selected.warnings.length > 0 && <ul className="m-0 mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-[#7a5b24]">
           {selected.warnings.map((warning) => <li key={warning}>{warning}</li>)}
         </ul>}

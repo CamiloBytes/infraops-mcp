@@ -74,6 +74,8 @@ import {
   type OperationStateValue,
 } from "../operations/catalog.js";
 import { validateNetworkProbe } from "../network-probe.js";
+import { DEFAULT_OPERATION_MAX_OUTPUT_BYTES } from "../operations/controlled-operation.js";
+import { serializeOperationResult } from "../operations/result.js";
 import { OperationQueue, type OperationAuditDetails, type OperationExecutionOutcome } from "../operations/queue.js";
 import { protectOperationParams, redactOperationParamsJson, revealOperationParams } from "../operations/secret-params.js";
 import { operationMetadata, operationRequiredApprovals, operationWarnings } from "../operations/catalog-metadata.js";
@@ -1240,6 +1242,8 @@ export class InfrastructureService {
         maxAttempts: operation.maxAttempts,
         supportsRollback: operation.supportsRollback,
         requiredApprovals: metadata.requiredApprovals,
+        maxOutputBytes: metadata.maxOutputBytes,
+        idempotent: metadata.idempotent,
         warnings: metadata.warnings,
         examples: metadata.examples,
         allowed: can(user, operation.permission),
@@ -1625,7 +1629,12 @@ export class InfrastructureService {
   private async executeClaimedOperation(operation: OperationRequest): Promise<OperationExecutionOutcome> {
     const failed = (message: string, audit: OperationAuditDetails, retryable = false, errorSummary = message): OperationExecutionOutcome => ({
       status: "failed",
-      result: JSON.stringify({ error: message, auditRef: `operation:${operation.id}` }),
+      result: serializeOperationResult({
+        operationId: operation.operationId,
+        auditRef: `operation:${operation.id}`,
+        status: "failed",
+        error: message,
+      }, DEFAULT_OPERATION_MAX_OUTPUT_BYTES),
       audit,
       retryable,
       errorSummary,
@@ -1663,6 +1672,7 @@ export class InfrastructureService {
     if (!parsed.success) return failed("Parámetros inválidos", baseAudit);
     const params = parsed.params;
     const context = { connector, server, credentials, params };
+    const summary = (definition.summarize as (value: Record<string, unknown>) => string)(params);
     let requestedValue: OperationStateValue = definition.id === "windows.firewall.rule.update"
       ? ""
       : definition.requestedValue(params);
@@ -1697,7 +1707,10 @@ export class InfrastructureService {
       const result = {
         operationId: definition.id,
         auditRef: `operation:${operation.id}`,
+        status: "succeeded",
+        summary,
         target,
+        changes: { before: previousValue, requested: requestedValue, observed: after.value },
         before: previousValue,
         requested: requestedValue,
         observed: after.value,
@@ -1707,7 +1720,7 @@ export class InfrastructureService {
       };
       return {
         status: "succeeded",
-        result: JSON.stringify(result),
+        result: serializeOperationResult(result, definition.maxOutputBytes),
         audit: { operationId: definition.id, serverId: operation.serverId, target, verified: true },
       };
     } catch (error) {
@@ -1738,16 +1751,23 @@ export class InfrastructureService {
       console.error(`Fallo al ejecutar operación (${definition.id}) con ${server.host}: ${safeDetail.slice(0, 400)}`);
       return {
         status: "failed",
-        result: JSON.stringify({
+        result: serializeOperationResult({
           operationId: definition.id,
           auditRef: `operation:${operation.id}`,
+          status: "failed",
+          summary,
           target,
+          changes: {
+            before: previousValue ?? null,
+            requested: requestedValue,
+            observed: null,
+          },
           before: previousValue ?? null,
           requested: requestedValue,
           error: "No se pudo completar la operación",
           ...(safeDetail ? { errorDetail: safeDetail } : {}),
           rollback,
-        }),
+        }, definition.maxOutputBytes),
         audit: {
           operationId: definition.id,
           serverId: operation.serverId,
