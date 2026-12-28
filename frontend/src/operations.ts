@@ -104,14 +104,15 @@ export function interpretOperation(item: OperationRequest): OperationInterpretat
     return { plan, summary, warnings, resultText: "", resultKind: "none", rollback: null };
   }
   try {
-    const result = JSON.parse(item.result) as { error?: string; rollback?: string; verified?: boolean };
+    const result = JSON.parse(item.result) as { error?: string; errorDetail?: string; rollback?: string; verified?: boolean };
     if (result.error) {
       const rollback = result.rollback && result.rollback !== "not_needed" ? result.rollback : null;
+      const detail = typeof result.errorDetail === "string" && result.errorDetail.trim() ? ` (${result.errorDetail.trim()})` : "";
       return {
         plan,
         summary,
         warnings,
-        resultText: `${result.error}${rollback ? ` · rollback: ${rollback}` : ""}`,
+        resultText: `${result.error}${detail}${rollback ? ` · rollback: ${rollback}` : ""}`,
         resultKind: "failed",
         rollback,
       };

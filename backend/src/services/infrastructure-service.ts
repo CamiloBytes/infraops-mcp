@@ -1625,7 +1625,7 @@ export class InfrastructureService {
   private async executeClaimedOperation(operation: OperationRequest): Promise<OperationExecutionOutcome> {
     const failed = (message: string, audit: OperationAuditDetails, retryable = false, errorSummary = message): OperationExecutionOutcome => ({
       status: "failed",
-      result: JSON.stringify({ error: message }),
+      result: JSON.stringify({ error: message, auditRef: `operation:${operation.id}` }),
       audit,
       retryable,
       errorSummary,
@@ -1728,7 +1728,14 @@ export class InfrastructureService {
         }
       }
       const detail = error instanceof Error ? error.message : String(error);
-      console.error(`Fallo al ejecutar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
+      let safeDetail = detail.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300);
+      for (const field of definition.secretParams ?? []) {
+        const secret = params[field];
+        if (typeof secret === "string" && secret.length >= 4) {
+          safeDetail = safeDetail.split(secret).join("[redacted]");
+        }
+      }
+      console.error(`Fallo al ejecutar operación (${definition.id}) con ${server.host}: ${safeDetail.slice(0, 400)}`);
       return {
         status: "failed",
         result: JSON.stringify({
@@ -1738,6 +1745,7 @@ export class InfrastructureService {
           before: previousValue ?? null,
           requested: requestedValue,
           error: "No se pudo completar la operación",
+          ...(safeDetail ? { errorDetail: safeDetail } : {}),
           rollback,
         }),
         audit: {

@@ -1,5 +1,55 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: verificación estable de servicios Windows y detalle de fallo saneado (bloque 2AU)
+
+### Objetivo
+
+Corregir el falso fallo de `windows.service.control` cuando la verificación inmediata tras `Restart-Service` lee un estado transitorio (`Start Pending`/`Stop Pending`), y dejar el detalle saneado del fallo en el resultado para diagnóstico sin exponer secretos.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/windows/services.ts`: `windows.service.control.readState` reintenta la lectura del estado hasta 24 veces cada 250 ms (máximo ~6 s) mientras el servicio esté en `start pending`, `stop pending`, `continue pending` o `pause pending`; solo considera estables `running`/`stopped` y mantiene las precondiciones (por ejemplo, no reiniciar un servicio detenido). El timeout de la operación sigue acotando el ciclo completo.
+- `backend/src/services/infrastructure-service.ts`: los resultados fallidos de ejecución incluyen `errorDetail` saneado (controles eliminados, máximo 300 caracteres y valores de `secretParams` reemplazados por `[redacted]`) además de `error` y `auditRef`; el log del backend usa el mismo detalle saneado. Los fallos tempranos también incluyen `auditRef`.
+- `frontend/src/operations.ts`: `interpretOperation` muestra `errorDetail` entre paréntesis cuando existe, manteniendo el texto genérico y el rollback.
+- Pruebas: `backend/test/operations-lifecycle.test.mjs` (estado `Start Pending`/`Stop Pending` → `Running` con 3 lecturas), `backend/test/operations-timeout.test.mjs` (`errorDetail` y `auditRef` en fallo) y `frontend/test/operations.test.mjs` (presentación de `errorDetail`).
+- `docs/guias/GUIA_MCP_OPERACIONES.md` y `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- Causa confirmada por código: la verificación posterior a `apply` llamaba a `readState`, que rechazaba cualquier estado distinto de `running`/`stopped`; durante el reinicio el WMI devolvió un estado pendiente y el fallo genérico ocultaba el mensaje. No fue posible leer el log del backend por MCP porque el archivo de la instalación vive en `C:\ProgramData\InfraOps`, fuera de las raíces de archivos permitidas (`C:\users`, `C:\usuarios`, `C:\apps`).
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 143 pruebas totales, 138 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`).
+- Pendiente de revalidar en vivo tras desplegar el commit: reintento de `windows.service.control` restart de Spooler con aprobación única; no se ejecutaron mutaciones durante el desarrollo.
+- Sin secretos registrados.
+
+## Avance — 2026-12-28 — Fase 2 / Subplan 02: pruebas MCP en vivo de la sección 1 (bloque 2AS)
+
+### Objetivo
+
+Validar por MCP contra el servidor `infraops` las capacidades de la sección 1 publicada en `7be874a`: metadatos del catálogo, integridad, runbooks, verificación de reinicio, solicitud/cancelación de operaciones, aprobación múltiple en el plan y bloqueo por recurso activo, sin aprobar ni ejecutar cambios reales.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (HEAD local `31bfd0e`, sección 1 en `7be874a`).
+- Sin cambios de código en esta ronda; solo este registro en `docs/registros/CONTEXTO.md`.
+- Pruebas unitarias dirigidas ejecutadas: `backend/test/operations-engine.test.mjs`, `backend/test/capabilities.test.mjs` y `backend/test/operations.test.mjs`.
+
+### Resultado y validación
+
+- Identidad del token MCP usada en las pruebas: cuenta `Camilo Parra`; `audit.search` respondió sin permiso (`audit:read`), por lo que la auditoría no se pudo consultar por MCP en esta ronda.
+- `operations.catalog`: 40 operaciones; las 40 exponen `warnings`, `examples` y `requiredApprovals`; las 19 `change_critical` exigen `requiredApprovals=2`.
+- `operations.catalog_integrity`: digest SHA-256 `2a114242…d6737`, `pinned=false`, `matchesPinned=null` (despliegue sin `OPERATION_CATALOG_DIGEST`).
+- `runbooks.list`: 4 plantillas aprobadas/versionadas con pasos, advertencias e integridad SHA-256 `cb57590e…19f8`.
+- `servers.reboot_verification` en `infraops`: `lastBootAt=2026-12-27T23:06:58Z`; sin `since` devuelve `rebooted=null`; con `since` anterior devuelve `true`; con fecha futura devuelve `false`; fecha inválida devuelve error de validación ISO 8601.
+- `operations.request` con `windows.registry.set_value` crítica: rechaza parámetros fuera del esquema; crea solicitud `pending` con plan (`target`, `before`, `requested`, `impact`, `warnings`, `requiredApprovals=2`), `approvalCount=0`, `approverIds=[]`; segunda solicitud sobre el mismo recurso rechazada con “Ya existe una operación activa sobre el mismo recurso”; `operations.cancel` deja `cancelled`, segundo cancel rechazado; tras cancelar se pudo crear otra solicitud sobre el mismo recurso y también se canceló. No quedaron solicitudes `pending`/`queued`/`running`.
+- Pruebas unitarias dirigidas: 30 aprobadas, 0 fallidas.
+- Flujo completo en vivo con aprobación múltiple (solicitud `caafce88-47f6-458f-8120-b8e768232603`, `windows.rdp.set_enabled` con RDP ya deshabilitado, sin cambio real): tras la primera aprobación de un Admin quedó `pending` con `approvalCount=1`, `requiredApprovals=2` y `approverIds` con un aprobador; la segunda aprobación de otra cuenta Admin distinta pasó a cola y el worker ejecutó en 1 intento: `status=succeeded`, `approvalCount=2`, `approverIds` con dos IDs distintos, `result.auditRef=operation:caafce88-47f6-458f-8120-b8e768232603`, `verified=true`, `observed=false`, `finishedAt=2026-12-28T02:45:14.447Z`.
+- Mejora de UX detectada durante la prueba: al registrar una aprobación parcial (1/2) el panel debe mostrar una alerta/estado temporal explícito de que faltan aprobaciones (pendiente por implementar).
+- Flujo de aprobación única en vivo (solicitud `2d2772c0-0e4a-41d1-af2e-3edc8340f26f`, `windows.service.control` restart de `Spooler`, ticket `TEST-MCP-005`): aprobada por una cuenta Admin y ejecutada por el worker en 1 intento, pero terminó `failed` con `lastError="No se pudo completar la operación (rollback: succeeded)"`, `rollback=succeeded` y `auditRef=operation:2d2772c0-0e4a-41d1-af2e-3edc8340f26f`. El servicio Spooler sí se reinició: PID pasó de `2060` a `6424` y quedó `Running`. Posible causa: la verificación inmediata leyó un estado transitorio del servicio tras el reinicio; requiere revisar el log del backend (`Fallo al ejecutar operación (windows.service.control)`) y considerar reintento acotado de verificación. Validado en vivo que el resultado fallido también incluye `auditRef`.
+- No cubierto en vivo: entrega de webhooks y `OPERATION_CATALOG_DIGEST` fijado (solo pruebas unitarias). La auditoría no se pudo consultar por MCP porque el token actual no tiene `audit:read`.
+
 ## Avance — 2026-12-28 — Fase 2 / Subplan 02: alta de usuarios locales desde Usuarios y roles (bloque 2AT)
 
 ### Objetivo

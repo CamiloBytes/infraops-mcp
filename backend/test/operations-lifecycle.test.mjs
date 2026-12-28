@@ -121,3 +121,26 @@ test("lifecycle: valores solicitados compuestos y precondiciones quedan en la op
     /puerto de acceso crítico/,
   );
 });
+
+test("lifecycle: windows.service.control espera estados transitorios antes de verificar", async () => {
+  const operation = getOperationDefinition("windows.service.control");
+  assert.ok(operation);
+  const states = ["start pending", "stop pending", "running"];
+  let calls = 0;
+  const connector = {
+    async getWindowsServiceState(_server, _credentials, serviceName) {
+      const status = states[Math.min(calls, states.length - 1)];
+      calls += 1;
+      return { serviceName, status, startMode: "automatic" };
+    },
+  };
+  const state = await operation.readState({
+    connector,
+    server: { id: "srv-1", os: "windows", connector: "winrm", port: 5986 },
+    credentials: {},
+    params: { serviceName: "Spooler", action: "restart" },
+  });
+  assert.equal(state.value, "running");
+  assert.equal(state.target, "service:Spooler");
+  assert.equal(calls, 3);
+});

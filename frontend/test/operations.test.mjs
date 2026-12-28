@@ -69,6 +69,19 @@ test("operations frontend: interpreta plan, resultado, rollback y valores persis
   assert.equal(failed.rollback, "succeeded");
   assert.equal(failed.resultText, "No se pudo completar la operación · rollback: succeeded");
 
+  const detailed = interpretOperation({
+    id: "op-detail",
+    operationId: "windows.service.control",
+    planJson: "{}",
+    result: JSON.stringify({
+      error: "No se pudo completar la operación",
+      errorDetail: "El servicio Spooler está en estado start pending",
+      rollback: "succeeded",
+    }),
+  });
+  assert.match(detailed.resultText, /start pending/);
+  assert.match(detailed.resultText, /rollback: succeeded/);
+
   const verified = interpretOperation({
     id: "op-3",
     operationId: "linux.sysctl.set",

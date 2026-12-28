@@ -24,6 +24,17 @@ const windowsServiceStartModeSchema = z.object({
   startupType: z.enum(["automatic", "manual", "disabled"], { message: "El tipo de inicio debe ser automatic, manual o disabled." }),
 }).strict();
 
+const stableWindowsServiceStates = new Set(["running", "stopped"]);
+const transientWindowsServiceStates = new Set(["start pending", "stop pending", "continue pending", "pause pending"]);
+const SERVICE_STATE_POLL_ATTEMPTS = 24;
+const SERVICE_STATE_POLL_DELAY_MS = 250;
+
+function waitForServicePoll(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, SERVICE_STATE_POLL_DELAY_MS);
+  });
+}
+
 export const windowsServiceOperations = [
   defineOperation({
     id: "windows.service.control",
@@ -45,8 +56,12 @@ export const windowsServiceOperations = [
     connectorCapability: "windows.service",
     async readState({ connector, server, credentials, params }) {
       const serviceName = String(params.serviceName);
-      const state = await connector.getWindowsServiceState(server, credentials, serviceName);
-      if (!["running", "stopped"].includes(state.status)) {
+      let state = await connector.getWindowsServiceState(server, credentials, serviceName);
+      for (let attempt = 0; attempt < SERVICE_STATE_POLL_ATTEMPTS && transientWindowsServiceStates.has(state.status); attempt += 1) {
+        await waitForServicePoll();
+        state = await connector.getWindowsServiceState(server, credentials, serviceName);
+      }
+      if (!stableWindowsServiceStates.has(state.status)) {
         throw new Error(`El servicio ${serviceName} está en estado ${state.status} y no se puede operar de forma reversible`);
       }
       if (params.action === "restart" && state.status !== "running") {

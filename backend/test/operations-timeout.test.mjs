@@ -125,6 +125,8 @@ test("motor de operaciones: aplica timeout duro, revierte y registra fallo", asy
   const payload = JSON.parse(result.result);
   assert.equal(payload.rollback, "succeeded");
   assert.equal(payload.error, "No se pudo completar la operación");
+  assert.equal(payload.auditRef, `operation:${pending.id}`);
+  assert.match(payload.errorDetail, /Tiempo de ejecución de la operación agotado/);
   assert.ok(calls.some((call) => call[0] === "set" && call[2] === "restart"));
   assert.ok(calls.some((call) => call[0] === "set" && call[2] === "start"));
   assert.ok(audits.some((event) => event.eventType === "operation.failed"));
