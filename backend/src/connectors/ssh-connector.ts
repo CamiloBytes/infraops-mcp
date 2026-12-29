@@ -710,7 +710,8 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   private async readLinuxPackageCacheState(server: ServerRecord, credentials: ServerCredentials, manager: LinuxPackageManager): Promise<LinuxPackageCacheState> {
     const cacheDir = manager === "apt" ? "/var/cache/apt/archives" : manager === "zypper" ? "/var/cache/zypp/packages" : manager === "dnf" ? "/var/cache/dnf" : "/var/cache/yum";
-    const raw = await this.execute(server, credentials, `find ${shellQuote(cacheDir)} -type f -print -quit 2>/dev/null | grep -q . && printf 'populated\\n' || printf 'empty\\n'`);
+    const findExpression = manager === "apt" ? "-maxdepth 1 -type f -name '*.deb'" : "-type f -name '*.rpm'";
+    const raw = await this.execute(server, credentials, `find ${shellQuote(cacheDir)} ${findExpression} -print -quit 2>/dev/null | grep -q . && printf 'populated\\n' || printf 'empty\\n'`);
     return { manager, populated: raw.trim().split(/\r?\n/).pop()?.trim() === "populated" };
   }
 

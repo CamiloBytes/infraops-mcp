@@ -3663,6 +3663,7 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
   const cleaned = await connector.cleanLinuxPackageCache(serverRecord, credentials);
   assert.deepEqual(cleaned, { manager: "apt", populated: false });
   assert.ok(commands.includes("sudo -n apt-get -y clean"));
+  assert.ok(commands.some((command) => command.includes("-name '*.deb'") && command.includes("/var/cache/apt/archives")));
 
   const pending = await connector.pendingUpdates(serverRecord, credentials);
   assert.deepEqual(pending, [{ name: "tree", currentVersion: "1.0", availableVersion: "1.1", repository: "noble-updates" }]);
