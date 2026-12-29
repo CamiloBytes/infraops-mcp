@@ -361,6 +361,7 @@ export function parseFirewallRules(raw: string, limit: number): FirewallRuleInfo
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
+    if (/^Status:/i.test(trimmed) || /^To\s+Action\s+From$/i.test(trimmed) || /^-+(?:\s+-+)*$/.test(trimmed)) continue;
     const actionMatch = /\b(ALLOW|DENY|ACCEPT|DROP|REJECT|allow|deny|accept|drop|reject)\b/.exec(trimmed);
     rules.push({
       name: clampLine(trimmed, 160),

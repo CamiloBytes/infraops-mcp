@@ -3559,7 +3559,7 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   let firewalldRule = false;
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
-    if (command.includes("ufw status numbered")) return "[ 1] 22/tcp ALLOW IN Anywhere\n";
+    if (command.includes("ufw status numbered")) return "Status: active\n\nTo Action From\n-- ------ ----\n[ 1] 22/tcp ALLOW IN Anywhere\n";
     if (command.startsWith("if command -v ufw")) return `${backend}\n`;
     if (command.startsWith("LC_ALL=C sudo -n ufw status")) {
       if (!ufwActive) return "Status: inactive\n";
