@@ -844,7 +844,13 @@ export const WINRM_SCRIPT_WINDOWS = String.raw`
   } elseif ($mode -eq 'windowsRestorePointState' -or $mode -eq 'createWindowsRestorePoint') {
   $description = [string]$req.description
   if (-not $description -or $description.Length -lt 3) { throw 'Descripción de punto de restauración no válida' }
-  $supported = $null -ne (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue)
+  $supported = $false
+  if ($null -ne (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue)) {
+    try {
+      $restoreOs = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+      $supported = ([int]$restoreOs.ProductType -eq 1)
+    } catch { $supported = $false }
+  }
   if ($mode -eq 'createWindowsRestorePoint') {
     if (-not $supported) { throw 'System Restore no está disponible en este servidor' }
     $existing = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Where-Object { [string]$_.Description -eq $description })
