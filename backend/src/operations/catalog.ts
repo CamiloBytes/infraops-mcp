@@ -1,6 +1,7 @@
 import { computeOperationCatalogIntegrity } from "./catalog-metadata.js";
 import type { RegisteredOperation } from "./controlled-operation.js";
 import { linuxOperations } from "./linux.js";
+import { linuxAccessOperations } from "./linux/access.js";
 import { linuxFirewallOperations } from "./linux/firewall.js";
 import { linuxPackageOperations } from "./linux/packages.js";
 import { windowsCertificateOperations } from "./windows/certificates.js";
@@ -30,6 +31,7 @@ const definitions = [
   ...linuxOperations,
   ...linuxFirewallOperations,
   ...linuxPackageOperations,
+  ...linuxAccessOperations,
 ];
 
 export type OperationId = (typeof definitions)[number]["id"];

@@ -251,6 +251,7 @@ test("MCP: registra las herramientas de diagnóstico y aplica permisos antes de 
       "servers.list_certificates",
       "servers.list_packages",
       "servers.pending_updates",
+      "servers.linux_ssh_config",
       "servers.list_firewall_rules",
       "servers.list_scheduled_tasks",
       "servers.reboot_required",

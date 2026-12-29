@@ -505,6 +505,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.pendingUpdates(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_ssh_config",
+    description: "Consulta la configuración efectiva de OpenSSH en un servidor Linux (directivas allowlist) y las huellas de sus llaves de host.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar la configuración SSH del servidor",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxSshConfig(user, serverId),
+  }),
+  defineCapability({
     name: "servers.list_firewall_rules",
     description: "Lista reglas activas del firewall del servidor (ufw/firewalld/nft/iptables en Linux; Windows Firewall en Windows).",
     permission: "servers:inventory:read",

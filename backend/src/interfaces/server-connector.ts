@@ -332,6 +332,7 @@ export const connectorCapabilityIds = [
   "linux.systemd",
   "linux.firewall",
   "linux.package",
+  "linux.access",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -835,6 +836,7 @@ export interface ServerInventoryConnector {
   getWindowsDisksInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDisksInventory>;
   getWindowsDiskQuotasInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDiskQuotasInventory>;
   getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory>;
+  getLinuxSshConfig(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSshConfigInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -927,6 +929,38 @@ export interface LinuxSecurityUpdatesState {
 export interface LinuxPackageCacheState {
   manager: LinuxPackageManager;
   populated: boolean;
+}
+
+export interface LinuxUserState {
+  userName: string;
+  exists: boolean;
+  uid: number | null;
+  gid: number | null;
+  home: string | null;
+  shell: string | null;
+  locked: boolean | null;
+  isSystem: boolean;
+}
+
+export interface LinuxGroupState {
+  groupName: string;
+  exists: boolean;
+  gid: number | null;
+  members: string[];
+  isSystem: boolean;
+}
+
+export interface LinuxSshDirectiveState {
+  directive: string;
+  value: string;
+  dropInFile: string;
+  dropInContent: string | null;
+}
+
+export interface LinuxSshConfigInventory {
+  supported: boolean;
+  effective: Record<string, string>;
+  hostKeyFingerprints: string[];
 }
 
 export interface WindowsServiceState {
@@ -1247,6 +1281,20 @@ export interface LinuxPackageConnector {
   cleanLinuxPackageCache(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageCacheState>;
 }
 
+export interface LinuxAccessConnector {
+  getLinuxUserState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LinuxUserState>;
+  createLinuxUser(server: ServerRecord, credentials: ServerCredentials, input: { userName: string; shell: string; createHome: boolean }): Promise<LinuxUserState>;
+  deleteLinuxUser(server: ServerRecord, credentials: ServerCredentials, userName: string, removeHome: boolean): Promise<LinuxUserState>;
+  setLinuxUserLocked(server: ServerRecord, credentials: ServerCredentials, userName: string, locked: boolean): Promise<LinuxUserState>;
+  setLinuxUserShell(server: ServerRecord, credentials: ServerCredentials, userName: string, shell: string): Promise<LinuxUserState>;
+  getLinuxGroupState(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState>;
+  createLinuxGroup(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState>;
+  deleteLinuxGroup(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState>;
+  setLinuxGroupMember(server: ServerRecord, credentials: ServerCredentials, groupName: string, userName: string, member: boolean): Promise<LinuxGroupState>;
+  getLinuxSshDirectiveState(server: ServerRecord, credentials: ServerCredentials, directive: string): Promise<LinuxSshDirectiveState>;
+  setLinuxSshDropIn(server: ServerRecord, credentials: ServerCredentials, directive: string, content: string | null): Promise<LinuxSshDirectiveState>;
+}
+
 export interface ServerAdminConnector {
   listFiles(server: ServerRecord, credentials: ServerCredentials): Promise<RemoteFileSummary[]>;
   downloadFile(server: ServerRecord, credentials: ServerCredentials, fileName: string): Promise<Buffer>;
@@ -1279,6 +1327,7 @@ export interface ConnectorCapabilityMap {
   "linux.systemd": LinuxSystemdConnector;
   "linux.firewall": LinuxFirewallConnector;
   "linux.package": LinuxPackageConnector;
+  "linux.access": LinuxAccessConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

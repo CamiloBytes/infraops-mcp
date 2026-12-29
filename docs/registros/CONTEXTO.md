@@ -1,5 +1,34 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: usuarios, grupos y acceso SSH Linux (bloque 3D)
+
+### Objetivo
+
+Cubrir de punta a punta la gestión controlada de usuarios y grupos locales Linux y el endurecimiento de OpenSSH: creación/eliminación/bloqueo/cambio de shell de usuarios, creación/eliminación y membresía de grupos no críticos, cambio de directivas SSH en allowlist con validación previa y rollback, y consulta de la configuración efectiva de OpenSSH.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (cambios locales pendientes de commit sobre `fdbda47`).
+- `backend/src/interfaces/server-connector.ts`: capability `linux.access`, tipos `LinuxUserState`, `LinuxGroupState`, `LinuxSshDirectiveState`, `LinuxSshConfigInventory`, interfaz `LinuxAccessConnector`, método `getLinuxSshConfig` en `ServerInventoryConnector`.
+- `backend/src/connectors/ssh-connector.ts`: implementación de `LinuxAccessConnector` con `getent`, `passwd -S/-l/-u`, `useradd`/`userdel`/`usermod`, `groupadd`/`groupdel`/`gpasswd`, `sshd -T/-t`, drop-in `/etc/ssh/sshd_config.d/99-infraops-<directiva>.conf` con base64 y recarga `systemctl reload ssh`/`sshd`; `getLinuxSshConfig` devuelve configuración efectiva y huellas de llaves de host.
+- `backend/src/connectors/winrm-connector.ts`: stub `getLinuxSshConfig` con `supported:false`.
+- `backend/src/operations/linux/access.ts` (nuevo): `linux.user.create`, `linux.user.delete`, `linux.user.set_locked`, `linux.user.set_shell`, `linux.group.create`, `linux.group.delete`, `linux.group.member.add`, `linux.group.member.remove` y `linux.ssh.directive.set`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 48 a 57 operaciones.
+- `backend/src/services/infrastructure-service.ts` y `backend/src/capabilities/registry.ts`: capability MCP `servers.linux_ssh_config` (`servers:inventory:read`).
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/connector-capabilities.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`: flujos HTTP, preflight, rollback, comandos/parseo SSH y registro de la nueva capability.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`, `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`: alcance, `sudoers` mínimo y estado.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 162 pruebas totales, 157 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas de operaciones: 33 aprobadas, 0 fallidas.
+- Protecciones implementadas: rechazo de `root`, cuentas/grupos del sistema (UID/GID < 1000) y cuenta del conector SSH; bloqueo de desactivar `PasswordAuthentication` si el conector usa contraseña, `PubkeyAuthentication` si usa llave y restricciones de root si el conector usa root; el drop-in SSH se valida con `sshd -t` antes de recargar y se revierte si falla la verificación.
+- Validación en vivo pendiente de desplegar en `.130` (incluye actualización de `sudoers` para `useradd`/`userdel`/`usermod`/`passwd`/`groupadd`/`groupdel`/`gpasswd`/`sshd`/`systemctl`/`cat`/`tee`/`rm`).
+- Fuera de este bloque (ampliación posterior del mismo tema): gestión de `authorized_keys` y plantillas de `sudoers`.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: paquetes y parches Linux (bloque 3C) y cierre de lectura de firewall
 
 ### Objetivo

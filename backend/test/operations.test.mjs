@@ -172,6 +172,22 @@ function makeConnector() {
   let linuxPackageCachePopulated = true;
   let failNextLinuxPackageSet = false;
   let failNextLinuxSecurityApply = false;
+  let linuxNextUid = 1002;
+  const linuxUsers = new Map([
+    ["operador_demo", { uid: 1001, gid: 1001, home: "/home/operador_demo", shell: "/bin/bash", locked: false, isSystem: false }],
+  ]);
+  const linuxGroups = new Map();
+  const sshDefaultValues = {
+    permitrootlogin: "prohibit-password",
+    passwordauthentication: "yes",
+    pubkeyauthentication: "yes",
+    permitemptypasswords: "no",
+    x11forwarding: "yes",
+    maxauthtries: "6",
+    clientaliveinterval: "0",
+    clientalivecountmax: "3",
+  };
+  const linuxSshState = new Map();
   let windowsServiceStatus = "running";
   let windowsServiceStartMode = "automatic";
   let failNextFirewallDelete = false;
@@ -224,7 +240,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -796,6 +812,82 @@ function makeConnector() {
       linuxPackageCachePopulated = false;
       return { manager: linuxPackageManager, populated: false };
     },
+    async getLinuxUserState(_server, _credentials, userName) {
+      calls.push(["getLinuxUserState", userName]);
+      const entry = linuxUsers.get(userName);
+      if (!entry) return { userName, exists: false, uid: null, gid: null, home: null, shell: null, locked: null, isSystem: false };
+      return { userName, exists: true, ...entry };
+    },
+    async createLinuxUser(_server, _credentials, input) {
+      calls.push(["createLinuxUser", input.userName, input.shell, input.createHome]);
+      linuxUsers.set(input.userName, {
+        uid: linuxNextUid++, gid: 1001, home: input.createHome ? `/home/${input.userName}` : null,
+        shell: input.shell, locked: true, isSystem: false,
+      });
+      return this.getLinuxUserState(_server, _credentials, input.userName);
+    },
+    async deleteLinuxUser(_server, _credentials, userName, removeHome) {
+      calls.push(["deleteLinuxUser", userName, removeHome]);
+      linuxUsers.delete(userName);
+      return this.getLinuxUserState(_server, _credentials, userName);
+    },
+    async setLinuxUserLocked(_server, _credentials, userName, locked) {
+      calls.push(["setLinuxUserLocked", userName, locked]);
+      const entry = linuxUsers.get(userName);
+      if (entry) entry.locked = locked;
+      return this.getLinuxUserState(_server, _credentials, userName);
+    },
+    async setLinuxUserShell(_server, _credentials, userName, shell) {
+      calls.push(["setLinuxUserShell", userName, shell]);
+      const entry = linuxUsers.get(userName);
+      if (entry) entry.shell = shell;
+      return this.getLinuxUserState(_server, _credentials, userName);
+    },
+    async getLinuxGroupState(_server, _credentials, groupName) {
+      calls.push(["getLinuxGroupState", groupName]);
+      const entry = linuxGroups.get(groupName);
+      if (!entry) return { groupName, exists: false, gid: null, members: [], isSystem: false };
+      return { groupName, exists: true, ...entry, members: [...entry.members] };
+    },
+    async createLinuxGroup(_server, _credentials, groupName) {
+      calls.push(["createLinuxGroup", groupName]);
+      linuxGroups.set(groupName, { gid: linuxNextUid++, members: [], isSystem: false });
+      return this.getLinuxGroupState(_server, _credentials, groupName);
+    },
+    async deleteLinuxGroup(_server, _credentials, groupName) {
+      calls.push(["deleteLinuxGroup", groupName]);
+      linuxGroups.delete(groupName);
+      return this.getLinuxGroupState(_server, _credentials, groupName);
+    },
+    async setLinuxGroupMember(_server, _credentials, groupName, userName, member) {
+      calls.push(["setLinuxGroupMember", groupName, userName, member]);
+      const entry = linuxGroups.get(groupName);
+      if (entry) {
+        if (member && !entry.members.includes(userName)) entry.members.push(userName);
+        if (!member) entry.members = entry.members.filter((item) => item !== userName);
+      }
+      return this.getLinuxGroupState(_server, _credentials, groupName);
+    },
+    async getLinuxSshDirectiveState(_server, _credentials, directive) {
+      calls.push(["getLinuxSshDirectiveState", directive]);
+      const state = linuxSshState.get(directive);
+      return {
+        directive,
+        value: state ? state.value : sshDefaultValues[directive] ?? "yes",
+        dropInFile: `/etc/ssh/sshd_config.d/99-infraops-${directive}.conf`,
+        dropInContent: state ? state.dropInContent : null,
+      };
+    },
+    async setLinuxSshDropIn(_server, _credentials, directive, content) {
+      calls.push(["setLinuxSshDropIn", directive, content]);
+      if (content === null) {
+        linuxSshState.set(directive, { value: sshDefaultValues[directive] ?? "yes", dropInContent: null });
+      } else {
+        const value = content.trim().split(/\s+/).slice(1).join(" ");
+        linuxSshState.set(directive, { value, dropInContent: content });
+      }
+      return this.getLinuxSshDirectiveState(_server, _credentials, directive);
+    },
   };
 }
 
@@ -882,7 +974,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 48);
+    assert.equal(catalog.json.operations.length, 57);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -913,6 +1005,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.remove" && entry.risk === "change_critical" && entry.supportsRollback === false));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.update_security" && entry.risk === "change_critical" && entry.timeoutMs === 900000));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.clean_cache" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.user.create" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.user.delete" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.ssh.directive.set" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.group.member.add" && entry.connector === "ssh"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -2656,6 +2752,145 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(cacheAlreadyEmpty.status, 400);
     assert.match(cacheAlreadyEmpty.json.error, /ya está vacía/);
+
+    const reservedUser = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.create", serverId: linuxServer.id, params: { userName: "root" } },
+    });
+    assert.equal(reservedUser.status, 400);
+
+    const userCreateRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.create", serverId: linuxServer.id, params: { userName: "nuevo_demo", shell: "/bin/sh", createHome: true } },
+    });
+    assert.equal(userCreateRequest.status, 201);
+    const userCreatePlan = JSON.parse(userCreateRequest.json.operation.planJson);
+    assert.equal(userCreatePlan.before, "absent");
+    assert.equal(userCreatePlan.requested, "present");
+    const userCreated = await approveSingleAndDrain(userCreateRequest.json.operation.id);
+    assert.equal(userCreated.status, "succeeded");
+    assert.equal(JSON.parse(userCreated.result).verified, true);
+    assert.ok(connector.calls.some((call) => call[0] === "createLinuxUser" && call[1] === "nuevo_demo" && call[2] === "/bin/sh" && call[3] === true));
+
+    const duplicateUserCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.create", serverId: linuxServer.id, params: { userName: "nuevo_demo" } },
+    });
+    assert.equal(duplicateUserCreate.status, 400);
+    assert.match(duplicateUserCreate.json.error, /ya existe/);
+
+    const shellRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.set_shell", serverId: linuxServer.id, params: { userName: "operador_demo", shell: "/usr/sbin/nologin" } },
+    });
+    assert.equal(shellRequest.status, 201);
+    assert.equal(JSON.parse(shellRequest.json.operation.planJson).before, "/bin/bash");
+    const shellChanged = await approveSingleAndDrain(shellRequest.json.operation.id);
+    assert.equal(shellChanged.status, "succeeded");
+    assert.equal(JSON.parse(shellChanged.result).observed, "/usr/sbin/nologin");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxUserShell" && call[1] === "operador_demo" && call[2] === "/usr/sbin/nologin"));
+
+    const lockRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.set_locked", serverId: linuxServer.id, params: { userName: "operador_demo", locked: true } },
+    });
+    assert.equal(lockRequest.status, 201);
+    assert.equal(JSON.parse(lockRequest.json.operation.planJson).before, "unlocked");
+    const userLocked = await approveSingleAndDrain(lockRequest.json.operation.id);
+    assert.equal(userLocked.status, "succeeded");
+    assert.equal(JSON.parse(userLocked.result).observed, "locked");
+    const duplicateLock = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.set_locked", serverId: linuxServer.id, params: { userName: "operador_demo", locked: true } },
+    });
+    assert.equal(duplicateLock.status, 400);
+    assert.match(duplicateLock.json.error, /ya está bloqueado/);
+
+    const groupCreateRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.group.create", serverId: linuxServer.id, params: { groupName: "operadores_demo" } },
+    });
+    assert.equal(groupCreateRequest.status, 201);
+    const groupCreated = await approveSingleAndDrain(groupCreateRequest.json.operation.id);
+    assert.equal(groupCreated.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "createLinuxGroup" && call[1] === "operadores_demo"));
+
+    const memberAddRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.group.member.add", serverId: linuxServer.id, params: { groupName: "operadores_demo", userName: "operador_demo" } },
+    });
+    assert.equal(memberAddRequest.status, 201);
+    const memberAdded = await approveSingleAndDrain(memberAddRequest.json.operation.id);
+    assert.equal(memberAdded.status, "succeeded");
+    assert.equal(JSON.parse(memberAdded.result).observed, "member");
+    const duplicateMemberAdd = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.group.member.add", serverId: linuxServer.id, params: { groupName: "operadores_demo", userName: "operador_demo" } },
+    });
+    assert.equal(duplicateMemberAdd.status, 400);
+    assert.match(duplicateMemberAdd.json.error, /ya pertenece/);
+
+    const memberRemoveRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.group.member.remove", serverId: linuxServer.id, params: { groupName: "operadores_demo", userName: "operador_demo" } },
+    });
+    assert.equal(memberRemoveRequest.status, 201);
+    const memberRemoved = await approveSingleAndDrain(memberRemoveRequest.json.operation.id);
+    assert.equal(memberRemoved.status, "succeeded");
+    assert.equal(JSON.parse(memberRemoved.result).observed, "not_member");
+
+    const groupDeleteRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.group.delete", serverId: linuxServer.id, params: { groupName: "operadores_demo" } },
+    });
+    assert.equal(groupDeleteRequest.status, 201);
+    assert.equal(JSON.parse(groupDeleteRequest.json.operation.planJson).requiredApprovals, 2);
+    const groupDeleted = await approveCriticalAndDrain(groupDeleteRequest.json.operation.id);
+    assert.equal(groupDeleted.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "deleteLinuxGroup" && call[1] === "operadores_demo"));
+
+    const userDeleteRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.user.delete", serverId: linuxServer.id, params: { userName: "nuevo_demo", removeHome: true } },
+    });
+    assert.equal(userDeleteRequest.status, 201);
+    assert.equal(JSON.parse(userDeleteRequest.json.operation.planJson).requiredApprovals, 2);
+    const userDeleted = await approveCriticalAndDrain(userDeleteRequest.json.operation.id);
+    assert.equal(userDeleted.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "deleteLinuxUser" && call[1] === "nuevo_demo" && call[2] === true));
+
+    const blockedPasswordAuth = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.directive.set", serverId: linuxServer.id, params: { directive: "passwordauthentication", value: "no" } },
+    });
+    assert.equal(blockedPasswordAuth.status, 400);
+    assert.match(blockedPasswordAuth.json.error, /usa contraseña/);
+
+    const sshPreview = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.directive.set", serverId: linuxServer.id, params: { directive: "maxauthtries", value: "3" } },
+    });
+    assert.equal(sshPreview.status, 200);
+    assert.equal(sshPreview.json.preview.before, "6");
+    assert.equal(sshPreview.json.preview.requested, "3");
+    const sshRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.directive.set", serverId: linuxServer.id, params: { directive: "maxauthtries", value: "3" } },
+    });
+    assert.equal(sshRequest.status, 201);
+    assert.equal(JSON.parse(sshRequest.json.operation.planJson).requiredApprovals, 2);
+    const sshChanged = await approveCriticalAndDrain(sshRequest.json.operation.id);
+    assert.equal(sshChanged.status, "succeeded");
+    const sshResult = JSON.parse(sshChanged.result);
+    assert.equal(sshResult.verified, true);
+    assert.equal(sshResult.sshDirective, "maxauthtries");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxSshDropIn" && call[1] === "maxauthtries" && call[2] === "maxauthtries 3\n"));
+    const duplicateSsh = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.directive.set", serverId: linuxServer.id, params: { directive: "maxauthtries", value: "3" } },
+    });
+    assert.equal(duplicateSsh.status, 400);
+    assert.match(duplicateSsh.json.error, /ya tiene ese valor/);
   } finally {
     server.close();
     await once(server, "close");
@@ -3689,4 +3924,102 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
   await assert.rejects(() => unsupported.getLinuxPackageState(serverRecord, credentials, "tree"), /gestor de paquetes/);
   await assert.rejects(() => connector.getLinuxPackageState(serverRecord, credentials, "../tree"), /no es válido/);
   await assert.rejects(() => connector.setLinuxPackageState(serverRecord, credentials, "tree", "yes"), /estado/);
+});
+
+test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con comandos fijos", async () => {
+  const commands = [];
+  let userExists = false;
+  let userShell = "/bin/bash";
+  let userLocked = false;
+  let groupExists = false;
+  let groupMembers = [];
+  let sshValue = "6";
+  let dropIn = null;
+  const decodeWritten = (command) => {
+    const match = /printf '%s' '([^']+)' \| base64 -d/.exec(command);
+    return match ? Buffer.from(match[1], "base64").toString("utf8") : null;
+  };
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("getent passwd ")) {
+      return userExists ? `operador_demo:x:1001:1001::/home/operador_demo:${userShell}\n` : "";
+    }
+    if (command.includes("sudo -n passwd -S ")) return userExists ? `operador_demo ${userLocked ? "L" : "P"} 2026-01-01\n` : "";
+    if (command.startsWith("sudo -n useradd ")) { userExists = true; userShell = "/bin/bash"; userLocked = true; return ""; }
+    if (command.startsWith("sudo -n userdel ")) { userExists = false; return ""; }
+    if (command.startsWith("sudo -n passwd -l ")) { userLocked = true; return ""; }
+    if (command.startsWith("sudo -n passwd -u ")) { userLocked = false; return ""; }
+    if (command.startsWith("sudo -n usermod -s ")) { userShell = "/usr/sbin/nologin"; return ""; }
+    if (command.startsWith("getent group ")) {
+      return groupExists ? `operadores_demo:x:1002:${groupMembers.join(",")}\n` : "";
+    }
+    if (command.startsWith("sudo -n groupadd ")) { groupExists = true; groupMembers = []; return ""; }
+    if (command.startsWith("sudo -n groupdel ")) { groupExists = false; return ""; }
+    if (command.includes("sudo -n gpasswd -a ")) { groupMembers = ["operador_demo"]; return ""; }
+    if (command.includes("sudo -n gpasswd -d ")) { groupMembers = []; return ""; }
+    if (command.includes("sudo -n sshd -T 2>/dev/null | grep -i '^maxauthtries '")) return `maxauthtries ${sshValue}\n`;
+    if (command.startsWith("sudo -n cat /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf")) return dropIn ?? "";
+    if (command.startsWith("printf '%s' ") && command.includes("sudo -n tee /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf")) {
+      dropIn = decodeWritten(command);
+      sshValue = (dropIn ?? "").trim().split(/\s+/)[1] ?? "6";
+      return "";
+    }
+    if (command === "sudo -n rm -f /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf") { dropIn = null; sshValue = "6"; return ""; }
+    if (command === "sudo -n sshd -t") return "";
+    if (command === "sudo -n systemctl reload ssh 2>/dev/null || sudo -n systemctl reload sshd") return "";
+    if (command.includes("grep -Ei '^(permitrootlogin|")) return "permitrootlogin prohibit-password\npasswordauthentication yes\nport 22\n";
+    if (command.startsWith("for f in /etc/ssh/ssh_host_")) return "256 SHA256:fixture root@infraops (ED25519)\n";
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const missingUser = await connector.getLinuxUserState(serverRecord, credentials, "operador_demo");
+  assert.equal(missingUser.exists, false);
+  const created = await connector.createLinuxUser(serverRecord, credentials, { userName: "operador_demo", shell: "/bin/bash", createHome: true });
+  assert.equal(created.exists, true);
+  assert.equal(created.uid, 1001);
+  assert.equal(created.locked, true);
+  assert.ok(commands.includes("sudo -n useradd -m -s '/bin/bash' 'operador_demo'"));
+  const unlocked = await connector.setLinuxUserLocked(serverRecord, credentials, "operador_demo", false);
+  assert.equal(unlocked.locked, false);
+  assert.ok(commands.includes("sudo -n passwd -u 'operador_demo'"));
+  const shellChanged = await connector.setLinuxUserShell(serverRecord, credentials, "operador_demo", "/usr/sbin/nologin");
+  assert.equal(shellChanged.shell, "/usr/sbin/nologin");
+  const deleted = await connector.deleteLinuxUser(serverRecord, credentials, "operador_demo", true);
+  assert.equal(deleted.exists, false);
+  assert.ok(commands.includes("sudo -n userdel -r 'operador_demo'"));
+
+  const createdGroup = await connector.createLinuxGroup(serverRecord, credentials, "operadores_demo");
+  assert.equal(createdGroup.exists, true);
+  assert.equal(createdGroup.gid, 1002);
+  const withMember = await connector.setLinuxGroupMember(serverRecord, credentials, "operadores_demo", "operador_demo", true);
+  assert.deepEqual(withMember.members, ["operador_demo"]);
+  const withoutMember = await connector.setLinuxGroupMember(serverRecord, credentials, "operadores_demo", "operador_demo", false);
+  assert.deepEqual(withoutMember.members, []);
+  const deletedGroup = await connector.deleteLinuxGroup(serverRecord, credentials, "operadores_demo");
+  assert.equal(deletedGroup.exists, false);
+  assert.ok(commands.includes("sudo -n groupdel 'operadores_demo'"));
+
+  const sshInitial = await connector.getLinuxSshDirectiveState(serverRecord, credentials, "maxauthtries");
+  assert.equal(sshInitial.value, "6");
+  assert.equal(sshInitial.dropInContent, null);
+  const sshChanged = await connector.setLinuxSshDropIn(serverRecord, credentials, "maxauthtries", "maxauthtries 3\n");
+  assert.equal(sshChanged.value, "3");
+  assert.equal(sshChanged.dropInContent, "maxauthtries 3\n");
+  assert.ok(commands.includes("sudo -n sshd -t"));
+  const sshRestored = await connector.setLinuxSshDropIn(serverRecord, credentials, "maxauthtries", null);
+  assert.equal(sshRestored.value, "6");
+  assert.equal(sshRestored.dropInContent, null);
+  assert.ok(commands.includes("sudo -n rm -f /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf"));
+  const sshConfig = await connector.getLinuxSshConfig(serverRecord, credentials);
+  assert.equal(sshConfig.supported, true);
+  assert.equal(sshConfig.effective.port, "22");
+  assert.equal(sshConfig.effective.passwordauthentication, "yes");
+  assert.equal(sshConfig.hostKeyFingerprints.length, 1);
+
+  await assert.rejects(() => connector.getLinuxUserState(serverRecord, credentials, "Root"), /usuario/);
+  await assert.rejects(() => connector.createLinuxUser(serverRecord, credentials, { userName: "operador_demo", shell: "/bin/bash; id", createHome: true }), /shell/);
+  await assert.rejects(() => connector.getLinuxGroupState(serverRecord, credentials, "grupo;rm"), /grupo/);
+  await assert.rejects(() => connector.getLinuxSshDirectiveState(serverRecord, credentials, "permitrootlogin; rm"), /directiva/);
 });

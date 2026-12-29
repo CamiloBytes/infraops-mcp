@@ -60,6 +60,7 @@ import type {
   ServerInventoryConnector,
   WindowsBiosDetails,
   WindowsCertificateConnector,
+  LinuxSshConfigInventory,
   WindowsCertificateInfo,
   WindowsCertificatesInventory,
   WindowsCertificateState,
@@ -1174,6 +1175,10 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
       notAfter: exists && result.notAfter !== null && result.notAfter !== undefined && result.notAfter !== "" ? String(result.notAfter).slice(0, 64) : null,
       hasPrivateKey: exists && (asBool(result.hasPrivateKey)),
     };
+  }
+
+  async getLinuxSshConfig(): Promise<LinuxSshConfigInventory> {
+    return { supported: false, effective: {}, hostKeyFingerprints: [] };
   }
 
   async getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory> {

@@ -13,6 +13,7 @@ import {
   type FirewallRuleInfo,
   type FolderUsage,
   type IisInventory,
+  type LinuxSshConfigInventory,
   type ListeningPort,
   type LogLevel,
   type LogSearchQuery,
@@ -653,6 +654,10 @@ export class InfrastructureService {
 
   async pendingUpdates(user: User, serverId: string): Promise<PackageUpdate[]> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "packages.updates", {}, (connector, server, credentials) => connector.pendingUpdates(server, credentials));
+  }
+
+  async linuxSshConfig(user: User, serverId: string): Promise<LinuxSshConfigInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.ssh_config", {}, (connector, server, credentials) => connector.getLinuxSshConfig(server, credentials));
   }
 
   async listFirewallRules(user: User, serverId: string, input: { limit?: number } = {}): Promise<FirewallRuleInfo[]> {

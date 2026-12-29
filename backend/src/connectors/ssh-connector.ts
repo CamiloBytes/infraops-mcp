@@ -14,15 +14,20 @@ import type {
   FilePermissionInfo,
   FirewallRuleInfo,
   FolderUsage,
+  LinuxAccessConnector,
   LinuxFirewallBackend,
   LinuxFirewallConnector,
   LinuxFirewallPortRule,
   LinuxFirewallPortState,
+  LinuxGroupState,
   LinuxPackageCacheState,
   LinuxPackageConnector,
   LinuxPackageManager,
   LinuxPackageState,
   LinuxSecurityUpdatesState,
+  LinuxSshConfigInventory,
+  LinuxSshDirectiveState,
+  LinuxUserState,
   ListeningPort,
   LinuxSysctlConnector,
   LinuxSystemdConnector,
@@ -378,8 +383,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access"];
 
   constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
 
@@ -729,6 +734,164 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
         : `sudo -n ${manager === "dnf" ? "dnf" : "yum"} -y clean all`;
     await this.execute(server, credentials, command);
     return this.readLinuxPackageCacheState(server, credentials, manager);
+  }
+
+  private validateLinuxUserOrGroupName(value: string, label: string): string {
+    if (typeof value !== "string" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(value)) {
+      throw new Error(`El nombre de ${label} no es válido`);
+    }
+    return value;
+  }
+
+  private validateLinuxShell(shell: string): string {
+    if (typeof shell !== "string" || !/^\/(?:usr\/)?s?bin\/[A-Za-z0-9._-]+$/.test(shell)) {
+      throw new Error("El shell indicado no es válido");
+    }
+    return shell;
+  }
+
+  async getLinuxUserState(server: ServerRecord, credentials: ServerCredentials, userName: string): Promise<LinuxUserState> {
+    const name = this.validateLinuxUserOrGroupName(userName, "usuario");
+    const raw = await this.execute(server, credentials, `getent passwd ${shellQuote(name)} 2>/dev/null || true`);
+    const line = raw.split(/\r?\n/).find((item) => item.trim()) ?? "";
+    if (!line.trim()) {
+      return { userName: name, exists: false, uid: null, gid: null, home: null, shell: null, locked: null, isSystem: false };
+    }
+    const fields = line.trim().split(":");
+    const uid = Number(fields[2]);
+    const gid = Number(fields[3]);
+    const statusRaw = await this.execute(server, credentials, `sudo -n passwd -S ${shellQuote(name)} 2>/dev/null || true`);
+    const status = statusRaw.trim().split(/\s+/)[1];
+    const locked = status === "L" ? true : status === "P" || status === "NP" ? false : null;
+    return {
+      userName: name,
+      exists: true,
+      uid: Number.isInteger(uid) ? uid : null,
+      gid: Number.isInteger(gid) ? gid : null,
+      home: fields[5] || null,
+      shell: fields[6] || null,
+      locked,
+      isSystem: Number.isInteger(uid) && uid < 1000,
+    };
+  }
+
+  async createLinuxUser(server: ServerRecord, credentials: ServerCredentials, input: { userName: string; shell: string; createHome: boolean }): Promise<LinuxUserState> {
+    const name = this.validateLinuxUserOrGroupName(input.userName, "usuario");
+    const shell = this.validateLinuxShell(input.shell);
+    if (typeof input.createHome !== "boolean") throw new Error("El parámetro createHome no es válido");
+    await this.execute(server, credentials, `sudo -n useradd ${input.createHome ? "-m" : "-M"} -s ${shellQuote(shell)} ${shellQuote(name)}`);
+    return this.getLinuxUserState(server, credentials, name);
+  }
+
+  async deleteLinuxUser(server: ServerRecord, credentials: ServerCredentials, userName: string, removeHome: boolean): Promise<LinuxUserState> {
+    const name = this.validateLinuxUserOrGroupName(userName, "usuario");
+    if (typeof removeHome !== "boolean") throw new Error("El parámetro removeHome no es válido");
+    await this.execute(server, credentials, `sudo -n userdel ${removeHome ? "-r " : ""}${shellQuote(name)}`);
+    return this.getLinuxUserState(server, credentials, name);
+  }
+
+  async setLinuxUserLocked(server: ServerRecord, credentials: ServerCredentials, userName: string, locked: boolean): Promise<LinuxUserState> {
+    const name = this.validateLinuxUserOrGroupName(userName, "usuario");
+    if (typeof locked !== "boolean") throw new Error("El estado de bloqueo no es válido");
+    await this.execute(server, credentials, `sudo -n passwd ${locked ? "-l" : "-u"} ${shellQuote(name)}`);
+    return this.getLinuxUserState(server, credentials, name);
+  }
+
+  async setLinuxUserShell(server: ServerRecord, credentials: ServerCredentials, userName: string, shell: string): Promise<LinuxUserState> {
+    const name = this.validateLinuxUserOrGroupName(userName, "usuario");
+    const safeShell = this.validateLinuxShell(shell);
+    await this.execute(server, credentials, `sudo -n usermod -s ${shellQuote(safeShell)} ${shellQuote(name)}`);
+    return this.getLinuxUserState(server, credentials, name);
+  }
+
+  async getLinuxGroupState(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState> {
+    const name = this.validateLinuxUserOrGroupName(groupName, "grupo");
+    const raw = await this.execute(server, credentials, `getent group ${shellQuote(name)} 2>/dev/null || true`);
+    const line = raw.split(/\r?\n/).find((item) => item.trim()) ?? "";
+    if (!line.trim()) return { groupName: name, exists: false, gid: null, members: [], isSystem: false };
+    const fields = line.trim().split(":");
+    const gid = Number(fields[2]);
+    const members = (fields[3] ?? "").split(",").map((item) => item.trim()).filter(Boolean).slice(0, 200);
+    return { groupName: name, exists: true, gid: Number.isInteger(gid) ? gid : null, members, isSystem: Number.isInteger(gid) && gid < 1000 };
+  }
+
+  async createLinuxGroup(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState> {
+    const name = this.validateLinuxUserOrGroupName(groupName, "grupo");
+    await this.execute(server, credentials, `sudo -n groupadd ${shellQuote(name)}`);
+    return this.getLinuxGroupState(server, credentials, name);
+  }
+
+  async deleteLinuxGroup(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState> {
+    const name = this.validateLinuxUserOrGroupName(groupName, "grupo");
+    await this.execute(server, credentials, `sudo -n groupdel ${shellQuote(name)}`);
+    return this.getLinuxGroupState(server, credentials, name);
+  }
+
+  async setLinuxGroupMember(server: ServerRecord, credentials: ServerCredentials, groupName: string, userName: string, member: boolean): Promise<LinuxGroupState> {
+    const group = this.validateLinuxUserOrGroupName(groupName, "grupo");
+    const user = this.validateLinuxUserOrGroupName(userName, "usuario");
+    if (typeof member !== "boolean") throw new Error("El estado de membresía no es válido");
+    await this.execute(server, credentials, `sudo -n gpasswd ${member ? "-a" : "-d"} ${shellQuote(user)} ${shellQuote(group)}`);
+    return this.getLinuxGroupState(server, credentials, group);
+  }
+
+  private validateLinuxSshDirective(directive: string): string {
+    if (typeof directive !== "string" || !/^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|x11forwarding|maxauthtries|clientaliveinterval|clientalivecountmax)$/.test(directive)) {
+      throw new Error("La directiva SSH no está permitida");
+    }
+    return directive;
+  }
+
+  private linuxSshDropInPath(directive: string): string {
+    return `/etc/ssh/sshd_config.d/99-infraops-${directive}.conf`;
+  }
+
+  async getLinuxSshDirectiveState(server: ServerRecord, credentials: ServerCredentials, directive: string): Promise<LinuxSshDirectiveState> {
+    const safeDirective = this.validateLinuxSshDirective(directive);
+    const raw = await this.execute(server, credentials, `sudo -n sshd -T 2>/dev/null | grep -i '^${safeDirective} ' || true`);
+    const line = raw.split(/\r?\n/).find((item) => item.trim()) ?? "";
+    const value = line.trim().split(/\s+/).slice(1).join(" ");
+    const path = this.linuxSshDropInPath(safeDirective);
+    const contentRaw = await this.execute(server, credentials, `sudo -n cat ${path} 2>/dev/null || true`);
+    return { directive: safeDirective, value, dropInFile: path, dropInContent: contentRaw.length > 0 ? contentRaw : null };
+  }
+
+  async setLinuxSshDropIn(server: ServerRecord, credentials: ServerCredentials, directive: string, content: string | null): Promise<LinuxSshDirectiveState> {
+    const safeDirective = this.validateLinuxSshDirective(directive);
+    const path = this.linuxSshDropInPath(safeDirective);
+    if (content === null) {
+      await this.execute(server, credentials, `sudo -n rm -f ${path}`);
+    } else {
+      if (typeof content !== "string" || content.length > 1000 || content.includes("\u0000")) {
+        throw new Error("El contenido de configuración SSH no es válido");
+      }
+      const encoded = Buffer.from(content, "utf8").toString("base64");
+      await this.execute(server, credentials, `printf '%s' ${shellQuote(encoded)} | base64 -d | sudo -n tee ${path} >/dev/null`);
+    }
+    await this.execute(server, credentials, "sudo -n sshd -t");
+    await this.execute(server, credentials, "sudo -n systemctl reload ssh 2>/dev/null || sudo -n systemctl reload sshd");
+    return this.getLinuxSshDirectiveState(server, credentials, safeDirective);
+  }
+
+  async getLinuxSshConfig(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSshConfigInventory> {
+    const raw = await this.execute(
+      server,
+      credentials,
+      "sudo -n sshd -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|x11forwarding|maxauthtries|clientaliveinterval|clientalivecountmax|port) ' || true",
+    );
+    const effective: Record<string, string> = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const [key, ...rest] = line.trim().split(/\s+/);
+      if (!key || rest.length === 0) continue;
+      effective[key.toLowerCase()] = rest.join(" ");
+    }
+    const hostKeyRaw = await this.execute(
+      server,
+      credentials,
+      "for f in /etc/ssh/ssh_host_*_key.pub; do [ -f \"$f\" ] && ssh-keygen -lf \"$f\" 2>/dev/null; done | head -n 20",
+    );
+    const hostKeyFingerprints = hostKeyRaw.split(/\r?\n/).map((item) => item.trim().slice(0, 300)).filter(Boolean).slice(0, 20);
+    return { supported: true, effective, hostKeyFingerprints };
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {
