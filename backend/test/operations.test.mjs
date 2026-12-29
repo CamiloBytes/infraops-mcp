@@ -188,6 +188,11 @@ function makeConnector() {
     clientalivecountmax: "3",
   };
   const linuxSshState = new Map();
+  let linuxWebConfigTestOk = true;
+  let linuxWebActive = true;
+  let linuxWebInstalled = true;
+  let failNextLinuxWebAction = false;
+  const linuxWebSites = new Map([["nginx:default", { available: true, enabled: true }]]);
   let windowsServiceStatus = "running";
   let windowsServiceStartMode = "automatic";
   let failNextFirewallDelete = false;
@@ -240,7 +245,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -268,6 +273,10 @@ function makeConnector() {
     setLinuxPackageCachePopulated(value) { linuxPackageCachePopulated = value; },
     failNextLinuxPackageSet(value) { failNextLinuxPackageSet = value; },
     failNextLinuxSecurityApply(value) { failNextLinuxSecurityApply = value; },
+    setLinuxWebConfigTestOk(value) { linuxWebConfigTestOk = value; },
+    setLinuxWebActive(value) { linuxWebActive = value; },
+    setLinuxWebInstalled(value) { linuxWebInstalled = value; },
+    failNextLinuxWebAction(value) { failNextLinuxWebAction = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
@@ -888,6 +897,38 @@ function makeConnector() {
       }
       return this.getLinuxSshDirectiveState(_server, _credentials, directive);
     },
+    async getLinuxWebServiceState(_server, _credentials, service) {
+      calls.push(["getLinuxWebServiceState", service]);
+      if (!linuxWebInstalled) {
+        return { service, unit: service, installed: false, active: false, version: null, configTestOk: null, configTestMessage: null };
+      }
+      return {
+        service, unit: service, installed: true, active: linuxWebActive,
+        version: service === "nginx" ? "nginx/1.24.0" : `${service}/1.0`,
+        configTestOk: linuxWebConfigTestOk,
+        configTestMessage: linuxWebConfigTestOk ? null : "configtest failed: invalid directive",
+      };
+    },
+    async applyLinuxWebServiceAction(_server, _credentials, service, action) {
+      calls.push(["applyLinuxWebServiceAction", service, action]);
+      if (failNextLinuxWebAction) {
+        failNextLinuxWebAction = false;
+        throw new Error("fallo de servicio web de prueba");
+      }
+      return this.getLinuxWebServiceState(_server, _credentials, service);
+    },
+    async getLinuxWebSiteState(_server, _credentials, webServer, siteName) {
+      calls.push(["getLinuxWebSiteState", webServer, siteName]);
+      const entry = linuxWebSites.get(`${webServer}:${siteName}`);
+      const service = await this.getLinuxWebServiceState(_server, _credentials, webServer);
+      return { webServer, siteName, available: entry?.available === true, enabled: entry?.enabled === true, service };
+    },
+    async setLinuxWebSiteEnabled(_server, _credentials, webServer, siteName, enabled) {
+      calls.push(["setLinuxWebSiteEnabled", webServer, siteName, enabled]);
+      const entry = linuxWebSites.get(`${webServer}:${siteName}`);
+      if (entry) entry.enabled = enabled;
+      return this.getLinuxWebSiteState(_server, _credentials, webServer, siteName);
+    },
   };
 }
 
@@ -974,7 +1015,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 57);
+    assert.equal(catalog.json.operations.length, 59);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1009,6 +1050,8 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.user.delete" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.ssh.directive.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.group.member.add" && entry.connector === "ssh"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.service.reload" && entry.os === "linux" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.set_enabled" && entry.connector === "ssh"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -2891,6 +2934,78 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(duplicateSsh.status, 400);
     assert.match(duplicateSsh.json.error, /ya tiene ese valor/);
+
+    const webPreview = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.service.reload", serverId: linuxServer.id, params: { service: "nginx", action: "reload" } },
+    });
+    assert.equal(webPreview.status, 200);
+    assert.equal(webPreview.json.preview.before, "ready");
+    assert.equal(webPreview.json.preview.requested, "ready");
+    const webReloadRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.service.reload", serverId: linuxServer.id, params: { service: "nginx", action: "reload" } },
+    });
+    assert.equal(webReloadRequest.status, 201);
+    const webReloaded = await approveSingleAndDrain(webReloadRequest.json.operation.id);
+    assert.equal(webReloaded.status, "succeeded");
+    const webReloadedResult = JSON.parse(webReloaded.result);
+    assert.equal(webReloadedResult.verified, true);
+    assert.equal(webReloadedResult.webService, "nginx");
+    assert.equal(webReloadedResult.configTestOk, true);
+    assert.ok(connector.calls.some((call) => call[0] === "applyLinuxWebServiceAction" && call[1] === "nginx" && call[2] === "reload"));
+
+    connector.setLinuxWebConfigTestOk(false);
+    const invalidWebConfig = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.service.reload", serverId: linuxServer.id, params: { service: "nginx", action: "reload" } },
+    });
+    assert.equal(invalidWebConfig.status, 400);
+    assert.match(invalidWebConfig.json.error, /configuración de nginx no es válida/);
+    connector.setLinuxWebConfigTestOk(true);
+
+    connector.failNextLinuxWebAction(true);
+    const failingWebReloadRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.service.reload", serverId: linuxServer.id, params: { service: "nginx", action: "reload" } },
+    });
+    assert.equal(failingWebReloadRequest.status, 201);
+    const failedWebReload = await approveSingleAndDrain(failingWebReloadRequest.json.operation.id);
+    assert.equal(failedWebReload.status, "failed");
+    assert.equal(JSON.parse(failedWebReload.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "applyLinuxWebServiceAction" && call[1] === "nginx" && call[2] === "restart"));
+
+    const siteDisableRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.set_enabled", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "default", enabled: false } },
+    });
+    assert.equal(siteDisableRequest.status, 201);
+    assert.equal(JSON.parse(siteDisableRequest.json.operation.planJson).before, "enabled");
+    assert.equal(JSON.parse(siteDisableRequest.json.operation.planJson).requested, "disabled");
+    const siteDisabled = await approveSingleAndDrain(siteDisableRequest.json.operation.id);
+    assert.equal(siteDisabled.status, "succeeded");
+    assert.equal(JSON.parse(siteDisabled.result).observed, "disabled");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxWebSiteEnabled" && call[1] === "nginx" && call[2] === "default" && call[3] === false));
+    const duplicateSiteDisable = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.set_enabled", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "default", enabled: false } },
+    });
+    assert.equal(duplicateSiteDisable.status, 400);
+    assert.match(duplicateSiteDisable.json.error, /ya está deshabilitado/);
+    const missingSite = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.set_enabled", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "no_existe", enabled: true } },
+    });
+    assert.equal(missingSite.status, 400);
+    assert.match(missingSite.json.error, /no existe en sites-available/);
+    const siteEnableRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.set_enabled", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "default", enabled: true } },
+    });
+    assert.equal(siteEnableRequest.status, 201);
+    const siteEnabled = await approveSingleAndDrain(siteEnableRequest.json.operation.id);
+    assert.equal(siteEnabled.status, "succeeded");
+    assert.equal(JSON.parse(siteEnabled.result).observed, "enabled");
   } finally {
     server.close();
     await once(server, "close");
@@ -4022,4 +4137,64 @@ test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con coman
   await assert.rejects(() => connector.createLinuxUser(serverRecord, credentials, { userName: "operador_demo", shell: "/bin/bash; id", createHome: true }), /shell/);
   await assert.rejects(() => connector.getLinuxGroupState(serverRecord, credentials, "grupo;rm"), /grupo/);
   await assert.rejects(() => connector.getLinuxSshDirectiveState(serverRecord, credentials, "permitrootlogin; rm"), /directiva/);
+});
+
+test("SSH: servicios web validan configuración, recargan y gestionan sitios nginx", async () => {
+  const commands = [];
+  let siteEnabled = true;
+  let configOk = true;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("systemctl show -p LoadState --value ")) {
+      return command.includes(" --value nginx ") || command.endsWith(" --value nginx 2>/dev/null || true") ? "loaded\n" : "not-found\n";
+    }
+    if (command.startsWith("systemctl is-active nginx ")) return "active\n";
+    if (command.startsWith("nginx -v ")) return "nginx version: nginx/1.24.0\n";
+    if (command.startsWith("if sudo -n nginx -t ")) {
+      return configOk
+        ? "nginx: configuration file /etc/nginx/nginx.conf test is successful\n\n__INFRAOPS_TEST__=ok\n"
+        : "nginx: [emerg] invalid directive\n\n__INFRAOPS_TEST__=failed\n";
+    }
+    if (command === "sudo -n systemctl reload nginx" || command === "sudo -n systemctl restart nginx") return "";
+    if (command.startsWith("test -e /etc/nginx/sites-available/default ")) {
+      return siteEnabled ? "available\nenabled\n" : "available\n";
+    }
+    if (command === "sudo -n rm -f /etc/nginx/sites-enabled/default") { siteEnabled = false; return ""; }
+    if (command === "sudo -n ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default") { siteEnabled = true; return ""; }
+    if (command.startsWith("ls -1 /etc/nginx/sites-available ")) return "default\n";
+    if (command.startsWith("ls -1 /etc/nginx/sites-enabled ")) return siteEnabled ? "default\n" : "";
+    if (command.startsWith("ls -1 /etc/apache2/")) return "";
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const nginx = await connector.getLinuxWebServiceState(serverRecord, credentials, "nginx");
+  assert.deepEqual(nginx, {
+    service: "nginx", unit: "nginx", installed: true, active: true, version: "nginx version: nginx/1.24.0",
+    configTestOk: true, configTestMessage: "nginx: configuration file /etc/nginx/nginx.conf test is successful",
+  });
+  const apache = await connector.getLinuxWebServiceState(serverRecord, credentials, "apache2");
+  assert.equal(apache.installed, false);
+  const reloaded = await connector.applyLinuxWebServiceAction(serverRecord, credentials, "nginx", "reload");
+  assert.equal(reloaded.active, true);
+  configOk = false;
+  await assert.rejects(() => connector.applyLinuxWebServiceAction(serverRecord, credentials, "nginx", "reload"), /no es válida/);
+  configOk = true;
+  const siteState = await connector.getLinuxWebSiteState(serverRecord, credentials, "nginx", "default");
+  assert.equal(siteState.available, true);
+  assert.equal(siteState.enabled, true);
+  const disabled = await connector.setLinuxWebSiteEnabled(serverRecord, credentials, "nginx", "default", false);
+  assert.equal(disabled.enabled, false);
+  const enabled = await connector.setLinuxWebSiteEnabled(serverRecord, credentials, "nginx", "default", true);
+  assert.equal(enabled.enabled, true);
+  const inventory = await connector.getLinuxWebInventory(serverRecord, credentials);
+  assert.equal(inventory.supported, true);
+  assert.equal(inventory.services.find((item) => item.service === "nginx")?.installed, true);
+  assert.deepEqual(inventory.sites, [{ webServer: "nginx", siteName: "default", available: true, enabled: true }]);
+  assert.ok(commands.includes("sudo -n systemctl reload nginx"));
+  assert.ok(commands.includes("sudo -n rm -f /etc/nginx/sites-enabled/default"));
+  assert.ok(commands.includes("sudo -n ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default"));
+  await assert.rejects(() => connector.getLinuxWebServiceState(serverRecord, credentials, "lighttpd"), /allowlist/);
+  await assert.rejects(() => connector.getLinuxWebSiteState(serverRecord, credentials, "nginx", "../default"), /sitio/);
 });

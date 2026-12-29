@@ -333,6 +333,7 @@ export const connectorCapabilityIds = [
   "linux.firewall",
   "linux.package",
   "linux.access",
+  "linux.web",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -837,6 +838,7 @@ export interface ServerInventoryConnector {
   getWindowsDiskQuotasInventory(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsDiskQuotasInventory>;
   getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory>;
   getLinuxSshConfig(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSshConfigInventory>;
+  getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -961,6 +963,33 @@ export interface LinuxSshConfigInventory {
   supported: boolean;
   effective: Record<string, string>;
   hostKeyFingerprints: string[];
+}
+
+export type LinuxWebServiceName = "nginx" | "apache2" | "httpd" | "haproxy" | "caddy";
+export type LinuxWebSiteServer = "nginx" | "apache2";
+
+export interface LinuxWebServiceState {
+  service: LinuxWebServiceName;
+  unit: string;
+  installed: boolean;
+  active: boolean;
+  version: string | null;
+  configTestOk: boolean | null;
+  configTestMessage: string | null;
+}
+
+export interface LinuxWebSiteState {
+  webServer: LinuxWebSiteServer;
+  siteName: string;
+  available: boolean;
+  enabled: boolean;
+  service: LinuxWebServiceState;
+}
+
+export interface LinuxWebInventory {
+  supported: boolean;
+  services: LinuxWebServiceState[];
+  sites: Array<{ webServer: LinuxWebSiteServer; siteName: string; available: boolean; enabled: boolean }>;
 }
 
 export interface WindowsServiceState {
@@ -1295,6 +1324,13 @@ export interface LinuxAccessConnector {
   setLinuxSshDropIn(server: ServerRecord, credentials: ServerCredentials, directive: string, content: string | null): Promise<LinuxSshDirectiveState>;
 }
 
+export interface LinuxWebConnector {
+  getLinuxWebServiceState(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName): Promise<LinuxWebServiceState>;
+  applyLinuxWebServiceAction(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName, action: "reload" | "restart"): Promise<LinuxWebServiceState>;
+  getLinuxWebSiteState(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string): Promise<LinuxWebSiteState>;
+  setLinuxWebSiteEnabled(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string, enabled: boolean): Promise<LinuxWebSiteState>;
+}
+
 export interface ServerAdminConnector {
   listFiles(server: ServerRecord, credentials: ServerCredentials): Promise<RemoteFileSummary[]>;
   downloadFile(server: ServerRecord, credentials: ServerCredentials, fileName: string): Promise<Buffer>;
@@ -1328,6 +1364,7 @@ export interface ConnectorCapabilityMap {
   "linux.firewall": LinuxFirewallConnector;
   "linux.package": LinuxPackageConnector;
   "linux.access": LinuxAccessConnector;
+  "linux.web": LinuxWebConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

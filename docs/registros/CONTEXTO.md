@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: servicios web y proxies Linux (bloque 3E)
+
+### Objetivo
+
+Añadir operaciones controladas para servicios web/proxies Linux: detectar nginx/Apache/HAProxy/Caddy, validar configuración antes de recargar/reiniciar con rollback, y habilitar/deshabilitar sitios nginx/Apache existentes con validación y reversión; exponer inventario de servicios y sitios.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (cambios locales sobre `d972188`, pendientes de commit).
+- `backend/src/interfaces/server-connector.ts`: capability `linux.web`, tipos `LinuxWebServiceName`, `LinuxWebServiceState`, `LinuxWebSiteState`, `LinuxWebInventory`, interfaz `LinuxWebConnector`, método `getLinuxWebInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/ssh-connector.ts`: implementación de detección/estado/prueba de configuración/recarga/sitios nginx y Apache y del inventario web; `getLinuxWebInventory` en `SshConnector`.
+- `backend/src/connectors/winrm-connector.ts`: stub `getLinuxWebInventory` (`supported:false`).
+- `backend/src/operations/linux/web.ts` (nuevo): `linux.web.service.reload` y `linux.web.site.set_enabled`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 57 a 59 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: capability MCP `servers.linux_web_inventory` (`servers:inventory:read`).
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/connector-capabilities.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`: flujos HTTP, rollback de recarga, validaciones, sitios nginx y comandos/parseo SSH.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`, `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`: alcance y estado.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 163 pruebas totales, 158 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas (`operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`, `capabilities.test.mjs`): 37 aprobadas, 0 fallidas.
+- Pendiente desplegar en `.130` e instalar nginx en el servidor de laboratorio para validación en vivo (no hay servicios web instalados actualmente); `php-fpm`, bases de datos, edición de vhosts y certificados quedan para ampliación posterior.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: usuarios, grupos y acceso SSH Linux (bloque 3D)
 
 ### Objetivo

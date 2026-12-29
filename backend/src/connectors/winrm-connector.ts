@@ -61,6 +61,7 @@ import type {
   WindowsBiosDetails,
   WindowsCertificateConnector,
   LinuxSshConfigInventory,
+  LinuxWebInventory,
   WindowsCertificateInfo,
   WindowsCertificatesInventory,
   WindowsCertificateState,
@@ -1179,6 +1180,10 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async getLinuxSshConfig(): Promise<LinuxSshConfigInventory> {
     return { supported: false, effective: {}, hostKeyFingerprints: [] };
+  }
+
+  async getLinuxWebInventory(): Promise<LinuxWebInventory> {
+    return { supported: false, services: [], sites: [] };
   }
 
   async getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory> {

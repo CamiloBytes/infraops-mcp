@@ -28,6 +28,12 @@ import type {
   LinuxSshConfigInventory,
   LinuxSshDirectiveState,
   LinuxUserState,
+  LinuxWebConnector,
+  LinuxWebInventory,
+  LinuxWebServiceName,
+  LinuxWebServiceState,
+  LinuxWebSiteServer,
+  LinuxWebSiteState,
   ListeningPort,
   LinuxSysctlConnector,
   LinuxSystemdConnector,
@@ -383,8 +389,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web"];
 
   constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
 
@@ -892,6 +898,145 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     );
     const hostKeyFingerprints = hostKeyRaw.split(/\r?\n/).map((item) => item.trim().slice(0, 300)).filter(Boolean).slice(0, 20);
     return { supported: true, effective, hostKeyFingerprints };
+  }
+
+  private validateLinuxWebService(service: string): LinuxWebServiceName {
+    if (service !== "nginx" && service !== "apache2" && service !== "httpd" && service !== "haproxy" && service !== "caddy") {
+      throw new Error("El servicio web no está en la allowlist");
+    }
+    return service;
+  }
+
+  private linuxWebTestCommand(service: LinuxWebServiceName): string {
+    if (service === "nginx") return "sudo -n nginx -t 2>&1";
+    if (service === "apache2") return "sudo -n apache2ctl configtest 2>&1";
+    if (service === "httpd") return "sudo -n httpd -t 2>&1";
+    if (service === "haproxy") return "sudo -n haproxy -c -f /etc/haproxy/haproxy.cfg 2>&1";
+    return "sudo -n caddy validate --config /etc/caddy/Caddyfile 2>&1";
+  }
+
+  private linuxWebVersionCommand(service: LinuxWebServiceName): string {
+    if (service === "nginx") return "nginx -v 2>&1 | head -n 1";
+    if (service === "apache2") return "apache2 -v 2>/dev/null | head -n 1";
+    if (service === "httpd") return "httpd -v 2>&1 | head -n 1";
+    if (service === "haproxy") return "haproxy -v 2>&1 | head -n 1";
+    return "caddy version 2>&1 | head -n 1";
+  }
+
+  async getLinuxWebServiceState(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName): Promise<LinuxWebServiceState> {
+    const safeService = this.validateLinuxWebService(service);
+    const loadRaw = await this.execute(server, credentials, `systemctl show -p LoadState --value ${safeService} 2>/dev/null || true`);
+    const installed = loadRaw.trim() === "loaded";
+    if (!installed) {
+      return { service: safeService, unit: safeService, installed: false, active: false, version: null, configTestOk: null, configTestMessage: null };
+    }
+    const active = (await this.execute(server, credentials, `systemctl is-active ${safeService} 2>/dev/null || true`)).trim() === "active";
+    const versionRaw = await this.execute(server, credentials, this.linuxWebVersionCommand(safeService));
+    const version = versionRaw.trim().split(/\r?\n/)[0]?.slice(0, 200) || null;
+    let configTestOk: boolean | null = null;
+    let configTestMessage: string | null = null;
+    try {
+      const testCommand = this.linuxWebTestCommand(safeService);
+      const raw = await this.execute(
+        server,
+        credentials,
+        `if ${testCommand}; then printf '\\n__INFRAOPS_TEST__=ok\\n'; else printf '\\n__INFRAOPS_TEST__=failed\\n'; fi`,
+      );
+      const match = /__INFRAOPS_TEST__=(ok|failed)/.exec(raw);
+      if (match) {
+        configTestOk = match[1] === "ok";
+        const message = raw.replace(/\n?__INFRAOPS_TEST__=(?:ok|failed)\s*$/, "").trim();
+        configTestMessage = message ? message.slice(0, 500) : null;
+      }
+    } catch (error) {
+      configTestOk = false;
+      configTestMessage = error instanceof Error ? error.message.slice(0, 500) : "Error al validar la configuración";
+    }
+    return { service: safeService, unit: safeService, installed, active, version, configTestOk, configTestMessage };
+  }
+
+  async applyLinuxWebServiceAction(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName, action: "reload" | "restart"): Promise<LinuxWebServiceState> {
+    const safeService = this.validateLinuxWebService(service);
+    if (action !== "reload" && action !== "restart") throw new Error("La acción del servicio web no es válida");
+    const state = await this.getLinuxWebServiceState(server, credentials, safeService);
+    if (!state.installed) throw new Error(`El servicio web ${safeService} no está instalado`);
+    if (state.configTestOk !== true) throw new Error(`La configuración de ${safeService} no es válida: ${state.configTestMessage ?? "sin detalle"}`);
+    await this.execute(server, credentials, `sudo -n systemctl ${action} ${safeService}`);
+    return this.getLinuxWebServiceState(server, credentials, safeService);
+  }
+
+  private validateLinuxWebSiteServer(webServer: string): LinuxWebSiteServer {
+    if (webServer !== "nginx" && webServer !== "apache2") throw new Error("El servidor de sitios debe ser nginx o apache2");
+    return webServer;
+  }
+
+  private validateLinuxWebSiteName(siteName: string): string {
+    if (typeof siteName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(siteName) || siteName.includes("..")) {
+      throw new Error("El nombre del sitio no es válido");
+    }
+    return siteName;
+  }
+
+  private linuxWebSitePaths(webServer: LinuxWebSiteServer, siteName: string): { available: string; enabled: string } {
+    if (webServer === "nginx") {
+      return { available: `/etc/nginx/sites-available/${siteName}`, enabled: `/etc/nginx/sites-enabled/${siteName}` };
+    }
+    return { available: `/etc/apache2/sites-available/${siteName}.conf`, enabled: `/etc/apache2/sites-enabled/${siteName}.conf` };
+  }
+
+  async getLinuxWebSiteState(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string): Promise<LinuxWebSiteState> {
+    const safeServer = this.validateLinuxWebSiteServer(webServer);
+    const safeName = this.validateLinuxWebSiteName(siteName);
+    const paths = this.linuxWebSitePaths(safeServer, safeName);
+    const raw = await this.execute(server, credentials, `test -e ${paths.available} && printf 'available\\n' || true; test -e ${paths.enabled} && printf 'enabled\\n' || true`);
+    const lines = raw.split(/\r?\n/).map((item) => item.trim());
+    const service = await this.getLinuxWebServiceState(server, credentials, safeServer);
+    return { webServer: safeServer, siteName: safeName, available: lines.includes("available"), enabled: lines.includes("enabled"), service };
+  }
+
+  async setLinuxWebSiteEnabled(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string, enabled: boolean): Promise<LinuxWebSiteState> {
+    const safeServer = this.validateLinuxWebSiteServer(webServer);
+    const safeName = this.validateLinuxWebSiteName(siteName);
+    if (typeof enabled !== "boolean") throw new Error("El estado del sitio no es válido");
+    const current = await this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+    if (!current.available) throw new Error("El sitio no existe en sites-available");
+    if (!current.service.installed) throw new Error(`El servicio web ${safeServer} no está instalado`);
+    if (!current.service.active && enabled) throw new Error(`El servicio web ${safeServer} no está activo`);
+    const paths = this.linuxWebSitePaths(safeServer, safeName);
+    if (safeServer === "nginx") {
+      if (enabled) await this.execute(server, credentials, `sudo -n ln -s ${paths.available} ${paths.enabled}`);
+      else await this.execute(server, credentials, `sudo -n rm -f ${paths.enabled}`);
+    } else {
+      await this.execute(server, credentials, `sudo -n ${enabled ? "a2ensite" : "a2dissite"} ${safeName}`);
+    }
+    const changed = await this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+    if (changed.service.configTestOk !== true) {
+      throw new Error(`La configuración de ${safeServer} no es válida: ${changed.service.configTestMessage ?? "sin detalle"}`);
+    }
+    await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+    return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+  }
+
+  async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {
+    const services: LinuxWebServiceState[] = [];
+    for (const service of ["nginx", "apache2", "httpd", "haproxy", "caddy"] as const) {
+      services.push(await this.getLinuxWebServiceState(server, credentials, service));
+    }
+    const parseNames = (raw: string, stripConf: boolean) => new Set(raw.split(/\r?\n/).map((item) => item.trim())
+      .map((item) => stripConf && item.endsWith(".conf") ? item.slice(0, -5) : item)
+      .filter((item) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(item) && !item.includes("..")));
+    const nginxAvailable = parseNames(await this.execute(server, credentials, "ls -1 /etc/nginx/sites-available 2>/dev/null | head -n 200 || true"), false);
+    const nginxEnabled = parseNames(await this.execute(server, credentials, "ls -1 /etc/nginx/sites-enabled 2>/dev/null | head -n 200 || true"), false);
+    const apacheAvailable = parseNames(await this.execute(server, credentials, "ls -1 /etc/apache2/sites-available 2>/dev/null | head -n 200 || true"), true);
+    const apacheEnabled = parseNames(await this.execute(server, credentials, "ls -1 /etc/apache2/sites-enabled 2>/dev/null | head -n 200 || true"), true);
+    const sites: LinuxWebInventory["sites"] = [];
+    for (const siteName of new Set([...nginxAvailable, ...nginxEnabled])) {
+      sites.push({ webServer: "nginx", siteName, available: nginxAvailable.has(siteName), enabled: nginxEnabled.has(siteName) });
+    }
+    for (const siteName of new Set([...apacheAvailable, ...apacheEnabled])) {
+      sites.push({ webServer: "apache2", siteName, available: apacheAvailable.has(siteName), enabled: apacheEnabled.has(siteName) });
+    }
+    return { supported: true, services, sites: sites.slice(0, 400) };
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {

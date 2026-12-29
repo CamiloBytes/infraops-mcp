@@ -513,6 +513,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxSshConfig(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_web_inventory",
+    description: "Consulta servicios web y proxies en Linux (nginx, Apache, HAProxy, Caddy): instalación, estado, versión, validación de configuración y sitios nginx/Apache habilitados.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de servicios web",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxWebInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.list_firewall_rules",
     description: "Lista reglas activas del firewall del servidor (ufw/firewalld/nft/iptables en Linux; Windows Firewall en Windows).",
     permission: "servers:inventory:read",

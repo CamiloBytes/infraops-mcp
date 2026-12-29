@@ -14,6 +14,7 @@ import {
   type FolderUsage,
   type IisInventory,
   type LinuxSshConfigInventory,
+  type LinuxWebInventory,
   type ListeningPort,
   type LogLevel,
   type LogSearchQuery,
@@ -658,6 +659,10 @@ export class InfrastructureService {
 
   async linuxSshConfig(user: User, serverId: string): Promise<LinuxSshConfigInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.ssh_config", {}, (connector, server, credentials) => connector.getLinuxSshConfig(server, credentials));
+  }
+
+  async linuxWebInventory(user: User, serverId: string): Promise<LinuxWebInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.web_inventory", {}, (connector, server, credentials) => connector.getLinuxWebInventory(server, credentials));
   }
 
   async listFirewallRules(user: User, serverId: string, input: { limit?: number } = {}): Promise<FirewallRuleInfo[]> {
