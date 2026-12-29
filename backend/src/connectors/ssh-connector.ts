@@ -621,8 +621,8 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
         server,
         credentials,
         installed
-          ? `sudo -n apt-get -y -o Dpkg::Use-Pty=0 install ${shellQuote(name)}`
-          : `sudo -n apt-get -y -o Dpkg::Use-Pty=0 remove ${shellQuote(name)}`,
+          ? `sudo -n apt-get -y install ${shellQuote(name)}`
+          : `sudo -n apt-get -y remove ${shellQuote(name)}`,
       );
     } else if (current.manager === "zypper") {
       await this.execute(
@@ -697,7 +697,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       const current = await this.readLinuxSecurityUpdates(server, credentials, manager);
       const names = current.updates.map((update) => update.name).filter(isValidLinuxPackageName);
       if (names.length > 0) {
-        await this.execute(server, credentials, `sudo -n apt-get -y -o Dpkg::Use-Pty=0 --only-upgrade install ${names.map((name) => shellQuote(name)).join(" ")}`);
+        await this.execute(server, credentials, `sudo -n apt-get -y --only-upgrade install ${names.map((name) => shellQuote(name)).join(" ")}`);
       }
     } else if (manager === "zypper") {
       await this.execute(server, credentials, "sudo -n zypper --non-interactive patch --category security");

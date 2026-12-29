@@ -3623,14 +3623,14 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
     commands.push(command);
     if (command.startsWith("if command -v apt-get")) return `${manager}\n`;
     if (command.startsWith("dpkg-query -W")) return installed ? "install ok installed|1.2.3-1\n" : "";
-    if (command === "sudo -n apt-get -y -o Dpkg::Use-Pty=0 install 'tree'") { installed = true; return ""; }
-    if (command === "sudo -n apt-get -y -o Dpkg::Use-Pty=0 remove 'tree'") { installed = false; return ""; }
+    if (command === "sudo -n apt-get -y install 'tree'") { installed = true; return ""; }
+    if (command === "sudo -n apt-get -y remove 'tree'") { installed = false; return ""; }
     if (command.includes("apt-get -s upgrade")) {
       return securityUpdates
         ? "Inst openssl [3.0.0-1] (3.0.1-1 Ubuntu:24.04/noble-security [amd64])\nInst curl [8.0-1] (8.1-1 Ubuntu:24.04/noble-updates [amd64])\n"
         : "";
     }
-    if (command.startsWith("sudo -n apt-get -y -o Dpkg::Use-Pty=0 --only-upgrade install")) { securityUpdates = false; return ""; }
+    if (command.startsWith("sudo -n apt-get -y --only-upgrade install")) { securityUpdates = false; return ""; }
     if (command.startsWith("find '/var/cache/apt/archives'")) return cachePopulated ? "populated\n" : "empty\n";
     if (command === "sudo -n apt-get -y clean") { cachePopulated = false; return ""; }
     if (command.includes("apt list --upgradable")) return "tree|1.0|1.1|noble-updates\n";
@@ -3646,8 +3646,8 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
   assert.equal(installedState.version, "1.2.3-1");
   const removedState = await connector.setLinuxPackageState(serverRecord, credentials, "tree", false);
   assert.equal(removedState.installed, false);
-  assert.ok(commands.includes("sudo -n apt-get -y -o Dpkg::Use-Pty=0 install 'tree'"));
-  assert.ok(commands.includes("sudo -n apt-get -y -o Dpkg::Use-Pty=0 remove 'tree'"));
+  assert.ok(commands.includes("sudo -n apt-get -y install 'tree'"));
+  assert.ok(commands.includes("sudo -n apt-get -y remove 'tree'"));
 
   const securityState = await connector.getLinuxSecurityUpdates(serverRecord, credentials);
   assert.deepEqual(securityState, {
