@@ -1,5 +1,27 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Corrección de arranque con Neon pooled y timeout SSH de paquetes
+
+### Objetivo
+
+Eliminar el fallo recurrente `P1002` al adquirir el advisory lock de Prisma contra PostgreSQL externo de Neon usando el endpoint pooled, y permitir operaciones de paquetes que tardan más de 15 s por SSH.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/runtime/embedded-postgres.ts`: `migrationDatabaseUrl` usa `DIRECT_DATABASE_URL`/`DIRECT_URL` o elimina `-pooler` del host Neon y el parámetro `pgbouncer` solo para migraciones; `runMigrations` es async, detecta `P1002`/advisory lock, termina sesiones que retienen el lock `72707369` con `pg` (`pg_terminate_backend`) y reintenta una vez.
+- `backend/src/index.ts`: `await runMigrations(databaseUrl)`.
+- `backend/src/connectors/ssh-connector.ts`: `runSsh` acepta `{ timeoutMs }`; operaciones de paquetes usan 240 s (instalar/desinstalar), 840 s (actualizaciones de seguridad) y 100 s (limpiar caché).
+- `backend/test/migration-url.test.mjs` (nuevo): prueba del cambio de host pooled a directo en Neon y override directo.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `node --test backend/test/migration-url.test.mjs`: 1 aprobada.
+- Pendiente desplegar en `.130` y confirmar arranque contra Neon con endpoint directo; el lock huérfano actual se limpiará automáticamente si `pg_terminate_backend` tiene permiso sobre la sesión pooled.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: receta MCP de despliegue web (servicios web)
 
 ### Objetivo

@@ -34,7 +34,7 @@ async function startNormalMode(): Promise<void> {
     process.env.DATABASE_URL = databaseUrl;
 
     // Aplica migraciones automáticamente en ambos modos (embebido y externo).
-    runMigrations(databaseUrl);
+    await runMigrations(databaseUrl);
 
     if (runtimeConfig.admin) {
       await createInitialAdmin({

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
+import { Client } from "pg";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runtimeDirectory } from "./runtime-dir.js";
@@ -107,17 +108,72 @@ async function findAvailablePort(): Promise<number> {
   });
 }
 
-/** Ejecuta `prisma migrate deploy` contra la base de datos indicada. */
-export function runMigrations(databaseUrl: string): void {
+/**
+ * Las migraciones necesitan conexión directa: los poolers tipo PgBouncer/Neon
+ * mantienen sesiones abiertas y pueden retener el advisory lock de Prisma.
+ */
+export function migrationDatabaseUrl(databaseUrl: string, explicitDirectUrl?: string): string {
+  const explicit = explicitDirectUrl?.trim() || process.env.DIRECT_DATABASE_URL?.trim() || process.env.DIRECT_URL?.trim();
+  if (explicit) return explicit;
+  try {
+    const url = new URL(databaseUrl);
+    if (url.hostname.endsWith(".neon.tech") && url.hostname.includes("-pooler.")) {
+      url.hostname = url.hostname.replace("-pooler.", ".");
+      url.searchParams.delete("pgbouncer");
+    }
+    return url.toString();
+  } catch {
+    return databaseUrl;
+  }
+}
+
+async function clearStaleMigrationLock(databaseUrl: string): Promise<boolean> {
+  const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 8_000 });
+  try {
+    await client.connect();
+    const locked = await client.query<{ pid: number }>(
+      "SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND l.objid = 72707369 AND a.pid <> pg_backend_pid()",
+    );
+    let terminated = false;
+    for (const row of locked.rows) {
+      try {
+        const result = await client.query<{ terminated: boolean }>("SELECT pg_terminate_backend($1) AS terminated", [row.pid]);
+        if (result.rows[0]?.terminated) terminated = true;
+      } catch {
+        // Sin permisos para terminar la sesión: se reintenta la migración igualmente.
+      }
+    }
+    return terminated;
+  } catch {
+    return false;
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/** Ejecuta `prisma migrate deploy` contra la base de datos indicada (con endpoint directo y limpieza de locks huérfanos). */
+export async function runMigrations(databaseUrl: string): Promise<void> {
   const require = createRequire(import.meta.url);
   const prismaCli = join(require.resolve("prisma/package.json"), "..", "build", "index.js");
-  const result = spawnSync(process.execPath, [prismaCli, "migrate", "deploy"], {
+  const targetUrl = migrationDatabaseUrl(databaseUrl);
+  const attempt = () => spawnSync(process.execPath, [prismaCli, "migrate", "deploy"], {
     cwd: join(import.meta.dirname, "..", ".."),
-    env: { ...process.env, DATABASE_URL: databaseUrl, CI: "true", CHECKPOINT_DISABLE: "1" },
+    env: { ...process.env, DATABASE_URL: targetUrl, CI: "true", CHECKPOINT_DISABLE: "1" },
     encoding: "utf8",
     windowsHide: true,
     timeout: 120_000,
   });
+  let result = attempt();
+  if (result.status !== 0) {
+    const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
+    if (/P1002|advisory lock|pg_advisory_lock/i.test(output)) {
+      const cleared = await clearStaleMigrationLock(targetUrl);
+      if (cleared) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        result = attempt();
+      }
+    }
+  }
   if (result.status !== 0) {
     throw new Error(`prisma migrate deploy falló: ${result.stderr ?? result.stdout}`);
   }
