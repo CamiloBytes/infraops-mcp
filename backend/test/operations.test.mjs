@@ -4159,8 +4159,8 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
     if (command.startsWith("test -e /etc/nginx/sites-available/default ")) {
       return siteEnabled ? "available\nenabled\n" : "available\n";
     }
-    if (command === "sudo -n rm -f /etc/nginx/sites-enabled/default") { siteEnabled = false; return ""; }
-    if (command === "sudo -n ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default") { siteEnabled = true; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-nginx-site disable default") { siteEnabled = false; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-nginx-site enable default") { siteEnabled = true; return ""; }
     if (command.startsWith("ls -1 /etc/nginx/sites-available ")) return "default\n";
     if (command.startsWith("ls -1 /etc/nginx/sites-enabled ")) return siteEnabled ? "default\n" : "";
     if (command.startsWith("ls -1 /etc/apache2/")) return "";
@@ -4193,8 +4193,8 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
   assert.equal(inventory.services.find((item) => item.service === "nginx")?.installed, true);
   assert.deepEqual(inventory.sites, [{ webServer: "nginx", siteName: "default", available: true, enabled: true }]);
   assert.ok(commands.includes("sudo -n systemctl reload nginx"));
-  assert.ok(commands.includes("sudo -n rm -f /etc/nginx/sites-enabled/default"));
-  assert.ok(commands.includes("sudo -n ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-nginx-site disable default"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-nginx-site enable default"));
   await assert.rejects(() => connector.getLinuxWebServiceState(serverRecord, credentials, "lighttpd"), /allowlist/);
   await assert.rejects(() => connector.getLinuxWebSiteState(serverRecord, credentials, "nginx", "../default"), /sitio/);
 });

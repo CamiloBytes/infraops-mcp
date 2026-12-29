@@ -1002,10 +1002,8 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!current.available) throw new Error("El sitio no existe en sites-available");
     if (!current.service.installed) throw new Error(`El servicio web ${safeServer} no está instalado`);
     if (!current.service.active && enabled) throw new Error(`El servicio web ${safeServer} no está activo`);
-    const paths = this.linuxWebSitePaths(safeServer, safeName);
     if (safeServer === "nginx") {
-      if (enabled) await this.execute(server, credentials, `sudo -n ln -s ${paths.available} ${paths.enabled}`);
-      else await this.execute(server, credentials, `sudo -n rm -f ${paths.enabled}`);
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-nginx-site ${enabled ? "enable" : "disable"} ${safeName}`);
     } else {
       await this.execute(server, credentials, `sudo -n ${enabled ? "a2ensite" : "a2dissite"} ${safeName}`);
     }
