@@ -24,7 +24,7 @@ Sustituir el paso manual de creación de vhosts de la receta de despliegue web p
 - `pnpm lint`: correcto.
 - `pnpm test` con `OPENSSL_BIN` configurado: 170 pruebas totales, 165 aprobadas, 0 fallidas y 5 omitidas.
 - Pruebas dirigidas (`operations.test.mjs`, `web-deploy-plan.test.mjs`, `operations-lifecycle.test.mjs`): 35 aprobadas, 0 fallidas.
-- Pendiente desplegar en `.130`, instalar `/usr/local/sbin/infraops-web-site` y validar en vivo crear/eliminar un vhost nginx de prueba en puerto 8081; Apache/Caddy/HAProxy quedan cubiertos por unitarias (el host `.130` tiene nginx ocupando el puerto 80).
+- Validado en vivo en `.130` con nginx 1.28.3 y helper `/usr/local/sbin/infraops-web-site`: `linux.web.site.create` (`infraops-demo`, puerto 8081, root `/var/www/html`, ticket `TEST-WEB-006`) → `succeeded`, `verified=true`, archivo generado con plantilla, `nginx -t` OK y puerto 8081 accesible por sondeo local; `linux.web.site.delete` (`TEST-WEB-007`) → crítica con 2/2 aprobaciones, `succeeded`, `verified=true`, sitio eliminado, puerto 8081 cerrado y `default` en 80 intacto. Apache/Caddy/HAProxy quedan cubiertos por unitarias y pendientes de host sin conflicto de puerto 80.
 
 ## Avance — 2026-12-29 — Corrección de arranque con Neon pooled y timeout SSH de paquetes
 
