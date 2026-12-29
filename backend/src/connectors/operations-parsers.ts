@@ -558,3 +558,44 @@ function splitEndpoint(value: string): { address: string; port: number | null } 
   const port = /^\d+$/.test(portText) ? Number(portText) : null;
   return { address: address || "*", port };
 }
+
+export interface LinuxFirewallPortSnapshot {
+  active: boolean;
+  present: boolean;
+}
+
+/** Interpreta `ufw status` buscando el estado activo y una regla ALLOW para el puerto/protocolo. */
+export function parseUfwPortRuleState(raw: string, rule: { port: number; protocol: "tcp" | "udp" }): LinuxFirewallPortSnapshot {
+  const lines = raw.split(/\r?\n/);
+  const active = lines.some((line) => /^Status:\s*active\b/i.test(line.trim()));
+  const expected = `${rule.port}/${rule.protocol}`;
+  const portOnly = String(rule.port);
+  let present = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("--")) continue;
+    const match = /^(.*?)\s+ALLOW(?:\s+IN)?\s+/i.exec(trimmed);
+    if (!match) continue;
+    const target = (match[1] ?? "").replace(/\(v6\)/i, "").trim().split(/\s+/)[0] ?? "";
+    if (target === expected || target === portOnly) {
+      present = true;
+      break;
+    }
+  }
+  return { active, present };
+}
+
+/** Interpreta la salida `STATE=...`/`PERMANENT=...` de `firewall-cmd`. */
+export function parseFirewalldPortRuleState(raw: string): LinuxFirewallPortSnapshot {
+  let active = false;
+  let present = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const separator = line.indexOf("=");
+    if (separator < 0) continue;
+    const key = line.slice(0, separator).trim();
+    const value = line.slice(separator + 1).trim().toLowerCase();
+    if (key === "STATE") active = value === "running";
+    if (key === "PERMANENT") present = value === "yes";
+  }
+  return { active, present };
+}

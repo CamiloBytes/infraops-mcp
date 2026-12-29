@@ -14,6 +14,10 @@ import type {
   FilePermissionInfo,
   FirewallRuleInfo,
   FolderUsage,
+  LinuxFirewallBackend,
+  LinuxFirewallConnector,
+  LinuxFirewallPortRule,
+  LinuxFirewallPortState,
   ListeningPort,
   LinuxSysctlConnector,
   LinuxSystemdConnector,
@@ -83,6 +87,7 @@ import {
   parseFolderUsage,
   parseLogSearch,
   matchesFilePattern,
+  parseFirewalldPortRuleState,
   parseLogSources,
   parsePackages,
   parsePendingUpdates,
@@ -91,6 +96,7 @@ import {
   parseScheduledTasks,
   parseShares,
   parseTimeSync,
+  parseUfwPortRuleState,
   shellQuote,
   validateSearchPattern,
 } from "./operations-parsers.js";
@@ -365,8 +371,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall"];
 
   constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
 
@@ -509,6 +515,60 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!["start", "stop", "restart", "reload"].includes(action)) throw new Error("Acción systemd no válida");
     await this.execute(server, credentials, `sudo -n systemctl ${action} ${shellQuote(unitName)}`);
     return this.getSystemdUnitActiveState(server, credentials, unitName);
+  }
+
+  private validateLinuxFirewallPortRule(rule: LinuxFirewallPortRule): LinuxFirewallPortRule {
+    if (!rule || typeof rule !== "object") throw new Error("La regla de firewall no es válida");
+    if (!Number.isInteger(rule.port) || rule.port < 1 || rule.port > 65535) {
+      throw new Error("El puerto de firewall debe ser un entero entre 1 y 65535");
+    }
+    if (rule.protocol !== "tcp" && rule.protocol !== "udp") {
+      throw new Error("El protocolo de firewall debe ser tcp o udp");
+    }
+    return { port: rule.port, protocol: rule.protocol };
+  }
+
+  private async detectLinuxFirewallBackend(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxFirewallBackend | null> {
+    const raw = await this.execute(
+      server,
+      credentials,
+      "if command -v ufw >/dev/null 2>&1 && sudo -n ufw status 2>/dev/null | grep -qi '^Status: active'; then printf 'ufw\\n'; elif command -v firewall-cmd >/dev/null 2>&1 && sudo -n firewall-cmd --state 2>/dev/null | grep -qi '^running$'; then printf 'firewalld\\n'; elif command -v ufw >/dev/null 2>&1; then printf 'ufw\\n'; elif command -v firewall-cmd >/dev/null 2>&1; then printf 'firewalld\\n'; fi",
+    );
+    const backend = raw.trim().split(/\r?\n/).pop()?.trim();
+    return backend === "ufw" || backend === "firewalld" ? backend : null;
+  }
+
+  async getLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule): Promise<LinuxFirewallPortState> {
+    const safeRule = this.validateLinuxFirewallPortRule(rule);
+    const token = `${safeRule.port}/${safeRule.protocol}`;
+    const backend = await this.detectLinuxFirewallBackend(server, credentials);
+    if (!backend) throw new Error("El servidor Linux no tiene ufw ni firewalld instalados");
+    if (backend === "ufw") {
+      const raw = await this.execute(server, credentials, "LC_ALL=C sudo -n ufw status 2>/dev/null || true");
+      return { ...safeRule, backend, ...parseUfwPortRuleState(raw, safeRule) };
+    }
+    const raw = await this.execute(
+      server,
+      credentials,
+      `printf 'STATE=%s\\nPERMANENT=%s\\n' "$(sudo -n firewall-cmd --state 2>/dev/null || true)" "$(sudo -n firewall-cmd --permanent --query-port=${token} 2>/dev/null || true)"`,
+    );
+    return { ...safeRule, backend, ...parseFirewalldPortRuleState(raw) };
+  }
+
+  async setLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule, present: boolean): Promise<LinuxFirewallPortState> {
+    const safeRule = this.validateLinuxFirewallPortRule(rule);
+    if (typeof present !== "boolean") throw new Error("El estado solicitado de firewall no es válido");
+    const token = `${safeRule.port}/${safeRule.protocol}`;
+    const backend = await this.detectLinuxFirewallBackend(server, credentials);
+    if (!backend) throw new Error("El servidor Linux no tiene ufw ni firewalld instalados");
+    if (backend === "ufw") {
+      await this.execute(server, credentials, present ? `sudo -n ufw allow ${token}` : `sudo -n ufw delete allow ${token}`);
+    } else if (present) {
+      await this.execute(server, credentials, `sudo -n firewall-cmd --permanent --add-port=${token} && sudo -n firewall-cmd --reload`);
+    } else {
+      await this.execute(server, credentials, `sudo -n firewall-cmd --permanent --remove-port=${token} && sudo -n firewall-cmd --reload`);
+    }
+    return this.getLinuxFirewallPortState(server, credentials, safeRule);
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {

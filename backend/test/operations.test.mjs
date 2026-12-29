@@ -162,6 +162,10 @@ function makeConnector() {
   let sysctlValue = "60";
   let systemdState = "enabled";
   let systemdActive = true;
+  let linuxFirewallBackend = "ufw";
+  let linuxFirewallActive = true;
+  let linuxFirewallRulePresent = false;
+  let failNextLinuxFirewallSet = false;
   let windowsServiceStatus = "running";
   let windowsServiceStartMode = "automatic";
   let failNextFirewallDelete = false;
@@ -214,7 +218,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -231,6 +235,12 @@ function makeConnector() {
     failNextFirewallSet(value) { failNextFirewallSet = value; },
     failNextSystemdSet(value) { failNextSystemdSet = value; },
     failNextSystemdActiveSet(value) { failNextSystemdActiveSet = value; },
+    setLinuxFirewallState(value) {
+      if (value.backend !== undefined) linuxFirewallBackend = value.backend;
+      if (value.active !== undefined) linuxFirewallActive = value.active;
+      if (value.present !== undefined) linuxFirewallRulePresent = value.present;
+    },
+    failNextLinuxFirewallSet(value) { failNextLinuxFirewallSet = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
@@ -724,6 +734,19 @@ function makeConnector() {
       if (action === "start") systemdActive = true;
       return { unitName, state: systemdActive ? "active" : "inactive", active: systemdActive };
     },
+    async getLinuxFirewallPortState(_server, _credentials, rule) {
+      calls.push(["getLinuxFirewallPortState", rule.port, rule.protocol]);
+      return { ...rule, backend: linuxFirewallBackend, active: linuxFirewallActive, present: linuxFirewallRulePresent };
+    },
+    async setLinuxFirewallPortState(_server, _credentials, rule, present) {
+      calls.push(["setLinuxFirewallPortState", rule.port, rule.protocol, present]);
+      if (failNextLinuxFirewallSet) {
+        failNextLinuxFirewallSet = false;
+        throw new Error("fallo de firewall Linux de prueba");
+      }
+      linuxFirewallRulePresent = present;
+      return { ...rule, backend: linuxFirewallBackend, active: linuxFirewallActive, present };
+    },
   };
 }
 
@@ -778,6 +801,13 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     }
     return first;
   }
+  async function approveSingleAndDrain(id) {
+    await app.locals.infrastructure.approveOperation(admin2, id);
+    for (let processed = 0; processed < 100; processed += 1) {
+      if (!(await app.locals.infrastructure.processNextQueuedOperation("test-worker"))) break;
+    }
+    return app.locals.infrastructure.getOperation(admin2, id);
+  }
   async function login(email) {
     const result = await request("/api/auth/local", { method: "POST", body: { email, password } });
     assert.equal(result.status, 200);
@@ -796,7 +826,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 42);
+    assert.equal(catalog.json.operations.length, 44);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -821,6 +851,8 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sysctl.set" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_enabled" && entry.connector === "ssh"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.firewall.port.allow" && entry.connector === "ssh" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.firewall.port.remove" && entry.os === "linux" && entry.requiredApprovals === 1));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -2352,6 +2384,83 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedRestart.json.operation.status, "failed");
     assert.equal(JSON.parse(failedRestart.json.operation.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "setSystemdUnitActive" && call[1] === "nginx.service" && call[2] === "start"));
+
+    const invalidFirewallPort = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.allow", serverId: linuxServer.id, params: { port: 70000, protocol: "tcp" } },
+    });
+    assert.equal(invalidFirewallPort.status, 400);
+    const invalidFirewallProtocol = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.allow", serverId: linuxServer.id, params: { port: 8080, protocol: "icmp" } },
+    });
+    assert.equal(invalidFirewallProtocol.status, 400);
+
+    connector.setLinuxFirewallState({ backend: "ufw", active: true, present: false });
+    const firewallAllowRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.allow", serverId: linuxServer.id, params: { port: 8080, protocol: "tcp" } },
+    });
+    assert.equal(firewallAllowRequest.status, 201);
+    const firewallAllowPlan = JSON.parse(firewallAllowRequest.json.operation.planJson);
+    assert.equal(firewallAllowPlan.before, "absent");
+    assert.equal(firewallAllowPlan.requested, "present");
+    assert.equal(firewallAllowPlan.target, "firewall:tcp:8080");
+    const firewallAllowApproved = await approveSingleAndDrain(firewallAllowRequest.json.operation.id);
+    assert.equal(firewallAllowApproved.status, "succeeded");
+    const firewallAllowResult = JSON.parse(firewallAllowApproved.result);
+    assert.equal(firewallAllowResult.status, "succeeded");
+    assert.equal(firewallAllowResult.changes.before, "absent");
+    assert.equal(firewallAllowResult.changes.requested, "present");
+    assert.equal(firewallAllowResult.changes.observed, "present");
+    assert.equal(firewallAllowResult.verified, true);
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxFirewallPortState" && call[1] === 8080 && call[2] === "tcp" && call[3] === true));
+
+    const duplicateFirewallAllow = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.allow", serverId: linuxServer.id, params: { port: 8080, protocol: "tcp" } },
+    });
+    assert.equal(duplicateFirewallAllow.status, 400);
+
+    const firewallRemoveRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.remove", serverId: linuxServer.id, params: { port: 8080, protocol: "tcp" } },
+    });
+    assert.equal(firewallRemoveRequest.status, 201);
+    const firewallRemovePlan = JSON.parse(firewallRemoveRequest.json.operation.planJson);
+    assert.equal(firewallRemovePlan.before, "present");
+    assert.equal(firewallRemovePlan.requested, "absent");
+    const firewallRemoveApproved = await approveSingleAndDrain(firewallRemoveRequest.json.operation.id);
+    assert.equal(firewallRemoveApproved.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxFirewallPortState" && call[1] === 8080 && call[2] === "tcp" && call[3] === false));
+
+    connector.setLinuxFirewallState({ present: true });
+    const sshFirewallRemove = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.remove", serverId: linuxServer.id, params: { port: 22, protocol: "tcp" } },
+    });
+    assert.equal(sshFirewallRemove.status, 400);
+    assert.match(sshFirewallRemove.json.error, /SSH/);
+
+    connector.setLinuxFirewallState({ active: false, present: false });
+    const inactiveFirewallAllow = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.allow", serverId: linuxServer.id, params: { port: 8081, protocol: "tcp" } },
+    });
+    assert.equal(inactiveFirewallAllow.status, 400);
+    assert.match(inactiveFirewallAllow.json.error, /no est.*activo/);
+    connector.setLinuxFirewallState({ active: true });
+
+    connector.failNextLinuxFirewallSet(true);
+    const failingFirewallAllow = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.firewall.port.allow", serverId: linuxServer.id, params: { port: 9090, protocol: "tcp" } },
+    });
+    assert.equal(failingFirewallAllow.status, 201);
+    const failedFirewallAllow = await approveSingleAndDrain(failingFirewallAllow.json.operation.id);
+    assert.equal(failedFirewallAllow.status, "failed");
+    assert.equal(JSON.parse(failedFirewallAllow.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxFirewallPortState" && call[1] === 9090 && call[3] === false));
   } finally {
     server.close();
     await once(server, "close");
@@ -3244,4 +3353,62 @@ test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan p
   await assert.rejects(() => connector.setSysctlValue(serverRecord, credentials, "vm.swappiness", "10; reboot"), /no válido/);
   await assert.rejects(() => connector.setSystemdUnitEnabled(serverRecord, credentials, "../nginx.service", true), /no válida/);
   await assert.rejects(() => connector.setSystemdUnitActive(serverRecord, credentials, "nginx.service", "mask"), /no válida/);
+});
+
+test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto y protocolo", async () => {
+  const commands = [];
+  let backend = "ufw";
+  let ufwActive = true;
+  let ufwRule = false;
+  let firewalldActive = true;
+  let firewalldRule = false;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("if command -v ufw")) return `${backend}\n`;
+    if (command.startsWith("LC_ALL=C sudo -n ufw status")) {
+      if (!ufwActive) return "Status: inactive\n";
+      return `Status: active\n\nTo Action From\n-- ------ ----\n22/tcp ALLOW IN Anywhere\n${ufwRule ? "8080/tcp ALLOW IN Anywhere\n" : ""}`;
+    }
+    if (command === "sudo -n ufw allow 8080/tcp") { ufwRule = true; return "Rule added\n"; }
+    if (command === "sudo -n ufw delete allow 8080/tcp") { ufwRule = false; return "Rule deleted\n"; }
+    if (command.startsWith("printf 'STATE=%s\\nPERMANENT=%s\\n'")) {
+      return `STATE=${firewalldActive ? "running" : "not running"}\nPERMANENT=${firewalldRule ? "yes" : "no"}\n`;
+    }
+    if (command === "sudo -n firewall-cmd --permanent --add-port=8080/tcp && sudo -n firewall-cmd --reload") { firewalldRule = true; return "success\n"; }
+    if (command === "sudo -n firewall-cmd --permanent --remove-port=8080/tcp && sudo -n firewall-cmd --reload") { firewalldRule = false; return "success\n"; }
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const rule = { port: 8080, protocol: "tcp" };
+
+  const initial = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
+  assert.deepEqual(initial, { port: 8080, protocol: "tcp", backend: "ufw", active: true, present: false });
+  const added = await connector.setLinuxFirewallPortState(serverRecord, credentials, rule, true);
+  assert.equal(added.present, true);
+  const removed = await connector.setLinuxFirewallPortState(serverRecord, credentials, rule, false);
+  assert.equal(removed.present, false);
+  ufwActive = false;
+  const inactive = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
+  assert.equal(inactive.active, false);
+
+  backend = "firewalld";
+  const firewalldInitial = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
+  assert.deepEqual(firewalldInitial, { port: 8080, protocol: "tcp", backend: "firewalld", active: true, present: false });
+  const firewalldAdded = await connector.setLinuxFirewallPortState(serverRecord, credentials, rule, true);
+  assert.equal(firewalldAdded.present, true);
+  const firewalldRemoved = await connector.setLinuxFirewallPortState(serverRecord, credentials, rule, false);
+  assert.equal(firewalldRemoved.present, false);
+  firewalldActive = false;
+  const firewalldInactive = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
+  assert.equal(firewalldInactive.active, false);
+
+  assert.ok(commands.some((command) => command === "sudo -n ufw allow 8080/tcp"));
+  assert.ok(commands.some((command) => command === "sudo -n ufw delete allow 8080/tcp"));
+  assert.ok(commands.some((command) => command.includes("--permanent --query-port=8080/tcp")));
+  assert.ok(commands.some((command) => command.includes("--permanent --add-port=8080/tcp")));
+  await assert.rejects(() => connector.getLinuxFirewallPortState(serverRecord, credentials, { port: 70000, protocol: "tcp" }), /puerto/);
+  await assert.rejects(() => connector.getLinuxFirewallPortState(serverRecord, credentials, { port: 8080, protocol: "icmp" }), /protocolo/);
+  await assert.rejects(() => connector.setLinuxFirewallPortState(serverRecord, credentials, { port: 0, protocol: "tcp" }, true), /puerto/);
+  await assert.rejects(() => connector.setLinuxFirewallPortState(serverRecord, credentials, rule, "yes"), /estado/);
 });

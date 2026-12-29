@@ -1,5 +1,71 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: firewall Linux con ufw/firewalld (bloque 3B)
+
+### Objetivo
+
+Ampliar las operaciones controladas de Linux con la gestión de puertos entrantes en `ufw` y `firewalld`, exigiendo firewall activo, validando la salvaguarda del puerto SSH, verificando el estado posterior y revirtiendo automáticamente si falla.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (cambios locales sobre `d681e69`, sin commits nuevos).
+- `backend/src/interfaces/server-connector.ts`: capability `linux.firewall`, tipos `LinuxFirewallBackend`, `LinuxFirewallPortRule`, `LinuxFirewallPortState` e interfaz `LinuxFirewallConnector` en `ConnectorCapabilityMap`.
+- `backend/src/connectors/ssh-connector.ts`: `SshConnector` declara `linux.firewall` e implementa `getLinuxFirewallPortState`/`setLinuxFirewallPortState` con detección del backend activo, comandos fijos, validación de puerto/protocolo y relectura del estado.
+- `backend/src/connectors/operations-parsers.ts`: `parseUfwPortRuleState` y `parseFirewalldPortRuleState`.
+- `backend/src/operations/linux/firewall.ts` (nuevo): operaciones `linux.firewall.port.allow` y `linux.firewall.port.remove` (`change_reversible`, aprobación de otra persona, dry-run, verificación y rollback; rechazan firewall inactivo, regla duplicada/inexistente y eliminación del puerto SSH `server.port` o 22).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 42 a 44 operaciones.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/connector-capabilities.test.mjs`: pruebas de catálogo, flujo HTTP de solicitud/aprobación/ejecución, preflight negativo, rollback y comandos/parseo SSH para `ufw` y `firewalld`.
+- `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`, `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`, `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`: estado y documentación del bloque 3B.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado (Git Bash `openssl.exe`): 160 pruebas totales, 155 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`). Sin `OPENSSL_BIN` en el PATH, las 8 pruebas de `panel.test.mjs`/`protocols.test.mjs` que generan certificados fallan por `spawnSync openssl ENOENT`, igual que antes de este bloque.
+- Pruebas dirigidas (`operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`, `operations-engine.test.mjs`): 37/37 aprobadas.
+- Sin secretos registrados. Pendiente validar en vivo contra un servidor Linux con `ufw`/`firewalld` (solicitud, aprobación, verificación y rollback); no se ejecutaron mutaciones reales durante el desarrollo.
+
+## Avance — 2026-12-29 — Fase 2 / Subplan 02: preflight de restore point para Windows Server y prueba de firewall
+
+### Objetivo
+
+Corregir el preflight de `windows.restore_point.create` para detectar soporte real de System Restore y continuar las pruebas reales reversibles con una regla de firewall temporal.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (HEAD local `d681e69` + cambios sin commit).
+- `backend/src/connectors/winrm-scripts/windows.ts`: el modo `windowsRestorePointState`/`createWindowsRestorePoint` ahora exige `Win32_OperatingSystem.ProductType = 1` (Windows cliente) además de existir `Checkpoint-Computer`; en Windows Server devuelve `supported=false` y el preflight rechaza antes de pedir aprobaciones.
+- `docs/guias/GUIA_MCP_OPERACIONES.md` y `docs/reglas/REGLAS_DESARROLLO.md`: documentado el requisito de Windows cliente.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas (`windows-coverage`, `operations`, `operations-lifecycle`, `capabilities`): 33 aprobadas, 0 fallidas.
+- Pendiente de desplegar y reiniciar el backend en la VM para revalidar por MCP que `windows.restore_point.create` se rechaza en preflight en el servidor Windows Server.
+- Prueba de firewall reversible: la solicitud `17f660a7-b223-4174-9f3c-348672ed54e4` (`windows.firewall.rule.create`, regla `InfraOps-MCP-Test-20261229` inbound/allow tcp 59999 perfil any) fue aprobada y terminó `succeeded` (`absent → present`, `verified=true`, `auditRef=operation:17f660a7-b223-4174-9f3c-348672ed54e4`); `servers.windows_firewall_policy` confirma la regla habilitada (282 reglas) mientras `servers.list_firewall_rules` devuelve solo las primeras 100 y no la incluyó. Se creó y aprobó la solicitud de eliminación `1164ad4e-c41a-45de-a1d9-ea9023a2921b` (`windows.firewall.rule.delete`): `succeeded`, `present → absent`, `verified=true`, `auditRef=operation:1164ad4e-c41a-45de-a1d9-ea9023a2921b`; la política de firewall bajó a 281 reglas y la regla ya no aparece; sin operaciones activas.
+- Durante el incidente de timeout de MCP se verificó que `/healthz` respondía 200 y `/readyz` se colgaba; luego `/readyz` volvió a responder 200 desde la VM y desde el PC sin tocar la configuración global (`installed=true`, `native`, `publicUrl=https://192.168.243.128:3000`, `database.mode=embedded`, 37 GB libres). El backend de la VM (`C:\Program Files\InfraOps\backend`) aún no tiene desplegada la corrección local del preflight: `operations.preview` de `windows.restore_point.create` sigue devolviendo plan en vez de rechazarlo.
+
+## Avance — 2026-12-29 — Fase 2 / Subplan 02: prueba real de punto de restauración Windows (sección 5)
+
+### Objetivo
+
+Validar en vivo `windows.restore_point.create` en el servidor `infraops` tras aprobación múltiple real.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- Sin cambios de código en esta ronda; solo este registro en `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- Solicitud `8d1d77e4-f03a-43fe-9f1b-738d0b267744` (ticket `TEST-RESTORE-001`): 2/2 aprobaciones de cuentas distintas, 1 intento, terminó `failed` con `lastError="No se pudo completar la operación (rollback: not_supported)"`.
+- Resultado estructurado del fallo: `status=failed`, `changes={before:"absent", requested:"present", observed:null}`, `rollback=not_supported`, `auditRef=operation:8d1d77e4-f03a-43fe-9f1b-738d0b267744`, `truncated=false` y `errorDetail` saneado con “Este sistema operativo no admite esta funcionalidad.”
+- Causa: la preflight (`windowsRestorePointState`) solo comprueba que exista el cmdlet `Checkpoint-Computer`; en Windows Server 2022 el cmdlet existe pero `Checkpoint-Computer` no es compatible con el SKU/servidor y falla al ejecutar. `servers.windows_vss` reporta `vssAvailable=true` sin shadow copies ni storage.
+- Hallazgo a corregir: detectar soporte real de System Restore en el preflight (p. ej. SKU servidor o prueba de disponibilidad) para rechazar antes de pedir aprobaciones; valorar si la operación debe quedar disponible solo en Windows cliente o documentar limitación en la guía.
+
 ## Avance — 2026-12-28 — Arquitectura: módulos profundos, seams y ciclo de vida de la página web
 
 ### Objetivo

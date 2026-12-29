@@ -329,6 +329,7 @@ export const connectorCapabilityIds = [
   "terminal",
   "linux.sysctl",
   "linux.systemd",
+  "linux.firewall",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -887,6 +888,19 @@ export interface SystemdUnitActiveState {
   active: boolean;
 }
 
+export type LinuxFirewallBackend = "ufw" | "firewalld";
+
+export interface LinuxFirewallPortRule {
+  port: number;
+  protocol: "tcp" | "udp";
+}
+
+export interface LinuxFirewallPortState extends LinuxFirewallPortRule {
+  backend: LinuxFirewallBackend;
+  active: boolean;
+  present: boolean;
+}
+
 export interface WindowsServiceState {
   serviceName: string;
   status: string;
@@ -1191,6 +1205,11 @@ export interface LinuxSystemdConnector {
   setSystemdUnitActive(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState>;
 }
 
+export interface LinuxFirewallConnector {
+  getLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule): Promise<LinuxFirewallPortState>;
+  setLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule, present: boolean): Promise<LinuxFirewallPortState>;
+}
+
 export interface ServerAdminConnector {
   listFiles(server: ServerRecord, credentials: ServerCredentials): Promise<RemoteFileSummary[]>;
   downloadFile(server: ServerRecord, credentials: ServerCredentials, fileName: string): Promise<Buffer>;
@@ -1221,6 +1240,7 @@ export interface ConnectorCapabilityMap {
   terminal: ServerTerminalConnector;
   "linux.sysctl": LinuxSysctlConnector;
   "linux.systemd": LinuxSystemdConnector;
+  "linux.firewall": LinuxFirewallConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;
