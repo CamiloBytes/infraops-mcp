@@ -929,6 +929,16 @@ function makeConnector() {
       if (entry) entry.enabled = enabled;
       return this.getLinuxWebSiteState(_server, _credentials, webServer, siteName);
     },
+    async createLinuxWebSite(_server, _credentials, input) {
+      calls.push(["createLinuxWebSite", input.webServer, input.siteName, input.port, input.serverName, input.documentRoot]);
+      linuxWebSites.set(`${input.webServer}:${input.siteName}`, { available: true, enabled: true });
+      return this.getLinuxWebSiteState(_server, _credentials, input.webServer, input.siteName);
+    },
+    async removeLinuxWebSite(_server, _credentials, webServer, siteName) {
+      calls.push(["removeLinuxWebSite", webServer, siteName]);
+      linuxWebSites.delete(`${webServer}:${siteName}`);
+      return this.getLinuxWebSiteState(_server, _credentials, webServer, siteName);
+    },
   };
 }
 
@@ -1015,7 +1025,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 59);
+    assert.equal(catalog.json.operations.length, 61);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1052,6 +1062,8 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.group.member.add" && entry.connector === "ssh"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.service.reload" && entry.os === "linux" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.set_enabled" && entry.connector === "ssh"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.create" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.delete" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3006,6 +3018,53 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const siteEnabled = await approveSingleAndDrain(siteEnableRequest.json.operation.id);
     assert.equal(siteEnabled.status, "succeeded");
     assert.equal(JSON.parse(siteEnabled.result).observed, "enabled");
+
+    const siteCreatePreview = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.create", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "infraops_demo", port: 8081, serverName: "_", documentRoot: "/var/www/infraops-demo" } },
+    });
+    assert.equal(siteCreatePreview.status, 200);
+    assert.equal(siteCreatePreview.json.preview.before, "absent");
+    assert.equal(siteCreatePreview.json.preview.requested, "present");
+    const siteOutsideRoot = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.create", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "infraops_demo", port: 8081, serverName: "_", documentRoot: "/root/fuera" } },
+    });
+    assert.equal(siteOutsideRoot.status, 400);
+    assert.match(siteOutsideRoot.json.error, /no está permitida/);
+    const siteCreateRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.create", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "infraops_demo", port: 8081, serverName: "_", documentRoot: "/var/www/infraops-demo" } },
+    });
+    assert.equal(siteCreateRequest.status, 201);
+    const siteCreated = await approveSingleAndDrain(siteCreateRequest.json.operation.id);
+    assert.equal(siteCreated.status, "succeeded");
+    const siteCreatedResult = JSON.parse(siteCreated.result);
+    assert.equal(siteCreatedResult.siteFile, "/etc/nginx/sites-available/infraops_demo");
+    assert.equal(siteCreatedResult.webServer, "nginx");
+    assert.ok(connector.calls.some((call) => call[0] === "createLinuxWebSite" && call[1] === "nginx" && call[2] === "infraops_demo" && call[3] === 8081 && call[5] === "/var/www/infraops-demo"));
+    const duplicateSiteCreate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.create", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "infraops_demo", port: 8081, serverName: "_", documentRoot: "/var/www/infraops-demo" } },
+    });
+    assert.equal(duplicateSiteCreate.status, 400);
+    assert.match(duplicateSiteCreate.json.error, /ya existe en sites-available/);
+    const siteDeleteRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.delete", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "infraops_demo" } },
+    });
+    assert.equal(siteDeleteRequest.status, 201);
+    assert.equal(JSON.parse(siteDeleteRequest.json.operation.planJson).requiredApprovals, 2);
+    const siteDeleted = await approveCriticalAndDrain(siteDeleteRequest.json.operation.id);
+    assert.equal(siteDeleted.status, "succeeded");
+    assert.equal(JSON.parse(siteDeleted.result).observed, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "removeLinuxWebSite" && call[1] === "nginx" && call[2] === "infraops_demo"));
+    const missingSiteDelete = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.site.delete", serverId: linuxServer.id, params: { webServer: "nginx", siteName: "infraops_demo" } },
+    });
+    assert.equal(missingSiteDelete.status, 400);
+    assert.match(missingSiteDelete.json.error, /no existe en sites-available/);
   } finally {
     server.close();
     await once(server, "close");
@@ -4197,4 +4256,43 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-nginx-site enable default"));
   await assert.rejects(() => connector.getLinuxWebServiceState(serverRecord, credentials, "lighttpd"), /allowlist/);
   await assert.rejects(() => connector.getLinuxWebSiteState(serverRecord, credentials, "nginx", "../default"), /sitio/);
+});
+
+test("SSH: creación y eliminación de vhosts nginx usa helper root-owned con validación", async () => {
+  const commands = [];
+  let exists = false;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("systemctl show -p LoadState --value nginx")) return "loaded\n";
+    if (command.startsWith("systemctl show -p LoadState --value apache2")) return "not-found\n";
+    if (command.startsWith("systemctl is-active nginx")) return "active\n";
+    if (command.startsWith("nginx -v ")) return "nginx version: nginx/1.28.3\n";
+    if (command.startsWith("if sudo -n nginx -t ")) return "nginx: test is successful\n\n__INFRAOPS_TEST__=ok\n";
+    if (command.startsWith("test -e /etc/nginx/sites-available/demo ")) {
+      return exists ? "available\nenabled\n" : "";
+    }
+    if (command === "sudo -n /usr/local/sbin/infraops-web-site create nginx demo 8081 _ /var/www/demo") { exists = true; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-web-site remove nginx demo") { exists = false; return ""; }
+    if (command === "sudo -n systemctl reload nginx") return "";
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const created = await connector.createLinuxWebSite(serverRecord, credentials, {
+    webServer: "nginx", siteName: "demo", port: 8081, serverName: "_", documentRoot: "/var/www/demo",
+  });
+  assert.equal(created.available, true);
+  assert.equal(created.enabled, true);
+  const removed = await connector.removeLinuxWebSite(serverRecord, credentials, "nginx", "demo");
+  assert.equal(removed.available, false);
+  assert.equal(removed.enabled, false);
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-web-site create nginx demo 8081 _ /var/www/demo"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-web-site remove nginx demo"));
+  assert.ok(commands.includes("sudo -n systemctl reload nginx"));
+  await assert.rejects(() => connector.createLinuxWebSite(serverRecord, credentials, {
+    webServer: "nginx", siteName: "demo", port: 70000, serverName: "_", documentRoot: "/var/www/demo",
+  }), /puerto/);
+  await assert.rejects(() => connector.createLinuxWebSite(serverRecord, credentials, {
+    webServer: "apache2", siteName: "demo", port: 80, serverName: "_", documentRoot: "/var/www/demo",
+  }), /no está instalado/);
 });

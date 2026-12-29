@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: creación automática de vhosts web (ampliación bloque 3E)
+
+### Objetivo
+
+Sustituir el paso manual de creación de vhosts de la receta de despliegue web por operaciones controladas para nginx y Apache (`linux.web.site.create` y `linux.web.site.delete`) con plantillas, validación, recarga y rollback; además de validar bloqueo/desbloqueo real de usuario (`lock_demo`).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `LinuxWebSiteCreateInput`, métodos `createLinuxWebSite`/`removeLinuxWebSite` en `LinuxWebConnector`.
+- `backend/src/connectors/ssh-connector.ts`: creación/eliminación de vhosts mediante `/usr/local/sbin/infraops-web-site`, validación de configuración y recarga; verificación posterior de existencia/configuración.
+- `backend/src/operations/linux/web-site-create.ts` (nuevo): `linux.web.site.create` (reversible, rollback elimina vhost) y `linux.web.site.delete` (crítica, sin rollback); `documentRoot` validado dentro de `fileRoots`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 59 a 61 operaciones.
+- `backend/src/services/web-deploy-planner.ts`: la receta usa `linux.web.site.create` para nginx/Apache y mantiene paso manual solo para Caddy/HAProxy.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/web-deploy-plan.test.mjs`: pruebas de creación/eliminación de vhost, comandos del helper, validaciones y receta actualizada.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/registros/CONTEXTO.md`: alcance y helpers.
+- Validación adicional registrada: `lock_demo` creada, contraseña manual, bloqueo (`debb38a7...`), desbloqueo (`d31720aa...`) y eliminación con home (`a635488e...`, 2/2 aprobaciones); `docs/registros/CONTEXTO.md` actualizado en `629f5e9`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 170 pruebas totales, 165 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas (`operations.test.mjs`, `web-deploy-plan.test.mjs`, `operations-lifecycle.test.mjs`): 35 aprobadas, 0 fallidas.
+- Pendiente desplegar en `.130`, instalar `/usr/local/sbin/infraops-web-site` y validar en vivo crear/eliminar un vhost nginx de prueba en puerto 8081; Apache/Caddy/HAProxy quedan cubiertos por unitarias (el host `.130` tiene nginx ocupando el puerto 80).
+
 ## Avance — 2026-12-29 — Corrección de arranque con Neon pooled y timeout SSH de paquetes
 
 ### Objetivo

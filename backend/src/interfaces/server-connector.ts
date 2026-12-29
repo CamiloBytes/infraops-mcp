@@ -986,6 +986,14 @@ export interface LinuxWebSiteState {
   service: LinuxWebServiceState;
 }
 
+export interface LinuxWebSiteCreateInput {
+  webServer: LinuxWebSiteServer;
+  siteName: string;
+  port: number;
+  serverName: string;
+  documentRoot: string;
+}
+
 export interface LinuxWebInventory {
   supported: boolean;
   services: LinuxWebServiceState[];
@@ -1329,6 +1337,8 @@ export interface LinuxWebConnector {
   applyLinuxWebServiceAction(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName, action: "reload" | "restart"): Promise<LinuxWebServiceState>;
   getLinuxWebSiteState(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string): Promise<LinuxWebSiteState>;
   setLinuxWebSiteEnabled(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string, enabled: boolean): Promise<LinuxWebSiteState>;
+  createLinuxWebSite(server: ServerRecord, credentials: ServerCredentials, input: LinuxWebSiteCreateInput): Promise<LinuxWebSiteState>;
+  removeLinuxWebSite(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string): Promise<LinuxWebSiteState>;
 }
 
 export interface ServerAdminConnector {

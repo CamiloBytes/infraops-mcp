@@ -219,23 +219,22 @@ export function buildWebDeployPlan(input: BuildWebDeployPlanInput): WebDeployPla
     } else {
       const filePath = SITE_PATH_BY_ENGINE[engine](params.siteName);
       addStep({
-        id: "configure_site",
-        title: `Crear configuración del sitio ${params.siteName} en ${engine}`,
-        status: "manual",
-        tool: null,
-        filePath,
-        configSnippet: configSnippetFor(engine, params),
-        reason: `El sitio ${params.siteName} no existe en ${engine}. Crea ${filePath} con la plantilla indicada (la edición de vhosts no está expuesta como operación MCP); después habilita el sitio.`,
-      });
-      addStep({
-        id: "enable_site",
-        title: `Habilitar sitio ${params.siteName} en ${engine}`,
+        id: "create_site",
+        title: `Crear y habilitar sitio ${params.siteName} en ${engine}`,
         status: "needed",
         tool: "operations.request",
-        operationId: "linux.web.site.set_enabled",
-        params: { webServer: engine, siteName: params.siteName, enabled: true },
+        operationId: "linux.web.site.create",
+        params: {
+          webServer: engine,
+          siteName: params.siteName,
+          port: params.port,
+          serverName: params.serverName,
+          documentRoot: params.documentRoot,
+        },
         requiredApprovals: 1,
-        reason: `Cuando exista el archivo de configuración, habilita ${params.siteName} con validación y recarga controlada.`,
+        filePath,
+        configSnippet: configSnippetFor(engine, params),
+        reason: `El sitio ${params.siteName} no existe; se crea ${filePath} con plantilla ${engine}, se habilita, se valida la configuración y se recarga con rollback automático si falla.`,
       });
     }
   } else {
@@ -297,7 +296,7 @@ export function buildWebDeployPlan(input: BuildWebDeployPlanInput): WebDeployPla
     steps,
     warnings: [
       "Las operaciones de cambio se ejecutan solo después de que otra persona las apruebe en el panel (Aprobaciones).",
-      "La creación/modificación de archivos de configuración de vhosts (nginx/Apache/Caddy/HAProxy) no está expuesta como operación MCP: sigue la plantilla del paso manual.",
+      "La creación automática de vhosts con plantilla está disponible para nginx y Apache; Caddy/HAProxy siguen requiriendo configuración manual guiada por la plantilla.",
       "Antes de exponer el sitio verifica DNS, certificados TLS y reglas de firewall.",
     ],
   };

@@ -29,6 +29,7 @@ import type {
   LinuxSshDirectiveState,
   LinuxUserState,
   LinuxWebConnector,
+  LinuxWebSiteCreateInput,
   LinuxWebInventory,
   LinuxWebServiceName,
   LinuxWebServiceState,
@@ -1017,6 +1018,47 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       throw new Error(`La configuración de ${safeServer} no es válida: ${changed.service.configTestMessage ?? "sin detalle"}`);
     }
     await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+    return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+  }
+
+  async createLinuxWebSite(server: ServerRecord, credentials: ServerCredentials, input: LinuxWebSiteCreateInput): Promise<LinuxWebSiteState> {
+    const safeServer = this.validateLinuxWebSiteServer(input.webServer);
+    const safeName = this.validateLinuxWebSiteName(input.siteName);
+    if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) throw new Error("El puerto del sitio no es válido");
+    if (!/^[A-Za-z0-9*_.-]{1,253}$/.test(input.serverName)) throw new Error("El serverName no es válido");
+    if (!/^\/[A-Za-z0-9._/-]{1,511}$/.test(input.documentRoot) || input.documentRoot.split("/").some((segment) => segment === "." || segment === "..")) {
+      throw new Error("La carpeta raíz del sitio no es válida");
+    }
+    const service = await this.getLinuxWebServiceState(server, credentials, safeServer);
+    if (!service.installed) throw new Error(`El servicio web ${safeServer} no está instalado`);
+    if (!service.active) throw new Error(`El servicio web ${safeServer} no está activo`);
+    await this.execute(
+      server,
+      credentials,
+      `sudo -n /usr/local/sbin/infraops-web-site create ${safeServer} ${safeName} ${input.port} ${input.serverName} ${input.documentRoot}`,
+    );
+    const created = await this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+    if (!created.available) throw new Error("El helper no creó el sitio en sites-available");
+    if (created.service.configTestOk !== true) {
+      throw new Error(`La configuración de ${safeServer} no es válida: ${created.service.configTestMessage ?? "sin detalle"}`);
+    }
+    await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+    return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+  }
+
+  async removeLinuxWebSite(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string): Promise<LinuxWebSiteState> {
+    const safeServer = this.validateLinuxWebSiteServer(webServer);
+    const safeName = this.validateLinuxWebSiteName(siteName);
+    const current = await this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
+    if (!current.available && !current.enabled) return current;
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-web-site remove ${safeServer} ${safeName}`);
+    const service = await this.getLinuxWebServiceState(server, credentials, safeServer);
+    if (service.installed && service.active) {
+      if (service.configTestOk !== true) {
+        throw new Error(`La configuración de ${safeServer} no es válida tras eliminar el sitio: ${service.configTestMessage ?? "sin detalle"}`);
+      }
+      await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+    }
     return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
   }
 

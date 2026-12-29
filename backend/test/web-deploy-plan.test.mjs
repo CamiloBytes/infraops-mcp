@@ -93,12 +93,13 @@ test("web deploy plan: sin servidor instalado recomienda nginx, instala, publica
   assert.equal(install.operationId, "linux.package.install");
   assert.deepEqual(install.params, { packageName: "nginx" });
   assert.equal(result.steps.find((step) => step.id === "start_engine").operationId, "linux.systemd.unit.set_active");
-  const configure = result.steps.find((step) => step.id === "configure_site");
-  assert.equal(configure.status, "manual");
-  assert.equal(configure.filePath, "/etc/nginx/sites-available/infraops-site");
-  assert.match(configure.configSnippet, /listen 80;/);
-  assert.match(configure.configSnippet, /root \/var\/www\/infraops-site;/);
-  assert.equal(result.steps.find((step) => step.id === "enable_site").operationId, "linux.web.site.set_enabled");
+  const create = result.steps.find((step) => step.id === "create_site");
+  assert.equal(create.status, "needed");
+  assert.equal(create.operationId, "linux.web.site.create");
+  assert.equal(create.filePath, "/etc/nginx/sites-available/infraops-site");
+  assert.match(create.configSnippet, /listen 80;/);
+  assert.match(create.configSnippet, /root \/var\/www\/infraops-site;/);
+  assert.deepEqual(create.params, { webServer: "nginx", siteName: "infraops-site", port: 80, serverName: "example.test", documentRoot: "/var/www/infraops-site" });
   assert.equal(result.steps.find((step) => step.id === "reload_engine").operationId, "linux.web.service.reload");
   assert.equal(result.steps.find((step) => step.id === "verify_service").params.port, 80);
 });
@@ -107,10 +108,11 @@ test("web deploy plan: apache2 explícito usa plantilla .conf y VirtualHost", ()
   const result = plan({ params: { webServer: "apache2", port: 8080, siteName: "mi-sitio" } });
   assert.equal(result.engine, "apache2");
   assert.equal(result.steps.find((step) => step.id === "install_engine").params.packageName, "apache2");
-  const configure = result.steps.find((step) => step.id === "configure_site");
-  assert.equal(configure.filePath, "/etc/apache2/sites-available/mi-sitio.conf");
-  assert.match(configure.configSnippet, /<VirtualHost \*:8080>/);
-  assert.match(configure.configSnippet, /DocumentRoot \/var\/www\/infraops-site/);
+  const create = result.steps.find((step) => step.id === "create_site");
+  assert.equal(create.operationId, "linux.web.site.create");
+  assert.equal(create.filePath, "/etc/apache2/sites-available/mi-sitio.conf");
+  assert.match(create.configSnippet, /<VirtualHost \*:8080>/);
+  assert.match(create.configSnippet, /DocumentRoot \/var\/www\/infraops-site/);
 });
 
 test("web deploy plan: configuración inválida bloquea y la raíz no permitida bloquea publicación", () => {
@@ -135,7 +137,7 @@ test("web deploy plan: configuración inválida bloquea y la raíz no permitida 
 test("web deploy plan: caddy y haproxy usan configuración manual y no sitios genéricos", () => {
   const caddyPlan = plan({ params: { webServer: "caddy", serverName: "app.example.test" } });
   assert.equal(caddyPlan.engine, "caddy");
-  assert.equal(caddyPlan.steps.some((step) => step.id === "enable_site"), false);
+  assert.equal(caddyPlan.steps.some((step) => step.id === "create_site"), false);
   assert.match(caddyPlan.steps.find((step) => step.id === "configure_site").configSnippet, /file_server/);
   const haproxyPlan = plan({ params: { webServer: "haproxy" } });
   assert.equal(haproxyPlan.engine, "haproxy");
