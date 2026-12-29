@@ -18,6 +18,11 @@ import type {
   LinuxFirewallConnector,
   LinuxFirewallPortRule,
   LinuxFirewallPortState,
+  LinuxPackageCacheState,
+  LinuxPackageConnector,
+  LinuxPackageManager,
+  LinuxPackageState,
+  LinuxSecurityUpdatesState,
   ListeningPort,
   LinuxSysctlConnector,
   LinuxSystemdConnector,
@@ -87,7 +92,9 @@ import {
   parseFolderUsage,
   parseLogSearch,
   matchesFilePattern,
+  isValidLinuxPackageName,
   parseFirewalldPortRuleState,
+  parseLinuxSecurityUpdates,
   parseLogSources,
   parsePackages,
   parsePendingUpdates,
@@ -371,8 +378,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package"];
 
   constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
 
@@ -569,6 +576,158 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       await this.execute(server, credentials, `sudo -n firewall-cmd --permanent --remove-port=${token} && sudo -n firewall-cmd --reload`);
     }
     return this.getLinuxFirewallPortState(server, credentials, safeRule);
+  }
+
+  private validateLinuxPackageName(packageName: string): string {
+    if (typeof packageName !== "string" || !isValidLinuxPackageName(packageName)) {
+      throw new Error("El nombre de paquete no es válido");
+    }
+    return packageName;
+  }
+
+  private async detectLinuxPackageManager(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageManager> {
+    const raw = await this.execute(
+      server,
+      credentials,
+      "if command -v apt-get >/dev/null 2>&1; then printf 'apt\\n'; elif command -v dnf >/dev/null 2>&1; then printf 'dnf\\n'; elif command -v yum >/dev/null 2>&1; then printf 'yum\\n'; elif command -v zypper >/dev/null 2>&1; then printf 'zypper\\n'; fi",
+    );
+    const manager = raw.trim().split(/\r?\n/).pop()?.trim();
+    if (manager === "apt" || manager === "dnf" || manager === "yum" || manager === "zypper") return manager;
+    throw new Error("El servidor no tiene un gestor de paquetes soportado (apt, dnf, yum o zypper)");
+  }
+
+  async getLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string): Promise<LinuxPackageState> {
+    const name = this.validateLinuxPackageName(packageName);
+    const manager = await this.detectLinuxPackageManager(server, credentials);
+    if (manager === "apt") {
+      const raw = await this.execute(server, credentials, `dpkg-query -W -f='\${Status}|\${Version}\\n' -- ${shellQuote(name)} 2>/dev/null || true`);
+      const line = raw.split(/\r?\n/).map((item) => item.trim()).find(Boolean) ?? "";
+      const [status = "", version = ""] = line.split("|");
+      const installed = /^install ok installed\b/i.test(status);
+      return { packageName: name, manager, installed, version: installed && version ? version : null };
+    }
+    const raw = await this.execute(server, credentials, `rpm -q --quiet ${shellQuote(name)} 2>/dev/null && rpm -q --qf '%{VERSION}-%{RELEASE}\\n' ${shellQuote(name)} 2>/dev/null || true`);
+    const version = raw.trim().split(/\r?\n/).find(Boolean)?.trim() || null;
+    return { packageName: name, manager, installed: Boolean(version), version };
+  }
+
+  async setLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string, installed: boolean): Promise<LinuxPackageState> {
+    const name = this.validateLinuxPackageName(packageName);
+    if (typeof installed !== "boolean") throw new Error("El estado solicitado del paquete no es válido");
+    const current = await this.getLinuxPackageState(server, credentials, name);
+    if (current.installed === installed) return current;
+    if (current.manager === "apt") {
+      await this.execute(
+        server,
+        credentials,
+        installed
+          ? `sudo -n apt-get -y -o Dpkg::Use-Pty=0 install ${shellQuote(name)}`
+          : `sudo -n apt-get -y -o Dpkg::Use-Pty=0 remove ${shellQuote(name)}`,
+      );
+    } else if (current.manager === "zypper") {
+      await this.execute(
+        server,
+        credentials,
+        installed
+          ? `sudo -n zypper --non-interactive install ${shellQuote(name)}`
+          : `sudo -n zypper --non-interactive remove ${shellQuote(name)}`,
+      );
+    } else {
+      const binary = current.manager === "dnf" ? "dnf" : "yum";
+      await this.execute(server, credentials, `sudo -n ${binary} -y ${installed ? "install" : "remove"} ${shellQuote(name)}`);
+    }
+    return this.getLinuxPackageState(server, credentials, name);
+  }
+
+  private async readLinuxSecurityUpdates(server: ServerRecord, credentials: ServerCredentials, manager: LinuxPackageManager): Promise<LinuxSecurityUpdatesState> {
+    let raw: string;
+    if (manager === "apt") {
+      raw = await this.execute(
+        server,
+        credentials,
+        "LC_ALL=C apt-get -s upgrade 2>/dev/null | grep -E '^Inst .*security' | head -n 200 || true",
+      );
+      const updates = raw.split(/\r?\n/).map((line) => {
+        const match = /^Inst\s+(\S+)(?:\s+\[([^\]]+)\])?\s+\(([^\s]+)\s+([^)]*)\)/.exec(line.trim());
+        if (!match) return null;
+        const name = match[1] ?? "";
+        const repository = (match[4] ?? "").replace(/\s*\[[^\]]+\]\s*$/, "").trim();
+        if (!isValidLinuxPackageName(name) || !/security/i.test(repository)) return null;
+        return {
+          name,
+          currentVersion: match[2]?.trim() || null,
+          availableVersion: match[3] || null,
+          repository: repository || null,
+        };
+      }).filter((item): item is NonNullable<typeof item> => item !== null).slice(0, 200);
+      return { manager, updates };
+    }
+    if (manager === "zypper") {
+      raw = await this.execute(server, credentials, "LC_ALL=C zypper -q list-patches --category security 2>/dev/null || true");
+      const updates = raw.split(/\r?\n/).flatMap((line) => {
+        if (!line.includes("|")) return [];
+        const fields = line.split("|").map((part) => part.trim());
+        if (fields.length < 6) return [];
+        const [repository = "", name = "", version = "", category = "", status = ""] = fields;
+        if (!name || name === "Name" || /^-+$/.test(name) || category.toLowerCase() !== "security" || status.toLowerCase() !== "needed") return [];
+        return [{ name, currentVersion: null, availableVersion: version || null, repository: repository || null }];
+      }).slice(0, 200);
+      return { manager, updates: parseLinuxSecurityUpdates(updates.map((item) => [item.name, "", item.availableVersion ?? "", item.repository ?? ""].join("|")).join("\n")) };
+    }
+    const binary = manager === "dnf" ? "dnf" : "yum";
+    raw = await this.execute(server, credentials, `LC_ALL=C ${binary} -q check-update --security 2>/dev/null | head -n 200 || true`);
+    const lines = raw.split(/\r?\n/).flatMap((line) => {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 3) return [];
+      const [name = "", availableVersion = "", repository = ""] = parts;
+      if (!name || /^(Obsoleting|Security|Last|Loaded|Loading|Updating|Metadata)/i.test(name)) return [];
+      return [`${name}||${availableVersion}|${repository}`];
+    }).join("\n");
+    return { manager, updates: parseLinuxSecurityUpdates(lines) };
+  }
+
+  async getLinuxSecurityUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityUpdatesState> {
+    const manager = await this.detectLinuxPackageManager(server, credentials);
+    return this.readLinuxSecurityUpdates(server, credentials, manager);
+  }
+
+  async applyLinuxSecurityUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityUpdatesState> {
+    const manager = await this.detectLinuxPackageManager(server, credentials);
+    if (manager === "apt") {
+      const current = await this.readLinuxSecurityUpdates(server, credentials, manager);
+      const names = current.updates.map((update) => update.name).filter(isValidLinuxPackageName);
+      if (names.length > 0) {
+        await this.execute(server, credentials, `sudo -n apt-get -y -o Dpkg::Use-Pty=0 --only-upgrade install ${names.map((name) => shellQuote(name)).join(" ")}`);
+      }
+    } else if (manager === "zypper") {
+      await this.execute(server, credentials, "sudo -n zypper --non-interactive patch --category security");
+    } else {
+      const binary = manager === "dnf" ? "dnf" : "yum";
+      await this.execute(server, credentials, `sudo -n ${binary} -y ${manager === "dnf" ? "upgrade --security" : "update --security"}`);
+    }
+    return this.readLinuxSecurityUpdates(server, credentials, manager);
+  }
+
+  private async readLinuxPackageCacheState(server: ServerRecord, credentials: ServerCredentials, manager: LinuxPackageManager): Promise<LinuxPackageCacheState> {
+    const cacheDir = manager === "apt" ? "/var/cache/apt/archives" : manager === "zypper" ? "/var/cache/zypp/packages" : manager === "dnf" ? "/var/cache/dnf" : "/var/cache/yum";
+    const raw = await this.execute(server, credentials, `find ${shellQuote(cacheDir)} -type f -print -quit 2>/dev/null | grep -q . && printf 'populated\\n' || printf 'empty\\n'`);
+    return { manager, populated: raw.trim().split(/\r?\n/).pop()?.trim() === "populated" };
+  }
+
+  async getLinuxPackageCacheState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageCacheState> {
+    const manager = await this.detectLinuxPackageManager(server, credentials);
+    return this.readLinuxPackageCacheState(server, credentials, manager);
+  }
+
+  async cleanLinuxPackageCache(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageCacheState> {
+    const manager = await this.detectLinuxPackageManager(server, credentials);
+    const command = manager === "apt"
+      ? "sudo -n apt-get -y clean"
+      : manager === "zypper"
+        ? "sudo -n zypper --non-interactive clean -a"
+        : `sudo -n ${manager === "dnf" ? "dnf" : "yum"} -y clean all`;
+    await this.execute(server, credentials, command);
+    return this.readLinuxPackageCacheState(server, credentials, manager);
   }
 
   async systemInfo(server: ServerRecord, credentials: ServerCredentials): Promise<SystemInfo> {
@@ -1033,12 +1192,22 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async pendingUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<PackageUpdate[]> {
-    const raw = await this.execute(server, credentials, `{ if command -v apt >/dev/null 2>&1; then apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && NF>1 {old=$6; sub(/\\]$/,"",old); print $1"|"old"|"$2}'; elif command -v dnf >/dev/null 2>&1; then dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security/ {print $1"|"$2"|"$2}'; fi; } | head -n 200`);
+    const command = "{ "
+      + "if command -v apt-get >/dev/null 2>&1; then "
+      + "LC_ALL=C apt list --upgradable 2>/dev/null | sed -n 's@^\\([^/]*\\)/\\([^ ]*\\) \\([^ ]*\\) \\([^ ]*\\) \\[upgradable from: \\(.*\\)\\]@\\1|\\5|\\3|\\2@p'; "
+      + "elif command -v dnf >/dev/null 2>&1; then "
+      + "LC_ALL=C dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security|^Last/ {print $1\"||\"$2\"|\"$3}'; "
+      + "elif command -v yum >/dev/null 2>&1; then "
+      + "LC_ALL=C yum -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security|^Last/ {print $1\"||\"$2\"|\"$3}'; "
+      + "elif command -v zypper >/dev/null 2>&1; then "
+      + "LC_ALL=C zypper -q list-updates 2>/dev/null | awk -F'|' 'NF>=6 { for (i=1;i<=NF;i++) gsub(/^[ \\t]+|[ \\t]+$/, \"\", $i); if ($3 != \"\" && $3 != \"Name\" && $3 !~ /^-+$/) print $3\"|\"$4\"|\"$5\"|\"$2 }'; "
+      + "fi; } | head -n 200 || true";
+    const raw = await this.execute(server, credentials, command);
     return parsePendingUpdates(raw);
   }
 
   async listFirewallRules(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<FirewallRuleInfo[]> {
-    const raw = await this.execute(server, credentials, "if command -v ufw >/dev/null 2>&1; then ufw status numbered 2>/dev/null | head -n 100; elif command -v firewall-cmd >/dev/null 2>&1; then firewall-cmd --list-all 2>/dev/null | head -n 100; elif command -v nft >/dev/null 2>&1; then nft list ruleset 2>/dev/null | head -n 100; elif command -v iptables >/dev/null 2>&1; then iptables -S 2>/dev/null | head -n 100; fi");
+    const raw = await this.execute(server, credentials, "if command -v ufw >/dev/null 2>&1; then sudo -n ufw status numbered 2>/dev/null | head -n 100; elif command -v firewall-cmd >/dev/null 2>&1; then sudo -n firewall-cmd --list-all 2>/dev/null | head -n 100; elif command -v nft >/dev/null 2>&1; then sudo -n nft list ruleset 2>/dev/null | head -n 100; elif command -v iptables >/dev/null 2>&1; then sudo -n iptables -S 2>/dev/null | head -n 100; fi");
     return parseFirewallRules(raw, Math.min(Math.max(1, limit), 200));
   }
 

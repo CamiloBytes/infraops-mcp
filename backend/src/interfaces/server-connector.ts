@@ -269,6 +269,7 @@ export interface PackageUpdate {
   name: string;
   currentVersion: string | null;
   availableVersion: string | null;
+  repository?: string | null;
 }
 
 export interface FirewallRuleInfo {
@@ -330,6 +331,7 @@ export const connectorCapabilityIds = [
   "linux.sysctl",
   "linux.systemd",
   "linux.firewall",
+  "linux.package",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -901,6 +903,32 @@ export interface LinuxFirewallPortState extends LinuxFirewallPortRule {
   present: boolean;
 }
 
+export type LinuxPackageManager = "apt" | "dnf" | "yum" | "zypper";
+
+export interface LinuxPackageState {
+  packageName: string;
+  manager: LinuxPackageManager;
+  installed: boolean;
+  version: string | null;
+}
+
+export interface LinuxSecurityUpdate {
+  name: string;
+  currentVersion: string | null;
+  availableVersion: string | null;
+  repository: string | null;
+}
+
+export interface LinuxSecurityUpdatesState {
+  manager: LinuxPackageManager;
+  updates: LinuxSecurityUpdate[];
+}
+
+export interface LinuxPackageCacheState {
+  manager: LinuxPackageManager;
+  populated: boolean;
+}
+
 export interface WindowsServiceState {
   serviceName: string;
   status: string;
@@ -1210,6 +1238,15 @@ export interface LinuxFirewallConnector {
   setLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule, present: boolean): Promise<LinuxFirewallPortState>;
 }
 
+export interface LinuxPackageConnector {
+  getLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string): Promise<LinuxPackageState>;
+  setLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string, installed: boolean): Promise<LinuxPackageState>;
+  getLinuxSecurityUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityUpdatesState>;
+  applyLinuxSecurityUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityUpdatesState>;
+  getLinuxPackageCacheState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageCacheState>;
+  cleanLinuxPackageCache(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageCacheState>;
+}
+
 export interface ServerAdminConnector {
   listFiles(server: ServerRecord, credentials: ServerCredentials): Promise<RemoteFileSummary[]>;
   downloadFile(server: ServerRecord, credentials: ServerCredentials, fileName: string): Promise<Buffer>;
@@ -1241,6 +1278,7 @@ export interface ConnectorCapabilityMap {
   "linux.sysctl": LinuxSysctlConnector;
   "linux.systemd": LinuxSystemdConnector;
   "linux.firewall": LinuxFirewallConnector;
+  "linux.package": LinuxPackageConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

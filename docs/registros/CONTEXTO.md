@@ -1,5 +1,33 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: paquetes y parches Linux (bloque 3C) y cierre de lectura de firewall
+
+### Objetivo
+
+Cerrar el tema de firewall Linux con la lectura de reglas privilegiada y documentar el `sudoers` mínimo, y completar el tema de paquetes y parches Linux con detección de gestor, allowlist, instalación/desinstalación, actualizaciones de seguridad, limpieza de caché y corrección del inventario de actualizaciones pendientes para `apt`, `dnf`, `yum` y `zypper`.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (cambios locales sobre `d121658`, pendientes de commit).
+- `backend/src/interfaces/server-connector.ts`: capability `linux.package`, tipos `LinuxPackageManager`, `LinuxPackageState`, `LinuxSecurityUpdate`, `LinuxSecurityUpdatesState`, `LinuxPackageCacheState`, interfaz `LinuxPackageConnector`, campo opcional `repository` en `PackageUpdate`.
+- `backend/src/config.ts`: `linuxPackageAllowlist` desde `LINUX_PACKAGE_ALLOWLIST`.
+- `backend/src/operations/linux/packages.ts` (nuevo): `linux.package.install`, `linux.package.remove`, `linux.package.update_security` y `linux.package.clean_cache`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 44 a 48 operaciones.
+- `backend/src/connectors/ssh-connector.ts`: implementación de `LinuxPackageConnector` con detección de `apt`/`dnf`/`yum`/`zypper`, comandos fijos y `sudo -n`; `listFirewallRules` ahora usa `sudo -n ufw status numbered`/`firewall-cmd --list-all`/`nft list ruleset`/`iptables -S`; `pendingUpdates` corregido para `apt`/`dnf`/`yum`/`zypper` con versión actual, disponible y repositorio.
+- `backend/src/connectors/operations-parsers.ts`: `isValidLinuxPackageName`, `parseLinuxSecurityUpdates` y `parsePendingUpdates` con repositorio.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/connector-capabilities.test.mjs`: flujo HTTP de instalación/eliminación/seguridad/caché, rollback de instalación, allowlist, preflight negativo, comandos SSH/parseo para `apt` y `zypper`, y lectura de reglas `ufw` con `sudo -n`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`, `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`: alcance y `sudoers` de los bloques 3B/3C.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 161 pruebas totales, 156 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas de operaciones (`operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`): 31 aprobadas, 0 fallidas.
+- Decisión de seguridad: los repositorios de paquetes siguen siendo configuración administrada del servidor; las operaciones no crean ni modifican fuentes de repositorios y usan los repositorios ya configurados/verificados por el gestor.
+- Pendiente de desplegar en `.130` y validar en vivo: `servers.list_firewall_rules` con `sudo -n` (requiere agregar `/usr/sbin/ufw status *` al `sudoers`), `servers.pending_updates` corregido y las 4 operaciones de paquetes (`apt` en `.130`; `dnf`/`yum`/`zypper` con pruebas unitarias y pendientes de laboratorio). Sin secretos registrados.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: firewall Linux con ufw/firewalld (bloque 3B)
 
 ### Objetivo
@@ -24,7 +52,7 @@ Ampliar las operaciones controladas de Linux con la gestión de puertos entrante
 - `pnpm lint`: correcto.
 - `pnpm test` con `OPENSSL_BIN` configurado (Git Bash `openssl.exe`): 160 pruebas totales, 155 aprobadas, 0 fallidas y 5 omitidas (4 por plataforma y 1 contrato PostgreSQL sin `TEST_DATABASE_URL`). Sin `OPENSSL_BIN` en el PATH, las 8 pruebas de `panel.test.mjs`/`protocols.test.mjs` que generan certificados fallan por `spawnSync openssl ENOENT`, igual que antes de este bloque.
 - Pruebas dirigidas (`operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`, `operations-engine.test.mjs`): 37/37 aprobadas.
-- Sin secretos registrados. Pendiente validar en vivo contra un servidor Linux con `ufw`/`firewalld` (solicitud, aprobación, verificación y rollback); no se ejecutaron mutaciones reales durante el desarrollo.
+- Sin secretos registrados. Validación en vivo en el servidor `infraops` (Ubuntu 26.04, `ufw` activo): `linux.firewall.port.allow` con `18080/tcp` (solicitud `0e60f3cf...`, aprobación de otra cuenta, `succeeded`, `verified=true`, `absent → present`, `auditRef=operation:0e60f3cf...`) y `linux.firewall.port.remove` (solicitud `a3981f84...`, `succeeded`, `verified=true`, `present → absent`, `auditRef=operation:a3981f84...`). El preflight rechazó puerto inválido, regla duplicada, regla inexistente y eliminación del puerto SSH 22; sin operaciones activas al finalizar. El rollback automático queda cubierto por pruebas unitarias (no se forzó un fallo real).
 
 ## Avance — 2026-12-29 — Fase 2 / Subplan 02: preflight de restore point para Windows Server y prueba de firewall
 

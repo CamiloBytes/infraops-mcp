@@ -166,6 +166,12 @@ function makeConnector() {
   let linuxFirewallActive = true;
   let linuxFirewallRulePresent = false;
   let failNextLinuxFirewallSet = false;
+  let linuxPackageManager = "apt";
+  const linuxInstalledPackages = new Map([["jq", "1.7-1"]]);
+  let linuxSecurityUpdates = [];
+  let linuxPackageCachePopulated = true;
+  let failNextLinuxPackageSet = false;
+  let failNextLinuxSecurityApply = false;
   let windowsServiceStatus = "running";
   let windowsServiceStartMode = "automatic";
   let failNextFirewallDelete = false;
@@ -218,7 +224,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -241,6 +247,11 @@ function makeConnector() {
       if (value.present !== undefined) linuxFirewallRulePresent = value.present;
     },
     failNextLinuxFirewallSet(value) { failNextLinuxFirewallSet = value; },
+    setLinuxPackageManagerForTest(value) { linuxPackageManager = value; },
+    setLinuxSecurityUpdatesForTest(value) { linuxSecurityUpdates = structuredClone(value); },
+    setLinuxPackageCachePopulated(value) { linuxPackageCachePopulated = value; },
+    failNextLinuxPackageSet(value) { failNextLinuxPackageSet = value; },
+    failNextLinuxSecurityApply(value) { failNextLinuxSecurityApply = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
@@ -747,6 +758,44 @@ function makeConnector() {
       linuxFirewallRulePresent = present;
       return { ...rule, backend: linuxFirewallBackend, active: linuxFirewallActive, present };
     },
+    async getLinuxPackageState(_server, _credentials, packageName) {
+      calls.push(["getLinuxPackageState", packageName]);
+      const version = linuxInstalledPackages.get(packageName) ?? null;
+      return { packageName, manager: linuxPackageManager, installed: version !== null, version };
+    },
+    async setLinuxPackageState(_server, _credentials, packageName, installed) {
+      calls.push(["setLinuxPackageState", packageName, installed]);
+      if (failNextLinuxPackageSet) {
+        failNextLinuxPackageSet = false;
+        throw new Error("fallo de paquetes Linux de prueba");
+      }
+      if (installed) linuxInstalledPackages.set(packageName, "1.0-test");
+      else linuxInstalledPackages.delete(packageName);
+      const version = linuxInstalledPackages.get(packageName) ?? null;
+      return { packageName, manager: linuxPackageManager, installed: version !== null, version };
+    },
+    async getLinuxSecurityUpdates(_server, _credentials) {
+      calls.push(["getLinuxSecurityUpdates"]);
+      return { manager: linuxPackageManager, updates: structuredClone(linuxSecurityUpdates) };
+    },
+    async applyLinuxSecurityUpdates(_server, _credentials) {
+      calls.push(["applyLinuxSecurityUpdates"]);
+      if (failNextLinuxSecurityApply) {
+        failNextLinuxSecurityApply = false;
+        throw new Error("fallo de actualizaciones de seguridad de prueba");
+      }
+      linuxSecurityUpdates = [];
+      return { manager: linuxPackageManager, updates: [] };
+    },
+    async getLinuxPackageCacheState(_server, _credentials) {
+      calls.push(["getLinuxPackageCacheState"]);
+      return { manager: linuxPackageManager, populated: linuxPackageCachePopulated };
+    },
+    async cleanLinuxPackageCache(_server, _credentials) {
+      calls.push(["cleanLinuxPackageCache"]);
+      linuxPackageCachePopulated = false;
+      return { manager: linuxPackageManager, populated: false };
+    },
   };
 }
 
@@ -808,6 +857,13 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     }
     return app.locals.infrastructure.getOperation(admin2, id);
   }
+  async function approveCriticalAndDrain(id) {
+    await approveCritical(app.locals.infrastructure, id);
+    for (let processed = 0; processed < 100; processed += 1) {
+      if (!(await app.locals.infrastructure.processNextQueuedOperation("test-worker"))) break;
+    }
+    return app.locals.infrastructure.getOperation(admin2, id);
+  }
   async function login(email) {
     const result = await request("/api/auth/local", { method: "POST", body: { email, password } });
     assert.equal(result.status, 200);
@@ -826,7 +882,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 44);
+    assert.equal(catalog.json.operations.length, 48);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -853,6 +909,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_active" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.firewall.port.allow" && entry.connector === "ssh" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.firewall.port.remove" && entry.os === "linux" && entry.requiredApprovals === 1));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.install" && entry.os === "linux" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.remove" && entry.risk === "change_critical" && entry.supportsRollback === false));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.update_security" && entry.risk === "change_critical" && entry.timeoutMs === 900000));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.package.clean_cache" && entry.os === "linux"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -2461,6 +2521,141 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedFirewallAllow.status, "failed");
     assert.equal(JSON.parse(failedFirewallAllow.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "setLinuxFirewallPortState" && call[1] === 9090 && call[3] === false));
+
+    const invalidPackageName = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.install", serverId: linuxServer.id, params: { packageName: "../tree" } },
+    });
+    assert.equal(invalidPackageName.status, 400);
+    const packageNotAllowed = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.install", serverId: linuxServer.id, params: { packageName: "openssh-server" } },
+    });
+    assert.equal(packageNotAllowed.status, 400);
+    assert.match(packageNotAllowed.json.error, /allowlist/);
+
+    const packageInstallRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.install", serverId: linuxServer.id, params: { packageName: "tree" } },
+    });
+    assert.equal(packageInstallRequest.status, 201);
+    const packageInstallPlan = JSON.parse(packageInstallRequest.json.operation.planJson);
+    assert.equal(packageInstallPlan.before, "absent");
+    assert.equal(packageInstallPlan.requested, "installed");
+    assert.equal(packageInstallPlan.target, "package:tree");
+    const packageInstalled = await approveSingleAndDrain(packageInstallRequest.json.operation.id);
+    assert.equal(packageInstalled.status, "succeeded");
+    const packageInstalledResult = JSON.parse(packageInstalled.result);
+    assert.equal(packageInstalledResult.status, "succeeded");
+    assert.equal(packageInstalledResult.verified, true);
+    assert.equal(packageInstalledResult.packageManager, "apt");
+    assert.equal(packageInstalledResult.changes.observed, "installed");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxPackageState" && call[1] === "tree" && call[2] === true));
+
+    const duplicatePackageInstall = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.install", serverId: linuxServer.id, params: { packageName: "tree" } },
+    });
+    assert.equal(duplicatePackageInstall.status, 400);
+    assert.match(duplicatePackageInstall.json.error, /ya está instalado/);
+
+    connector.failNextLinuxPackageSet(true);
+    const failingPackageInstall = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.install", serverId: linuxServer.id, params: { packageName: "zip" } },
+    });
+    assert.equal(failingPackageInstall.status, 201);
+    const failedPackageInstall = await approveSingleAndDrain(failingPackageInstall.json.operation.id);
+    assert.equal(failedPackageInstall.status, "failed");
+    assert.equal(JSON.parse(failedPackageInstall.result).rollback, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxPackageState" && call[1] === "zip" && call[2] === false));
+
+    const packageRemoveRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.remove", serverId: linuxServer.id, params: { packageName: "tree" } },
+    });
+    assert.equal(packageRemoveRequest.status, 201);
+    const packageRemovePlan = JSON.parse(packageRemoveRequest.json.operation.planJson);
+    assert.equal(packageRemovePlan.before, "installed");
+    assert.equal(packageRemovePlan.requested, "absent");
+    assert.equal(packageRemovePlan.requiredApprovals, 2);
+    const packageRemoved = await approveCriticalAndDrain(packageRemoveRequest.json.operation.id);
+    assert.equal(packageRemoved.status, "succeeded");
+    assert.equal(JSON.parse(packageRemoved.result).verified, true);
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxPackageState" && call[1] === "tree" && call[2] === false));
+    const missingPackageRemove = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.remove", serverId: linuxServer.id, params: { packageName: "tree" } },
+    });
+    assert.equal(missingPackageRemove.status, 400);
+    assert.match(missingPackageRemove.json.error, /no está instalado/);
+
+    connector.setLinuxSecurityUpdatesForTest([
+      { name: "openssl", currentVersion: "3.0.0-1", availableVersion: "3.0.1-1", repository: "Ubuntu:24.04/noble-security" },
+    ]);
+    const securityPreview = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.update_security", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(securityPreview.status, 200);
+    assert.equal(securityPreview.json.preview.before, "pending");
+    assert.equal(securityPreview.json.preview.requested, "up_to_date");
+    const securityRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.update_security", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(securityRequest.status, 201);
+    assert.equal(JSON.parse(securityRequest.json.operation.planJson).requiredApprovals, 2);
+    const securityApplied = await approveCriticalAndDrain(securityRequest.json.operation.id);
+    assert.equal(securityApplied.status, "succeeded");
+    const packageSecurityResult = JSON.parse(securityApplied.result);
+    assert.equal(packageSecurityResult.verified, true);
+    assert.equal(packageSecurityResult.remainingSecurityUpdates, 0);
+    assert.ok(connector.calls.some((call) => call[0] === "applyLinuxSecurityUpdates"));
+    const securityNothingPending = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.update_security", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(securityNothingPending.status, 400);
+    assert.match(securityNothingPending.json.error, /No hay actualizaciones de seguridad pendientes/);
+
+    connector.setLinuxSecurityUpdatesForTest([
+      { name: "curl", currentVersion: "8.0", availableVersion: "8.1", repository: "noble-security" },
+    ]);
+    connector.failNextLinuxSecurityApply(true);
+    const failingSecurityRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.update_security", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(failingSecurityRequest.status, 201);
+    const failedSecurity = await approveCriticalAndDrain(failingSecurityRequest.json.operation.id);
+    assert.equal(failedSecurity.status, "failed");
+    assert.equal(JSON.parse(failedSecurity.result).rollback, "not_supported");
+    connector.setLinuxSecurityUpdatesForTest([]);
+
+    connector.setLinuxPackageCachePopulated(true);
+    const cachePreview = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.clean_cache", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(cachePreview.status, 200);
+    assert.equal(cachePreview.json.preview.before, "populated");
+    assert.equal(cachePreview.json.preview.requested, "empty");
+    const cacheRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.clean_cache", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(cacheRequest.status, 201);
+    const cacheCleaned = await approveSingleAndDrain(cacheRequest.json.operation.id);
+    assert.equal(cacheCleaned.status, "succeeded");
+    assert.equal(JSON.parse(cacheCleaned.result).packageManager, "apt");
+    assert.ok(connector.calls.some((call) => call[0] === "cleanLinuxPackageCache"));
+    const cacheAlreadyEmpty = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.package.clean_cache", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(cacheAlreadyEmpty.status, 400);
+    assert.match(cacheAlreadyEmpty.json.error, /ya está vacía/);
   } finally {
     server.close();
     await once(server, "close");
@@ -3364,6 +3559,7 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   let firewalldRule = false;
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
+    if (command.includes("ufw status numbered")) return "[ 1] 22/tcp ALLOW IN Anywhere\n";
     if (command.startsWith("if command -v ufw")) return `${backend}\n`;
     if (command.startsWith("LC_ALL=C sudo -n ufw status")) {
       if (!ufwActive) return "Status: inactive\n";
@@ -3382,6 +3578,9 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   const credentials = { username: "fixture", password: "fixture-secret" };
   const rule = { port: 8080, protocol: "tcp" };
 
+  const listed = await connector.listFirewallRules(serverRecord, credentials, 10);
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].action, "ALLOW");
   const initial = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
   assert.deepEqual(initial, { port: 8080, protocol: "tcp", backend: "ufw", active: true, present: false });
   const added = await connector.setLinuxFirewallPortState(serverRecord, credentials, rule, true);
@@ -3403,6 +3602,7 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   const firewalldInactive = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
   assert.equal(firewalldInactive.active, false);
 
+  assert.ok(commands.some((command) => command.includes("sudo -n ufw status numbered")));
   assert.ok(commands.some((command) => command === "sudo -n ufw allow 8080/tcp"));
   assert.ok(commands.some((command) => command === "sudo -n ufw delete allow 8080/tcp"));
   assert.ok(commands.some((command) => command.includes("--permanent --query-port=8080/tcp")));
@@ -3411,4 +3611,81 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   await assert.rejects(() => connector.getLinuxFirewallPortState(serverRecord, credentials, { port: 8080, protocol: "icmp" }), /protocolo/);
   await assert.rejects(() => connector.setLinuxFirewallPortState(serverRecord, credentials, { port: 0, protocol: "tcp" }, true), /puerto/);
   await assert.rejects(() => connector.setLinuxFirewallPortState(serverRecord, credentials, rule, "yes"), /estado/);
+});
+
+test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan nombres", async () => {
+  const commands = [];
+  let manager = "apt";
+  let installed = false;
+  let securityUpdates = true;
+  let cachePopulated = true;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("if command -v apt-get")) return `${manager}\n`;
+    if (command.startsWith("dpkg-query -W")) return installed ? "install ok installed|1.2.3-1\n" : "";
+    if (command === "sudo -n apt-get -y -o Dpkg::Use-Pty=0 install 'tree'") { installed = true; return ""; }
+    if (command === "sudo -n apt-get -y -o Dpkg::Use-Pty=0 remove 'tree'") { installed = false; return ""; }
+    if (command.includes("apt-get -s upgrade")) {
+      return securityUpdates
+        ? "Inst openssl [3.0.0-1] (3.0.1-1 Ubuntu:24.04/noble-security [amd64])\nInst curl [8.0-1] (8.1-1 Ubuntu:24.04/noble-updates [amd64])\n"
+        : "";
+    }
+    if (command.startsWith("sudo -n apt-get -y -o Dpkg::Use-Pty=0 --only-upgrade install")) { securityUpdates = false; return ""; }
+    if (command.startsWith("find '/var/cache/apt/archives'")) return cachePopulated ? "populated\n" : "empty\n";
+    if (command === "sudo -n apt-get -y clean") { cachePopulated = false; return ""; }
+    if (command.includes("apt list --upgradable")) return "tree|1.0|1.1|noble-updates\n";
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const initial = await connector.getLinuxPackageState(serverRecord, credentials, "tree");
+  assert.deepEqual(initial, { packageName: "tree", manager: "apt", installed: false, version: null });
+  const installedState = await connector.setLinuxPackageState(serverRecord, credentials, "tree", true);
+  assert.equal(installedState.installed, true);
+  assert.equal(installedState.version, "1.2.3-1");
+  const removedState = await connector.setLinuxPackageState(serverRecord, credentials, "tree", false);
+  assert.equal(removedState.installed, false);
+  assert.ok(commands.includes("sudo -n apt-get -y -o Dpkg::Use-Pty=0 install 'tree'"));
+  assert.ok(commands.includes("sudo -n apt-get -y -o Dpkg::Use-Pty=0 remove 'tree'"));
+
+  const securityState = await connector.getLinuxSecurityUpdates(serverRecord, credentials);
+  assert.deepEqual(securityState, {
+    manager: "apt",
+    updates: [{ name: "openssl", currentVersion: "3.0.0-1", availableVersion: "3.0.1-1", repository: "Ubuntu:24.04/noble-security" }],
+  });
+  const securityApplied = await connector.applyLinuxSecurityUpdates(serverRecord, credentials);
+  assert.deepEqual(securityApplied, { manager: "apt", updates: [] });
+  assert.ok(commands.some((command) => command.includes("--only-upgrade install 'openssl'")));
+
+  const cacheState = await connector.getLinuxPackageCacheState(serverRecord, credentials);
+  assert.deepEqual(cacheState, { manager: "apt", populated: true });
+  const cleaned = await connector.cleanLinuxPackageCache(serverRecord, credentials);
+  assert.deepEqual(cleaned, { manager: "apt", populated: false });
+  assert.ok(commands.includes("sudo -n apt-get -y clean"));
+
+  const pending = await connector.pendingUpdates(serverRecord, credentials);
+  assert.deepEqual(pending, [{ name: "tree", currentVersion: "1.0", availableVersion: "1.1", repository: "noble-updates" }]);
+
+  manager = "zypper";
+  const zypperCommands = [];
+  const zypper = new SshConnector(async (_server, _credentials, command) => {
+    zypperCommands.push(command);
+    if (command.startsWith("if command -v apt-get")) return "zypper\n";
+    if (command.startsWith("rpm -q --quiet")) return "1.0-1\n";
+    if (command.includes("zypper -q list-patches")) return "repo | SUSE-SLE-15-SP5-2024-1 | 1 | security | Needed | fix\n";
+    if (command === "sudo -n zypper --non-interactive patch --category security") return "";
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const zypperState = await zypper.getLinuxPackageState(serverRecord, credentials, "tree");
+  assert.deepEqual(zypperState, { packageName: "tree", manager: "zypper", installed: true, version: "1.0-1" });
+  const zypperSecurity = await zypper.getLinuxSecurityUpdates(serverRecord, credentials);
+  assert.equal(zypperSecurity.updates[0].name, "SUSE-SLE-15-SP5-2024-1");
+  await zypper.applyLinuxSecurityUpdates(serverRecord, credentials);
+  assert.ok(zypperCommands.includes("sudo -n zypper --non-interactive patch --category security"));
+
+  const unsupported = new SshConnector(async () => "");
+  await assert.rejects(() => unsupported.getLinuxPackageState(serverRecord, credentials, "tree"), /gestor de paquetes/);
+  await assert.rejects(() => connector.getLinuxPackageState(serverRecord, credentials, "../tree"), /no es válido/);
+  await assert.rejects(() => connector.setLinuxPackageState(serverRecord, credentials, "tree", "yes"), /estado/);
 });

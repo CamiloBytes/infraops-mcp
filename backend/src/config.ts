@@ -45,6 +45,10 @@ export const config = {
     : Number.MAX_SAFE_INTEGER,
   operationCatalogDigest: process.env.OPERATION_CATALOG_DIGEST?.trim() || "",
   operationCriticalApprovals: integerEnv("CRITICAL_OPERATION_APPROVALS", 2, 1, 5),
+  linuxPackageAllowlist: (process.env.LINUX_PACKAGE_ALLOWLIST ?? "")
+    .split(/[\s,]+/)
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => /^[a-z0-9][a-z0-9+._-]{0,80}$/.test(value)),
   notificationWebhookUrls: (process.env.NOTIFICATION_WEBHOOK_URLS ?? "")
     .split(/[\s,]+/)
     .map((value) => value.trim())

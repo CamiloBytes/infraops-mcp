@@ -6,6 +6,7 @@ import type {
   LogLevel,
   LogSearchMatch,
   LogSearchResult,
+  LinuxSecurityUpdate,
   LogSources,
   NetworkConnectionInfo,
   PackageInfo,
@@ -301,9 +302,37 @@ export function normalizePackages(raw: unknown, filter: string | undefined, limi
 export function parsePendingUpdates(raw: string): PackageUpdate[] {
   const updates: PackageUpdate[] = [];
   for (const line of raw.split(/\r?\n/)) {
-    const [name, currentVersion, availableVersion] = line.trim().split("|");
+    const [name, currentVersion, availableVersion, repository] = line.trim().split("|");
     if (!name) continue;
-    updates.push({ name, currentVersion: currentVersion || null, availableVersion: availableVersion || null });
+    updates.push({
+      name,
+      currentVersion: currentVersion || null,
+      availableVersion: availableVersion || null,
+      ...(repository ? { repository } : {}),
+    });
+    if (updates.length >= MAX_INVENTORY_ITEMS) break;
+  }
+  return updates;
+}
+
+const linuxPackageNamePattern = /^[a-z0-9][a-z0-9+._-]{0,80}$/;
+const linuxSecurityIdentifierPattern = /^[A-Za-z0-9][A-Za-z0-9+._:-]{0,160}$/;
+
+export function isValidLinuxPackageName(value: string): boolean {
+  return linuxPackageNamePattern.test(value);
+}
+
+export function parseLinuxSecurityUpdates(raw: string): LinuxSecurityUpdate[] {
+  const updates: LinuxSecurityUpdate[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const [name, currentVersion, availableVersion, repository] = line.trim().split("|");
+    if (!name || !linuxSecurityIdentifierPattern.test(name)) continue;
+    updates.push({
+      name,
+      currentVersion: currentVersion || null,
+      availableVersion: availableVersion || null,
+      repository: repository || null,
+    });
     if (updates.length >= MAX_INVENTORY_ITEMS) break;
   }
   return updates;
@@ -315,7 +344,13 @@ export function normalizePendingUpdates(raw: unknown): PackageUpdate[] {
     const entry = asRecord(item);
     const name = nullableText(entry.name);
     if (!name) continue;
-    updates.push({ name, currentVersion: nullableText(entry.currentVersion), availableVersion: nullableText(entry.availableVersion) });
+    const repository = nullableText(entry.repository);
+    updates.push({
+      name,
+      currentVersion: nullableText(entry.currentVersion),
+      availableVersion: nullableText(entry.availableVersion),
+      ...(repository ? { repository } : {}),
+    });
     if (updates.length >= MAX_INVENTORY_ITEMS) break;
   }
   return updates;
