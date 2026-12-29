@@ -20,7 +20,7 @@ Eliminar el fallo recurrente `P1002` al adquirir el advisory lock de Prisma cont
 - `pnpm build`: correcto.
 - `pnpm lint`: correcto.
 - `node --test backend/test/migration-url.test.mjs`: 1 aprobada.
-- Pendiente desplegar en `.130` y confirmar arranque contra Neon con endpoint directo; el lock huérfano actual se limpiará automáticamente si `pg_terminate_backend` tiene permiso sobre la sesión pooled.
+- Validado en vivo en `.130`: el backend arrancó contra Neon usando el endpoint directo y aplicó migraciones (el lock pooled previo quedó resuelto); además permitió completar la instalación de `nginx` con timeout SSH de 240 s (`f0de7936...`, `succeeded`).
 
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: receta MCP de despliegue web (servicios web)
 
@@ -72,7 +72,7 @@ Añadir operaciones controladas para servicios web/proxies Linux: detectar nginx
 - `pnpm lint`: correcto.
 - `pnpm test` con `OPENSSL_BIN` configurado: 163 pruebas totales, 158 aprobadas, 0 fallidas y 5 omitidas.
 - Pruebas dirigidas (`operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`, `capabilities.test.mjs`): 37 aprobadas, 0 fallidas.
-- Pendiente desplegar en `.130` e instalar nginx en el servidor de laboratorio para validación en vivo (no hay servicios web instalados actualmente); `php-fpm`, bases de datos, edición de vhosts y certificados quedan para ampliación posterior.
+- Validación en vivo en `.130` (Ubuntu 26.04, nginx 1.28.3 instalado con `linux.package.install` y helper `/usr/local/sbin/infraops-nginx-site`): `servers.linux_web_inventory` muestra nginx activo y `nginx -t` OK; `linux.web.service.reload` `nginx` (`d9a1c889...`, `succeeded`, `verified=true`, `configTestOk=true`); `linux.web.site.set_enabled` `default` `enabled → disabled` (`5e0e24e9...`, `succeeded`, `verified=true`, puerto 80 cerrado en sondeo local) y `disabled → enabled` (`93baf808...`, `succeeded`, `verified=true`, puerto 80 accesible); `servers.web_deploy_plan` y `servers.linux_ssh_config` validados por MCP; `operations_retry` de instalación de nginx (`f0de7936...`, `succeeded`, `verified=true`, `packageVersion=1.28.3-2ubuntu1.16`). La edición de vhosts/certificados y `php-fpm`/bases de datos quedan para ampliación posterior.
 
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: usuarios, grupos y acceso SSH Linux (bloque 3D)
 
