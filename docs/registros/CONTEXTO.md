@@ -1,5 +1,30 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: receta MCP de despliegue web (servicios web)
+
+### Objetivo
+
+Permitir que la IA reciba del MCP una receta estructurada para desplegar un sitio estático en nginx, Apache, Caddy o HAProxy: elegir el motor según el inventario, instalar el paquete si falta (allowlist), publicar contenido, habilitar o crear el vhost con plantilla, recargar con validación, revisar firewall y verificar.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (cambios locales sobre `761b84e`).
+- `backend/src/services/web-deploy-planner.ts` (nuevo): `buildWebDeployPlan` puro con recomendación de motor y pasos estructurados (`tools`, `operationId`, `params`, `requiredApprovals`, `status`, `filePath`, `configSnippet`).
+- `backend/src/validation/inputs.ts`: `webDeployPlanSchema`/`webDeployPlanFields`.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: capability MCP `servers.web_deploy_plan` (`servers:inventory:read`).
+- `backend/src/operations/linux/packages.ts`: allowlist integrada ampliada con `nginx`, `apache2`, `caddy` y `haproxy`.
+- `backend/test/web-deploy-plan.test.mjs` (nuevo), `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`: recetas para motores instalados/sin instalar, configuración inválida, raíz no permitida y motores manuales.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`: documentación de la tool y alcance.
+- `docs/registros/CONTEXTO.md`: este registro.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 168 pruebas totales, 163 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas (`web-deploy-plan.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `operations.test.mjs`): 39 aprobadas, 0 fallidas.
+- Pendiente despliegue en `.130` y validación en vivo; la edición de archivos de vhost sigue siendo un paso manual guiado por plantilla (nginx/Apache/Caddy) y la publicación usa `servers.create_web_page` dentro de `fileRoots`.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: servicios web y proxies Linux (bloque 3E)
 
 ### Objetivo

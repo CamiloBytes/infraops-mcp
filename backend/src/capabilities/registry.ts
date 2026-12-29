@@ -30,6 +30,7 @@ import {
   serviceNameSchema,
   shareNameSchema,
   uuidSchema,
+  webDeployPlanFields,
   webPageFileNameSchema,
   webPageHtmlSchema,
   windowsEventExportFields,
@@ -519,6 +520,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     inputSchema: { serverId: serverIdSchema },
     errorMessage: "No se pudo consultar el inventario de servicios web",
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxWebInventory(user, serverId),
+  }),
+  defineCapability({
+    name: "servers.web_deploy_plan",
+    description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema, ...webDeployPlanFields },
+    errorMessage: "No se pudo generar el plan de despliegue web",
+    handler: async ({ serverId, ...input }, { user, infrastructure }) => infrastructure.webDeployPlan(user, serverId, input),
   }),
   defineCapability({
     name: "servers.list_firewall_rules",

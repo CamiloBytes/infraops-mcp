@@ -82,6 +82,7 @@ import {
   type FileRootServerSettings,
 } from "./remote-paths.js";
 import { WebPublishing } from "./web-publishing.js";
+import { buildWebDeployPlan } from "./web-deploy-planner.js";
 import { FileChanges, type FileChangeInput } from "./file-changes.js";
 import type { IisPublishTargetsInfo, WebPageResult, WebRootsInfo } from "@infraops/contracts";
 import {
@@ -100,6 +101,7 @@ import {
   windowsEventExportSchema,
   rebootVerificationSchema,
   approvedPowerShellRunSchema,
+  webDeployPlanSchema,
 } from "../validation/inputs.js";
 import { can, canAccessServer, canApproveOwnAction } from "./authorization-service.js";
 
@@ -663,6 +665,34 @@ export class InfrastructureService {
 
   async linuxWebInventory(user: User, serverId: string): Promise<LinuxWebInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.web_inventory", {}, (connector, server, credentials) => connector.getLinuxWebInventory(server, credentials));
+  }
+
+  async webDeployPlan(user: User, serverId: string, input: unknown) {
+    const parsed = webDeployPlanSchema.parse(input ?? {});
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "web.deploy_plan", {}, async (connector, server, credentials) => {
+      if (server.os !== "linux" || server.connector !== "ssh") {
+        throw new ValidationError("El plan de despliegue web solo está disponible para servidores Linux/SSH");
+      }
+      const inventory = await connector.getLinuxWebInventory(server, credentials);
+      if (!inventory.supported) throw new ValidationError("El conector no admite inventario de servicios web Linux");
+      let documentRootAllowed = false;
+      let documentRootReason: string | undefined;
+      try {
+        resolveAllowedRemotePath(server, parsed.documentRoot, false);
+        documentRootAllowed = true;
+      } catch (error) {
+        documentRootReason = error instanceof Error ? error.message : "La carpeta no está dentro de las raíces permitidas";
+      }
+      return buildWebDeployPlan({
+        serverId: server.id,
+        serverName: server.name,
+        os: server.os,
+        inventory,
+        params: parsed,
+        documentRootAllowed,
+        ...(documentRootReason ? { documentRootReason } : {}),
+      });
+    });
   }
 
   async listFirewallRules(user: User, serverId: string, input: { limit?: number } = {}): Promise<FirewallRuleInfo[]> {

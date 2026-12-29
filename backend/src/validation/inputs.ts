@@ -200,3 +200,18 @@ export const windowsEventExportSchema = z.object({
   format: z.enum(["jsonl", "csv"], "El formato debe ser jsonl o csv").optional(),
 }).strict();
 export const windowsEventExportFields = windowsEventExportSchema.shape;
+
+export const webDeployPlanSchema = z.object({
+  webServer: z.enum(["auto", "nginx", "apache2", "caddy", "haproxy"], { message: "El servidor web debe ser auto, nginx, apache2, caddy o haproxy." }).default("auto"),
+  port: z.number().int("El puerto debe ser un entero.").min(1, "El puerto debe estar entre 1 y 65535.").max(65535, "El puerto debe estar entre 1 y 65535.").default(80),
+  serverName: z.string().trim().min(1, "Indica el serverName.").max(253, "El serverName es demasiado largo.")
+    .regex(/^[A-Za-z0-9*_.-]+$/, "Usa un dominio, IP o _ sin rutas ni caracteres especiales.").default("_"),
+  siteName: z.string().trim().min(1, "Indica el nombre del sitio.").max(64, "El nombre del sitio es demasiado largo.")
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "Usa un nombre de sitio sin rutas ni caracteres especiales.")
+    .refine((value) => !value.includes(".."), "El nombre del sitio no es válido.").default("infraops-site"),
+  documentRoot: z.string().trim().min(1, "Indica la carpeta raíz del sitio.").max(512, "La ruta es demasiado larga.")
+    .regex(/^\/[A-Za-z0-9._/-]*$/, "Usa una ruta absoluta de Linux sin caracteres especiales.")
+    .refine((value) => !value.split("/").some((segment) => segment === "." || segment === ".."), "La ruta no puede contener . ni ..")
+    .default("/var/www/infraops-site"),
+}).strict();
+export const webDeployPlanFields = webDeployPlanSchema.shape;
