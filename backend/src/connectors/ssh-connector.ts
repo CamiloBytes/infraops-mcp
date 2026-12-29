@@ -205,14 +205,17 @@ function sshError(error: Error, keyboardInteractiveRequired: boolean): Error {
     : error;
 }
 
-function runSsh(server: ServerRecord, credentials: ServerCredentials, command: string): Promise<string> {
+type SshExecuteOptions = { timeoutMs?: number };
+type SshExecutor = (server: ServerRecord, credentials: ServerCredentials, command: string, options?: SshExecuteOptions) => Promise<string>;
+
+function runSsh(server: ServerRecord, credentials: ServerCredentials, command: string, options?: SshExecuteOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const client = new Client();
     let keyboardInteractiveRequired = false;
     const timer = setTimeout(() => {
       client.end();
       reject(new Error("La conexión SSH excedió el tiempo límite"));
-    }, 15_000);
+    }, options?.timeoutMs ?? 15_000);
     client.on("ready", () => {
       client.exec(command, { pty: false }, (error, stream) => {
         if (error) {
@@ -392,7 +395,7 @@ function runSftp<T>(
 export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector {
   readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web"];
 
-  constructor(private readonly execute: (server: ServerRecord, credentials: ServerCredentials, command: string) => Promise<string> = runSsh) {}
+  constructor(private readonly execute: SshExecutor = runSsh) {}
 
   openTerminal(server: ServerRecord, credentials: ServerCredentials, onData: (data: string) => void, onClose: () => void): Promise<TerminalHandle> {
     return new Promise((resolve, reject) => {
@@ -634,6 +637,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
         installed
           ? `sudo -n apt-get -y install ${shellQuote(name)}`
           : `sudo -n apt-get -y remove ${shellQuote(name)}`,
+        { timeoutMs: 240_000 },
       );
     } else if (current.manager === "zypper") {
       await this.execute(
@@ -642,10 +646,11 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
         installed
           ? `sudo -n zypper --non-interactive install ${shellQuote(name)}`
           : `sudo -n zypper --non-interactive remove ${shellQuote(name)}`,
+        { timeoutMs: 240_000 },
       );
     } else {
       const binary = current.manager === "dnf" ? "dnf" : "yum";
-      await this.execute(server, credentials, `sudo -n ${binary} -y ${installed ? "install" : "remove"} ${shellQuote(name)}`);
+      await this.execute(server, credentials, `sudo -n ${binary} -y ${installed ? "install" : "remove"} ${shellQuote(name)}`, { timeoutMs: 240_000 });
     }
     return this.getLinuxPackageState(server, credentials, name);
   }
@@ -708,13 +713,13 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       const current = await this.readLinuxSecurityUpdates(server, credentials, manager);
       const names = current.updates.map((update) => update.name).filter(isValidLinuxPackageName);
       if (names.length > 0) {
-        await this.execute(server, credentials, `sudo -n apt-get -y --only-upgrade install ${names.map((name) => shellQuote(name)).join(" ")}`);
+        await this.execute(server, credentials, `sudo -n apt-get -y --only-upgrade install ${names.map((name) => shellQuote(name)).join(" ")}`, { timeoutMs: 840_000 });
       }
     } else if (manager === "zypper") {
-      await this.execute(server, credentials, "sudo -n zypper --non-interactive patch --category security");
+      await this.execute(server, credentials, "sudo -n zypper --non-interactive patch --category security", { timeoutMs: 840_000 });
     } else {
       const binary = manager === "dnf" ? "dnf" : "yum";
-      await this.execute(server, credentials, `sudo -n ${binary} -y ${manager === "dnf" ? "upgrade --security" : "update --security"}`);
+      await this.execute(server, credentials, `sudo -n ${binary} -y ${manager === "dnf" ? "upgrade --security" : "update --security"}`, { timeoutMs: 840_000 });
     }
     return this.readLinuxSecurityUpdates(server, credentials, manager);
   }
@@ -738,7 +743,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       : manager === "zypper"
         ? "sudo -n zypper --non-interactive clean -a"
         : `sudo -n ${manager === "dnf" ? "dnf" : "yum"} -y clean all`;
-    await this.execute(server, credentials, command);
+    await this.execute(server, credentials, command, { timeoutMs: 100_000 });
     return this.readLinuxPackageCacheState(server, credentials, manager);
   }
 
