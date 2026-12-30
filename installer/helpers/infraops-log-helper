@@ -9,11 +9,16 @@ FILE=/etc/systemd/journald.conf.d/90-infraops-retention.conf
 journal_available() { /usr/bin/systemctl is-active --quiet systemd-journald 2>/dev/null; }
 reload_journal() { /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || fail "no se pudo reiniciar systemd-journald"; }
 valid_content() {
-  local content="$1"
-  [[ "$content" == "[Journal]"$'\n'"SystemMaxUse="*$'\n' ]] || return 1
-  local value="${content#*SystemMaxUse=}"
-  value="${value%$'\n'}"
-  case "$value" in 50M|100M|200M|500M|1G|2G|5G) return 0 ;; *) return 1 ;; esac
+  local content="$1" line1 rest line2 tail value
+  line1="${content%%$'\n'*}"
+  rest="${content#*$'\n'}"
+  line2="${rest%%$'\n'*}"
+  tail="${rest#*$'\n'}"
+  [[ "$line1" == "[Journal]" ]] || return 1
+  [[ "$line2" == SystemMaxUse=* ]] || return 1
+  value="${line2#SystemMaxUse=}"
+  case "$value" in 50M|100M|200M|500M|1G|2G|5G) ;; *) return 1 ;; esac
+  [[ -z "$tail" ]]
 }
 
 case "$action" in
@@ -35,18 +40,18 @@ case "$action" in
       /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || true
       fail "no se pudo recargar systemd-journald"
     fi
-    [[ -n "$backup" ]] && rm -f "$backup"
+    if [[ -n "$backup" ]]; then rm -f "$backup"; fi
     ;;
   clear)
     journal_available || fail "systemd-journald no esta activo"
     backup=""; [[ -f "$FILE" ]] && { backup="$(mktemp)"; cp -p "$FILE" "$backup"; }
     rm -f "$FILE"
     if ! reload_journal; then
-      [[ -n "$backup" ]] && mv -f "$backup" "$FILE"
+      if [[ -n "$backup" ]]; then mv -f "$backup" "$FILE"; fi
       /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || true
       fail "no se pudo recargar systemd-journald"
     fi
-    [[ -n "$backup" ]] && rm -f "$backup"
+    if [[ -n "$backup" ]]; then rm -f "$backup"; fi
     ;;
   *) fail "accion no valida" ;;
 esac
