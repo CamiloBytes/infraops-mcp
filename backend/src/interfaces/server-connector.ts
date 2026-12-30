@@ -339,6 +339,7 @@ export const connectorCapabilityIds = [
   "linux.files",
   "linux.storage",
   "linux.network",
+  "linux.kernel",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -1617,11 +1618,30 @@ export interface LinuxSysctlConnector {
   setSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState>;
 }
 
+export interface SystemdUnitMaskedState {
+  unitName: string;
+  state: string;
+  masked: boolean;
+}
+
 export interface LinuxSystemdConnector {
   getSystemdUnitEnabledState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitEnabledState>;
   setSystemdUnitEnabled(server: ServerRecord, credentials: ServerCredentials, unitName: string, enabled: boolean): Promise<SystemdUnitEnabledState>;
   getSystemdUnitActiveState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitActiveState>;
   setSystemdUnitActive(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState>;
+  getSystemdUnitMaskedState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitMaskedState>;
+  setSystemdUnitMasked(server: ServerRecord, credentials: ServerCredentials, unitName: string, masked: boolean): Promise<SystemdUnitMaskedState>;
+}
+
+export interface LinuxKernelModuleState {
+  moduleName: string;
+  available: boolean;
+  loaded: boolean;
+}
+
+export interface LinuxKernelConnector {
+  getLinuxKernelModuleState(server: ServerRecord, credentials: ServerCredentials, moduleName: string): Promise<LinuxKernelModuleState>;
+  setLinuxKernelModuleState(server: ServerRecord, credentials: ServerCredentials, moduleName: string, loaded: boolean): Promise<LinuxKernelModuleState>;
 }
 
 export interface LinuxFirewallConnector {
@@ -1705,6 +1725,7 @@ export interface ConnectorCapabilityMap {
   "linux.files": LinuxFilesConnector;
   "linux.storage": LinuxStorageConnector;
   "linux.network": LinuxNetworkConnector;
+  "linux.kernel": LinuxKernelConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

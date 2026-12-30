@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: systemd y kernel avanzados
+
+### Objetivo
+
+Añadir enmascarado/desenmascarado de unidades systemd, soporte de timers/sockets y carga/descarga controlada de módulos de kernel con allowlist y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `SystemdUnitMaskedState`, métodos `getSystemdUnitMaskedState`/`setSystemdUnitMasked`, capability `linux.kernel`, `LinuxKernelModuleState` y `LinuxKernelConnector`.
+- `backend/src/connectors/ssh-connector.ts`: mask/unmask vía `systemctl`, validator de unidades `.service/.timer/.socket`, métodos de módulos vía `/usr/local/sbin/infraops-kernel-helper`.
+- `installer/helpers/infraops-kernel-helper` (nuevo): `module-state|module-load|module-unload` con allowlist de 10 módulos y verificación en `/sys/module`.
+- `backend/src/operations/linux.ts`: `linux.systemd.unit.set_masked` y `linux.kernel.module.set` (críticas, 2 aprobaciones, rollback); schema de unidades ampliado a `.timer/.socket`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 86 a 88 operaciones.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 37 aprobadas, 0 fallidas.
+- Pendiente: instalar helper de kernel y sudoers (`mask`/`unmask` + helper), desplegar y validar en vivo; cron jobs queda pendiente en este bloque.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: red Linux (inventario y DNS)
 
 ### Objetivo

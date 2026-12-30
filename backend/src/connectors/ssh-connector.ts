@@ -31,6 +31,8 @@ import type {
   LinuxFileAclState,
   LinuxFilesConnector,
   LinuxFstabState,
+  LinuxKernelConnector,
+  LinuxKernelModuleState,
   LinuxFsState,
   LinuxLvmLvState,
   LinuxMkfsState,
@@ -101,6 +103,7 @@ import type {
   SystemdUnitAction,
   SystemdUnitActiveState,
   SystemdUnitEnabledState,
+  SystemdUnitMaskedState,
   ServerTerminalConnector,
   SetPermissionsRequest,
   SharedFolderInfo,
@@ -455,8 +458,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -570,7 +573,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   private validateSystemdUnit(unitName: string): void {
-    if (!/^[A-Za-z0-9_.@:-]{1,120}\.service$/.test(unitName)) throw new Error("Unidad systemd no válida");
+    if (!/^[A-Za-z0-9_.@:-]{1,120}\.(service|timer|socket)$/.test(unitName)) throw new Error("Unidad systemd no válida");
   }
 
   async getSystemdUnitEnabledState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitEnabledState> {
@@ -599,6 +602,40 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!["start", "stop", "restart", "reload"].includes(action)) throw new Error("Acción systemd no válida");
     await this.execute(server, credentials, `sudo -n systemctl ${action} ${shellQuote(unitName)}`);
     return this.getSystemdUnitActiveState(server, credentials, unitName);
+  }
+
+  async getSystemdUnitMaskedState(server: ServerRecord, credentials: ServerCredentials, unitName: string): Promise<SystemdUnitMaskedState> {
+    this.validateSystemdUnit(unitName);
+    const raw = await this.execute(server, credentials, `systemctl is-enabled ${shellQuote(unitName)} 2>/dev/null || true`);
+    const state = raw.trim().split(/\r?\n/)[0]?.trim() || "unknown";
+    return { unitName, state, masked: state === "masked" || state === "masked-runtime" };
+  }
+
+  async setSystemdUnitMasked(server: ServerRecord, credentials: ServerCredentials, unitName: string, masked: boolean): Promise<SystemdUnitMaskedState> {
+    this.validateSystemdUnit(unitName);
+    await this.execute(server, credentials, `sudo -n systemctl ${masked ? "mask" : "unmask"} ${shellQuote(unitName)}`);
+    return this.getSystemdUnitMaskedState(server, credentials, unitName);
+  }
+
+  private validateKernelModule(moduleName: string): string {
+    const allowlist = ["8021q", "bonding", "br_netfilter", "bridge", "dummy", "loop", "nf_conntrack", "overlay", "vxlan", "wireguard"];
+    if (typeof moduleName !== "string" || !allowlist.includes(moduleName)) throw new Error("El módulo de kernel no está en la allowlist");
+    return moduleName;
+  }
+
+  async getLinuxKernelModuleState(server: ServerRecord, credentials: ServerCredentials, moduleName: string): Promise<LinuxKernelModuleState> {
+    const safe = this.validateKernelModule(moduleName);
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-kernel-helper module-state ${safe} 2>/dev/null || true`);
+    const [available, loaded] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", "0"];
+    if (available !== "1") return { moduleName: safe, available: false, loaded: false };
+    return { moduleName: safe, available: true, loaded: loaded === "1" };
+  }
+
+  async setLinuxKernelModuleState(server: ServerRecord, credentials: ServerCredentials, moduleName: string, loaded: boolean): Promise<LinuxKernelModuleState> {
+    const safe = this.validateKernelModule(moduleName);
+    if (typeof loaded !== "boolean") throw new Error("El estado del módulo de kernel no es válido");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-kernel-helper module-${loaded ? "load" : "unload"} ${safe}`, { timeoutMs: 30_000 });
+    return this.getLinuxKernelModuleState(server, credentials, safe);
   }
 
   private validateLinuxFirewallPortRule(rule: LinuxFirewallPortRule): LinuxFirewallPortRule {

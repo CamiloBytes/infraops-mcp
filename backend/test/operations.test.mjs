@@ -189,6 +189,8 @@ function makeConnector() {
     apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
   const linuxNetworkState = { dnsAvailable: true, dnsContent: null, routes: new Map(), netplan: new Map() };
+  let systemdMasked = false;
+  const kernelModules = new Map([["dummy", { available: true, loaded: false }]]);
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -271,7 +273,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1198,6 +1200,26 @@ function makeConnector() {
       linuxNetworkState.routes.set(destination, content);
       return this.getLinuxNetworkRouteState(_server, _credentials, destination);
     },
+    async getSystemdUnitMaskedState(_server, _credentials, unitName) {
+      calls.push(["getSystemdUnitMaskedState", unitName]);
+      return { unitName, state: systemdMasked ? "masked" : "enabled", masked: systemdMasked };
+    },
+    async setSystemdUnitMasked(_server, _credentials, unitName, masked) {
+      calls.push(["setSystemdUnitMasked", unitName, masked]);
+      systemdMasked = masked;
+      return this.getSystemdUnitMaskedState(_server, _credentials, unitName);
+    },
+    async getLinuxKernelModuleState(_server, _credentials, moduleName) {
+      calls.push(["getLinuxKernelModuleState", moduleName]);
+      const entry = kernelModules.get(moduleName);
+      return entry ? { moduleName, ...entry } : { moduleName, available: true, loaded: false };
+    },
+    async setLinuxKernelModuleState(_server, _credentials, moduleName, loaded) {
+      calls.push(["setLinuxKernelModuleState", moduleName, loaded]);
+      const entry = kernelModules.get(moduleName) ?? { available: true, loaded: false };
+      kernelModules.set(moduleName, { ...entry, loaded });
+      return this.getLinuxKernelModuleState(_server, _credentials, moduleName);
+    },
     async getLinuxNetplanState(_server, _credentials, name) {
       calls.push(["getLinuxNetplanState", name]);
       const entry = linuxNetworkState.netplan.get(name);
@@ -1359,7 +1381,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 86);
+    assert.equal(catalog.json.operations.length, 88);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1421,6 +1443,8 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.route.set" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.netplan.apply" && entry.supportsRollback === false));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.netplan.confirm" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_masked" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.kernel.module.set" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3815,6 +3839,19 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const missingConfirm = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.netplan.confirm", serverId: linuxServer.id, params: { name: "vlan100" } } });
     assert.equal(missingConfirm.status, 400);
     assert.match(missingConfirm.json.error, /No hay un cambio netplan pendiente/);
+
+    const maskRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.systemd.unit.set_masked", serverId: linuxServer.id, params: { unitName: "nginx.service", masked: true } } });
+    assert.equal(maskRequest.status, 201);
+    const masked = await approveCriticalAndDrain(maskRequest.json.operation.id);
+    assert.equal(masked.status, "succeeded");
+    assert.equal(JSON.parse(masked.result).systemdMasked, true);
+    assert.ok(connector.calls.some((call) => call[0] === "setSystemdUnitMasked" && call[1] === "nginx.service" && call[2] === true));
+    const kernelRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.kernel.module.set", serverId: linuxServer.id, params: { module: "dummy", loaded: true } } });
+    assert.equal(kernelRequest.status, 201);
+    const kernelLoaded = await approveCriticalAndDrain(kernelRequest.json.operation.id);
+    assert.equal(kernelLoaded.status, "succeeded");
+    assert.equal(JSON.parse(kernelLoaded.result).kernelModuleLoaded, true);
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxKernelModuleState" && call[1] === "dummy" && call[2] === true));
   } finally {
     server.close();
     await once(server, "close");

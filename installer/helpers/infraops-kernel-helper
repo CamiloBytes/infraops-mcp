@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+module="${2:-}"
+fail() { echo "$1" >&2; exit 1; }
+ALLOWED=(8021q bonding br_netfilter bridge dummy loop nf_conntrack overlay vxlan wireguard)
+is_allowed() {
+  local item
+  for item in "${ALLOWED[@]}"; do [[ "$item" == "$1" ]] && return 0; done
+  return 1
+}
+loaded() { [[ -d "/sys/module/$1" ]]; }
+
+case "$action" in
+  module-state)
+    is_allowed "$module" || fail "modulo no permitido"
+    if command -v modprobe >/dev/null 2>&1; then
+      if loaded "$module"; then echo "1|1"; else echo "1|0"; fi
+    else
+      echo "0|0"
+    fi
+    ;;
+  module-load)
+    is_allowed "$module" || fail "modulo no permitido"
+    command -v modprobe >/dev/null 2>&1 || fail "modprobe no disponible"
+    if ! loaded "$module"; then modprobe "$module" >/dev/null 2>&1 || fail "modprobe fallo"; fi
+    loaded "$module" || fail "no se pudo verificar el modulo cargado"
+    ;;
+  module-unload)
+    is_allowed "$module" || fail "modulo no permitido"
+    command -v modprobe >/dev/null 2>&1 || fail "modprobe no disponible"
+    if loaded "$module"; then modprobe -r "$module" >/dev/null 2>&1 || fail "modprobe -r fallo"; fi
+    if loaded "$module"; then fail "el modulo sigue cargado"; fi
+    ;;
+  *) fail "accion no valida" ;;
+esac

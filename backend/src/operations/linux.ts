@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineOperation } from "./controlled-operation.js";
+import { defineOperation, failPrecondition } from "./controlled-operation.js";
 
 const sysctlAllowlist = {
   "net.ipv4.ip_forward": { min: 0, max: 1 },
@@ -21,7 +21,7 @@ const sysctlSchema = z.object({
   }
 });
 
-const systemdUnitNameSchema = z.string().trim().min(1, "Indica el nombre de la unidad systemd.").max(120).regex(/^[A-Za-z0-9_.@:-]+\.service$/, "Usa un nombre de unidad .service válido sin rutas ni comodines.");
+const systemdUnitNameSchema = z.string().trim().min(1, "Indica el nombre de la unidad systemd.").max(120).regex(/^[A-Za-z0-9_.@:-]+\.(service|timer|socket)$/, "Usa un nombre de unidad .service válido sin rutas ni comodines.");
 const systemdUnitSchema = z.object({
   unitName: systemdUnitNameSchema,
   enabled: z.boolean(),
@@ -29,6 +29,12 @@ const systemdUnitSchema = z.object({
 const systemdActiveSchema = z.object({
   unitName: systemdUnitNameSchema,
   action: z.enum(["start", "stop", "restart", "reload"], { message: "La acción debe ser start, stop, restart o reload." }),
+}).strict();
+
+const systemdMaskedSchema = z.object({ unitName: systemdUnitNameSchema, masked: z.boolean() }).strict();
+const kernelModuleSchema = z.object({
+  module: z.enum(["8021q", "bonding", "br_netfilter", "bridge", "dummy", "loop", "nf_conntrack", "overlay", "vxlan", "wireguard"], { message: "El módulo de kernel no está en la allowlist." }),
+  loaded: z.boolean(),
 }).strict();
 
 export const linuxOperations = [
@@ -128,5 +134,59 @@ export const linuxOperations = [
       if (action !== "start" && action !== "stop" && action !== "restart" && action !== "reload") throw new Error("Acción systemd no válida");
       await connector.setSystemdUnitActive(server, credentials, String(params.unitName), action);
     },
+  }),
+  defineOperation({
+    id: "linux.systemd.unit.set_masked",
+    version: 1,
+    title: "Enmascarar o desenmascarar unidad systemd",
+    description: "Ejecuta systemctl mask/unmask sobre una unidad .service/.timer/.socket, verifica el estado y revierte si falla. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 30_000, maxAttempts: 1, supportsRollback: true,
+    schema: systemdMaskedSchema,
+    summarize: (params: { unitName: string; masked: boolean }) => `${params.masked ? "Enmascarar" : "Desenmascarar"} unidad ${params.unitName}`,
+    connectorCapability: "linux.systemd",
+    examples: [{ unitName: "nginx.service", masked: false }],
+    warnings: ["Enmascarar una unidad impide iniciarla incluso manualmente hasta desenmascararla.", "Solo aplica a unidades .service, .timer o .socket existentes."],
+    async readState({ connector, server, credentials, params }) {
+      const unitName = String(params.unitName);
+      const state = await connector.getSystemdUnitMaskedState(server, credentials, unitName);
+      return { value: state.masked, target: `systemd:${unitName}`, snapshot: { state: state.state } };
+    },
+    requestedValue: (params) => Boolean(params.masked),
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { state?: string } | undefined;
+      if (snapshot?.state === "not-found") failPrecondition("La unidad systemd no existe en el servidor");
+      if (state.value === Boolean(params.masked)) failPrecondition(params.masked ? "La unidad ya está enmascarada" : "La unidad ya está desenmascarada");
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      await connector.setSystemdUnitMasked(server, credentials, String(params.unitName), value === true);
+    },
+    resultExtras: (state) => ({ systemdMasked: state.value === true }),
+  }),
+  defineOperation({
+    id: "linux.kernel.module.set",
+    version: 1,
+    title: "Cargar o descargar módulo de kernel permitido",
+    description: "Carga o descarga un módulo de kernel de la allowlist mediante el helper root controlado, verifica su estado en /sys/module y revierte si falla. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 30_000, maxAttempts: 1, supportsRollback: true,
+    schema: kernelModuleSchema,
+    summarize: (params: { module: string; loaded: boolean }) => `${params.loaded ? "Cargar" : "Descargar"} módulo ${params.module}`,
+    connectorCapability: "linux.kernel",
+    examples: [{ module: "dummy", loaded: true }],
+    warnings: ["Cargar o descargar módulos de kernel puede afectar la red o el almacenamiento del servidor.", "Solo se aceptan módulos de la allowlist; el helper usa modprobe fijo y verifica /sys/module."],
+    async readState({ connector, server, credentials, params }) {
+      const name = String(params.module);
+      const state = await connector.getLinuxKernelModuleState(server, credentials, name);
+      return { value: state.loaded, target: `kernel_module:${name}`, snapshot: { available: state.available } };
+    },
+    requestedValue: (params) => Boolean(params.loaded),
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { available?: boolean } | undefined;
+      if (snapshot?.available !== true) failPrecondition("El helper de módulos de kernel o modprobe no están disponibles en el servidor");
+      if (state.value === Boolean(params.loaded)) failPrecondition(params.loaded ? "El módulo ya está cargado" : "El módulo no está cargado");
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      await connector.setLinuxKernelModuleState(server, credentials, String(params.module), value === true);
+    },
+    resultExtras: (state) => ({ kernelModuleLoaded: state.value === true }),
   }),
 ];
