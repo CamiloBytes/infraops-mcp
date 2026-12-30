@@ -1,5 +1,24 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: multi-distro y CI
+
+### Objetivo
+
+Agregar pipeline CI y fixtures de compatibilidad multi-distro (Debian, Rocky, AlmaLinux, SUSE) para detección de sistema/gestor de paquetes, actualizaciones pendientes y firewalld.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `.github/workflows/ci.yml` (nuevo): `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm lint`, `pnpm test` con Node 24 y `OPENSSL_BIN=/usr/bin/openssl`.
+- `backend/test/linux-multidistro.test.mjs` (nuevo): fixtures Debian/Rocky/AlmaLinux/openSUSE para `parseLinuxSystemInventory`; actualizaciones `apt`/`dnf`/`zypper` y estado `firewalld`.
+- `docs/guias/MATRIZ_PARIDAD_LINUX_WINDOWS.md`.
+
+### Resultado y validación
+
+- Pruebas dirigidas: 3 aprobadas, 0 fallidas.
+- `pnpm lint`: correcto.
+- Pendiente: ejecución real en laboratorios Debian/Rocky/Alma/SUSE (solo `.130` Ubuntu validado en vivo).
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: servicios web de aplicación Linux
 
 ### Objetivo
