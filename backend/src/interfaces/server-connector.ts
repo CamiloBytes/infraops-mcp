@@ -839,6 +839,7 @@ export interface ServerInventoryConnector {
   getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory>;
   getLinuxSshConfig(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSshConfigInventory>;
   getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory>;
+  getLinuxSystemInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSystemInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -992,6 +993,74 @@ export interface LinuxWebSiteCreateInput {
   port: number;
   serverName: string;
   documentRoot: string;
+}
+
+export interface LinuxAuthorizedKeyState {
+  userName: string;
+  file: string;
+  present: boolean;
+  userExists: boolean;
+  isSystem: boolean;
+}
+
+export interface LinuxSudoersTemplateState {
+  template: string;
+  groupName: string;
+  file: string;
+  present: boolean;
+  groupExists: boolean;
+  isSystem: boolean;
+}
+
+export interface LinuxSystemInventory {
+  supported: boolean;
+  system: {
+    hostname: string | null;
+    osId: string | null;
+    osVersion: string | null;
+    osPretty: string | null;
+    kernel: string | null;
+    architecture: string | null;
+    virtualization: string | null;
+    bootTime: string | null;
+    uptime: string | null;
+    timezone: string | null;
+    locale: string | null;
+    packageManagers: string[];
+    initSystem: string | null;
+  };
+  resources: {
+    cpuModel: string | null;
+    cpuCount: number | null;
+    loadAverage: string | null;
+    memoryTotalKb: number | null;
+    memoryAvailableKb: number | null;
+    swapTotalKb: number | null;
+    swapFreeKb: number | null;
+  };
+  systemd: { failedUnits: string[]; timers: string[]; sockets: string[] };
+  storage: {
+    blockDevices: Array<{ name: string; size: string | null; type: string | null; mountpoint: string | null; fstype: string | null }>;
+    lvm: { pvs: string[]; vgs: string[]; lvs: string[] };
+    raid: string[];
+    smartAvailable: boolean;
+    inodes: Array<{ filesystem: string; inodes: number | null; used: number | null; usePercent: string | null }>;
+  };
+  network: {
+    links: Array<{ name: string; state: string | null; mtu: number | null; mac: string | null }>;
+    defaultRoute: string | null;
+    firewallBackends: string[];
+  };
+  security: {
+    selinux: { available: boolean; mode: string | null };
+    apparmor: { available: boolean; enabled: boolean | null };
+    uidZeroUsers: string[];
+    sudoGroupMembers: string[];
+    activeSessions: string[];
+    lastLogins: string[];
+  };
+  packages: { kernelPackages: string[] };
+  containers: Array<{ name: string; version: string | null; active: boolean | null }>;
 }
 
 export interface LinuxWebInventory {
@@ -1330,6 +1399,10 @@ export interface LinuxAccessConnector {
   setLinuxGroupMember(server: ServerRecord, credentials: ServerCredentials, groupName: string, userName: string, member: boolean): Promise<LinuxGroupState>;
   getLinuxSshDirectiveState(server: ServerRecord, credentials: ServerCredentials, directive: string): Promise<LinuxSshDirectiveState>;
   setLinuxSshDropIn(server: ServerRecord, credentials: ServerCredentials, directive: string, content: string | null): Promise<LinuxSshDirectiveState>;
+  getLinuxAuthorizedKeyState(server: ServerRecord, credentials: ServerCredentials, userName: string, publicKey: string): Promise<LinuxAuthorizedKeyState>;
+  setLinuxAuthorizedKey(server: ServerRecord, credentials: ServerCredentials, userName: string, publicKey: string, present: boolean): Promise<LinuxAuthorizedKeyState>;
+  getLinuxSudoersTemplateState(server: ServerRecord, credentials: ServerCredentials, template: string, groupName: string): Promise<LinuxSudoersTemplateState>;
+  setLinuxSudoersTemplate(server: ServerRecord, credentials: ServerCredentials, template: string, groupName: string, present: boolean): Promise<LinuxSudoersTemplateState>;
 }
 
 export interface LinuxWebConnector {

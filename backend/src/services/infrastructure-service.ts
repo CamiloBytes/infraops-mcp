@@ -14,6 +14,7 @@ import {
   type FolderUsage,
   type IisInventory,
   type LinuxSshConfigInventory,
+  type LinuxSystemInventory,
   type LinuxWebInventory,
   type ListeningPort,
   type LogLevel,
@@ -665,6 +666,10 @@ export class InfrastructureService {
 
   async linuxWebInventory(user: User, serverId: string): Promise<LinuxWebInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.web_inventory", {}, (connector, server, credentials) => connector.getLinuxWebInventory(server, credentials));
+  }
+
+  async linuxSystemInventory(user: User, serverId: string): Promise<LinuxSystemInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.system_inventory", {}, (connector, server, credentials) => connector.getLinuxSystemInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

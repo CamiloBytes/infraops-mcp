@@ -176,7 +176,11 @@ function makeConnector() {
   const linuxUsers = new Map([
     ["operador_demo", { uid: 1001, gid: 1001, home: "/home/operador_demo", shell: "/bin/bash", locked: false, isSystem: false }],
   ]);
-  const linuxGroups = new Map();
+  const linuxGroups = new Map([
+    ["equipo_demo", { gid: 1002, members: [], isSystem: false }],
+  ]);
+  const linuxAuthorizedKeys = new Map();
+  const linuxSudoersTemplates = new Set();
   const sshDefaultValues = {
     permitrootlogin: "prohibit-password",
     passwordauthentication: "yes",
@@ -887,6 +891,39 @@ function makeConnector() {
         dropInContent: state ? state.dropInContent : null,
       };
     },
+    async getLinuxAuthorizedKeyState(_server, _credentials, userName, publicKey) {
+      calls.push(["getLinuxAuthorizedKeyState", userName]);
+      const entry = linuxUsers.get(userName);
+      return {
+        userName,
+        file: `${entry?.home ?? `/home/${userName}`}/.ssh/authorized_keys`,
+        present: linuxAuthorizedKeys.get(userName)?.has(publicKey) === true,
+        userExists: Boolean(entry),
+        isSystem: entry?.isSystem === true,
+      };
+    },
+    async setLinuxAuthorizedKey(_server, _credentials, userName, publicKey, present) {
+      calls.push(["setLinuxAuthorizedKey", userName, present]);
+      const set = linuxAuthorizedKeys.get(userName) ?? new Set();
+      if (present) set.add(publicKey); else set.delete(publicKey);
+      linuxAuthorizedKeys.set(userName, set);
+      return this.getLinuxAuthorizedKeyState(_server, _credentials, userName, publicKey);
+    },
+    async getLinuxSudoersTemplateState(_server, _credentials, template, groupName) {
+      calls.push(["getLinuxSudoersTemplateState", template, groupName]);
+      const entry = linuxGroups.get(groupName);
+      return {
+        template, groupName, file: `/etc/sudoers.d/infraops-${template}-${groupName}`,
+        present: linuxSudoersTemplates.has(`${template}:${groupName}`),
+        groupExists: Boolean(entry), isSystem: entry?.isSystem === true,
+      };
+    },
+    async setLinuxSudoersTemplate(_server, _credentials, template, groupName, present) {
+      calls.push(["setLinuxSudoersTemplate", template, groupName, present]);
+      const key = `${template}:${groupName}`;
+      if (present) linuxSudoersTemplates.add(key); else linuxSudoersTemplates.delete(key);
+      return this.getLinuxSudoersTemplateState(_server, _credentials, template, groupName);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1032,7 +1069,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 62);
+    assert.equal(catalog.json.operations.length, 65);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1072,6 +1109,9 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.create" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.delete" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.service.prepare" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.ssh.authorized_key.add" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.ssh.authorized_key.remove" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sudoers.template.set" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -2955,6 +2995,69 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(duplicateSsh.status, 400);
     assert.match(duplicateSsh.json.error, /ya tiene ese valor/);
 
+    const testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operador@ejemplo";
+    const keyAddPreview = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.authorized_key.add", serverId: linuxServer.id, params: { userName: "operador_demo", publicKey: testPublicKey } },
+    });
+    assert.equal(keyAddPreview.status, 200);
+    assert.equal(keyAddPreview.json.preview.before, "absent");
+    assert.equal(keyAddPreview.json.preview.requested, "present");
+    const keyAddRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.authorized_key.add", serverId: linuxServer.id, params: { userName: "operador_demo", publicKey: testPublicKey } },
+    });
+    assert.equal(keyAddRequest.status, 201);
+    const keyAdded = await approveSingleAndDrain(keyAddRequest.json.operation.id);
+    assert.equal(keyAdded.status, "succeeded");
+    assert.equal(JSON.parse(keyAdded.result).authorizedKeysFile, "/home/operador_demo/.ssh/authorized_keys");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxAuthorizedKey" && call[1] === "operador_demo" && call[2] === true));
+    const duplicateKeyAdd = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.authorized_key.add", serverId: linuxServer.id, params: { userName: "operador_demo", publicKey: testPublicKey } },
+    });
+    assert.equal(duplicateKeyAdd.status, 400);
+    assert.match(duplicateKeyAdd.json.error, /ya está autorizada/);
+    const keyRemoveRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.authorized_key.remove", serverId: linuxServer.id, params: { userName: "operador_demo", publicKey: testPublicKey } },
+    });
+    assert.equal(keyRemoveRequest.status, 201);
+    const keyRemoved = await approveSingleAndDrain(keyRemoveRequest.json.operation.id);
+    assert.equal(keyRemoved.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxAuthorizedKey" && call[1] === "operador_demo" && call[2] === false));
+    const missingKeyRemove = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.ssh.authorized_key.remove", serverId: linuxServer.id, params: { userName: "operador_demo", publicKey: testPublicKey } },
+    });
+    assert.equal(missingKeyRemove.status, 400);
+    assert.match(missingKeyRemove.json.error, /no está autorizada/);
+
+    const sudoersTemplateRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sudoers.template.set", serverId: linuxServer.id, params: { template: "service_status", groupName: "equipo_demo", enabled: true } },
+    });
+    assert.equal(sudoersTemplateRequest.status, 201);
+    assert.equal(JSON.parse(sudoersTemplateRequest.json.operation.planJson).requiredApprovals, 2);
+    const sudoersApplied = await approveCriticalAndDrain(sudoersTemplateRequest.json.operation.id);
+    assert.equal(sudoersApplied.status, "succeeded");
+    assert.equal(JSON.parse(sudoersApplied.result).sudoersFile, "/etc/sudoers.d/infraops-service_status-equipo_demo");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxSudoersTemplate" && call[1] === "service_status" && call[2] === "equipo_demo" && call[3] === true));
+    const duplicateSudoersTemplate = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sudoers.template.set", serverId: linuxServer.id, params: { template: "service_status", groupName: "equipo_demo", enabled: true } },
+    });
+    assert.equal(duplicateSudoersTemplate.status, 400);
+    assert.match(duplicateSudoersTemplate.json.error, /ya está aplicada/);
+    const sudoersRemoveRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.sudoers.template.set", serverId: linuxServer.id, params: { template: "service_status", groupName: "equipo_demo", enabled: false } },
+    });
+    assert.equal(sudoersRemoveRequest.status, 201);
+    const sudoersRemoved = await approveCriticalAndDrain(sudoersRemoveRequest.json.operation.id);
+    assert.equal(sudoersRemoved.status, "succeeded");
+    assert.equal(JSON.parse(sudoersRemoved.result).observed, "absent");
+
     const webPreview = await request("/api/operations/preview", {
       method: "POST", cookie: admin1Cookie,
       body: { operationId: "linux.web.service.reload", serverId: linuxServer.id, params: { service: "nginx", action: "reload" } },
@@ -4316,4 +4419,43 @@ test("SSH: creación y eliminación de vhosts nginx usa helper root-owned con va
   await assert.rejects(() => connector.createLinuxWebSite(serverRecord, credentials, {
     webServer: "apache2", siteName: "demo", port: 80, serverName: "_", documentRoot: "/var/www/demo",
   }), /no está instalado/);
+});
+
+test("SSH: authorized_keys y plantillas sudoers usan el helper root con llave en base64", async () => {
+  const commands = [];
+  let keyPresent = false;
+  let templatePresent = false;
+  const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@demo";
+  const encoded = Buffer.from(key, "utf8").toString("base64");
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("getent passwd 'operador_demo'")) return "operador_demo:x:1001:1001::/home/operador_demo:/bin/bash\n";
+    if (command.startsWith("sudo -n passwd -S 'operador_demo'")) return "operador_demo P 2026-01-01\n";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper ssh-key state operador_demo ")) return keyPresent ? "present\n" : "absent\n";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper ssh-key add operador_demo ")) { keyPresent = true; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper ssh-key remove operador_demo ")) { keyPresent = false; return ""; }
+    if (command.startsWith("getent group 'equipo_demo'")) return "equipo_demo:x:1002:\n";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper sudoers-template state service_status equipo_demo")) return templatePresent ? "present\n" : "absent\n";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper sudoers-template apply service_status equipo_demo")) { templatePresent = true; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper sudoers-template remove service_status equipo_demo")) { templatePresent = false; return ""; }
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  const initial = await connector.getLinuxAuthorizedKeyState(serverRecord, credentials, "operador_demo", key);
+  assert.equal(initial.present, false);
+  const added = await connector.setLinuxAuthorizedKey(serverRecord, credentials, "operador_demo", key, true);
+  assert.equal(added.present, true);
+  const removed = await connector.setLinuxAuthorizedKey(serverRecord, credentials, "operador_demo", key, false);
+  assert.equal(removed.present, false);
+  assert.ok(commands.some((command) => command === `sudo -n /usr/local/sbin/infraops-access-helper ssh-key add operador_demo '${encoded}'`));
+  const templateInitial = await connector.getLinuxSudoersTemplateState(serverRecord, credentials, "service_status", "equipo_demo");
+  assert.equal(templateInitial.present, false);
+  const templateAdded = await connector.setLinuxSudoersTemplate(serverRecord, credentials, "service_status", "equipo_demo", true);
+  assert.equal(templateAdded.present, true);
+  const templateRemoved = await connector.setLinuxSudoersTemplate(serverRecord, credentials, "service_status", "equipo_demo", false);
+  assert.equal(templateRemoved.present, false);
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-access-helper sudoers-template apply service_status equipo_demo"));
+  await assert.rejects(() => connector.getLinuxAuthorizedKeyState(serverRecord, credentials, "operador_demo", "ssh-ed25519 bad\nkey"), /llave pública/);
+  await assert.rejects(() => connector.getLinuxSudoersTemplateState(serverRecord, credentials, "all_access", "equipo_demo"), /plantilla/);
 });

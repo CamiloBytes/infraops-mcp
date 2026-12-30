@@ -15,6 +15,7 @@ import type {
   FirewallRuleInfo,
   FolderUsage,
   LinuxAccessConnector,
+  LinuxAuthorizedKeyState,
   LinuxFirewallBackend,
   LinuxFirewallConnector,
   LinuxFirewallPortRule,
@@ -27,6 +28,8 @@ import type {
   LinuxSecurityUpdatesState,
   LinuxSshConfigInventory,
   LinuxSshDirectiveState,
+  LinuxSudoersTemplateState,
+  LinuxSystemInventory,
   LinuxUserState,
   LinuxWebConnector,
   LinuxWebSiteCreateInput,
@@ -78,6 +81,7 @@ import type {
   TimeSyncStatus,
 } from "../interfaces/server-connector.js";
 import { validateNetworkProbe } from "../network-probe.js";
+import { parseLinuxSystemInventory, LINUX_SYSTEM_INVENTORY_COMMAND } from "./linux-inventory.js";
 import {
   applyProcessQuery,
   normalizeLogQuery,
@@ -1083,6 +1087,69 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       throw new Error(`El servicio web ${safeService} no quedó activo o su configuración no es válida: ${ready.configTestMessage ?? "sin detalle"}`);
     }
     return ready;
+  }
+
+  private validateLinuxSshPublicKey(publicKey: string): string {
+    const key = publicKey.trim();
+    if (key.length > 4096 || /[\r\n\u0000]/.test(key) || !/^(ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-dss) [A-Za-z0-9+/]+={0,2}(?: [A-Za-z0-9@._ +-]{0,100})?$/.test(key)) {
+      throw new Error("La llave pública SSH no es válida");
+    }
+    return key;
+  }
+
+  async getLinuxAuthorizedKeyState(server: ServerRecord, credentials: ServerCredentials, userName: string, publicKey: string): Promise<LinuxAuthorizedKeyState> {
+    const user = this.validateLinuxUserOrGroupName(userName, "usuario");
+    const key = this.validateLinuxSshPublicKey(publicKey);
+    const userState = await this.getLinuxUserState(server, credentials, user);
+    const file = `${userState.home ?? `/home/${user}`}/.ssh/authorized_keys`;
+    if (!userState.exists) return { userName: user, file, present: false, userExists: false, isSystem: false };
+    const encoded = Buffer.from(key, "utf8").toString("base64");
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper ssh-key state ${user} ${shellQuote(encoded)} 2>/dev/null || true`);
+    return { userName: user, file, present: raw.trim().split(/\r?\n/).pop()?.trim() === "present", userExists: true, isSystem: userState.isSystem };
+  }
+
+  async setLinuxAuthorizedKey(server: ServerRecord, credentials: ServerCredentials, userName: string, publicKey: string, present: boolean): Promise<LinuxAuthorizedKeyState> {
+    const user = this.validateLinuxUserOrGroupName(userName, "usuario");
+    const key = this.validateLinuxSshPublicKey(publicKey);
+    if (typeof present !== "boolean") throw new Error("El estado de la llave autorizada no es válido");
+    const current = await this.getLinuxAuthorizedKeyState(server, credentials, user, key);
+    if (!current.userExists) throw new Error("El usuario no existe");
+    if (current.present === present) return current;
+    const encoded = Buffer.from(key, "utf8").toString("base64");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper ssh-key ${present ? "add" : "remove"} ${user} ${shellQuote(encoded)}`);
+    return this.getLinuxAuthorizedKeyState(server, credentials, user, key);
+  }
+
+  private validateLinuxSudoersTemplate(template: string): string {
+    if (template !== "service_status" && template !== "service_reload" && template !== "log_readonly") {
+      throw new Error("La plantilla de sudoers no está permitida");
+    }
+    return template;
+  }
+
+  async getLinuxSudoersTemplateState(server: ServerRecord, credentials: ServerCredentials, template: string, groupName: string): Promise<LinuxSudoersTemplateState> {
+    const safeTemplate = this.validateLinuxSudoersTemplate(template);
+    const group = this.validateLinuxUserOrGroupName(groupName, "grupo");
+    const groupState = await this.getLinuxGroupState(server, credentials, group);
+    const file = `/etc/sudoers.d/infraops-${safeTemplate}-${group}`;
+    if (!groupState.exists) return { template: safeTemplate, groupName: group, file, present: false, groupExists: false, isSystem: false };
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper sudoers-template state ${safeTemplate} ${group} 2>/dev/null || true`);
+    return { template: safeTemplate, groupName: group, file, present: raw.trim().split(/\r?\n/).pop()?.trim() === "present", groupExists: true, isSystem: groupState.isSystem };
+  }
+
+  async setLinuxSudoersTemplate(server: ServerRecord, credentials: ServerCredentials, template: string, groupName: string, present: boolean): Promise<LinuxSudoersTemplateState> {
+    const safeTemplate = this.validateLinuxSudoersTemplate(template);
+    const group = this.validateLinuxUserOrGroupName(groupName, "grupo");
+    if (typeof present !== "boolean") throw new Error("El estado de la plantilla sudoers no es válido");
+    const current = await this.getLinuxSudoersTemplateState(server, credentials, safeTemplate, group);
+    if (!current.groupExists) throw new Error("El grupo no existe");
+    if (current.present === present) return current;
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper sudoers-template ${present ? "apply" : "remove"} ${safeTemplate} ${group}`);
+    return this.getLinuxSudoersTemplateState(server, credentials, safeTemplate, group);
+  }
+
+  async getLinuxSystemInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSystemInventory> {
+    return parseLinuxSystemInventory(await this.execute(server, credentials, LINUX_SYSTEM_INVENTORY_COMMAND));
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {

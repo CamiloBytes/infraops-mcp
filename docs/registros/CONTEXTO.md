@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: authorized_keys, plantillas sudoers e inventario Linux ampliado
+
+### Objetivo
+
+Cerrar el resto del bloque 3D con llaves SSH autorizadas y plantillas `sudoers` aprobadas, y cubrir la sección 2.1 con un inventario/diagnóstico Linux ampliado expuesto por MCP.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: tipos `LinuxAuthorizedKeyState`, `LinuxSudoersTemplateState`, `LinuxSystemInventory`; métodos en `LinuxAccessConnector` y `getLinuxSystemInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/ssh-connector.ts`: `getLinuxAuthorizedKeyState`/`setLinuxAuthorizedKey` y `getLinuxSudoersTemplateState`/`setLinuxSudoersTemplate` mediante `/usr/local/sbin/infraops-access-helper`; `getLinuxSystemInventory`.
+- `backend/src/connectors/linux-inventory.ts` (nuevo): comando compuesto de solo lectura y parser puro `parseLinuxSystemInventory`.
+- `backend/src/connectors/winrm-connector.ts`: stub `getLinuxSystemInventory` con `supported:false`.
+- `backend/src/operations/linux/access.ts`: `linux.ssh.authorized_key.add`, `linux.ssh.authorized_key.remove` y `linux.sudoers.template.set`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 62 a 65 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: capability MCP `servers.linux_system_inventory` (`servers:inventory:read`).
+- `backend/test/linux-inventory.test.mjs` (nuevo), `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`, `docs/planes/PLAN_MAESTRO_COBERTURA_EMPRESARIAL.md`, `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 173 pruebas totales, 168 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas (`operations.test.mjs`, `linux-inventory.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`): 38 aprobadas, 0 fallidas.
+- Pendiente desplegar en `.130`, instalar `/usr/local/sbin/infraops-access-helper`, añadir `/usr/local/sbin/infraops-access-helper *` al `sudoers`, y validar en vivo `authorized_keys`, plantilla `sudoers` y `servers.linux_system_inventory`.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: preparación automática de motores web por MCP
 
 ### Objetivo

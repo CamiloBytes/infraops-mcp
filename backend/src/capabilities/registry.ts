@@ -522,6 +522,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxWebInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_system_inventory",
+    description: "Inventario y diagnóstico ampliado de Linux: sistema/distro/kernel/virtualización, CPU/memoria/swap, systemd (unidades fallidas, timers, sockets), discos/LVM/RAID/SMART/inodos, red/firewall, SELinux/AppArmor, UID 0, sudoers/grupos, sesiones, kernels instalados y contenedores.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario ampliado de Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxSystemInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.web_deploy_plan",
     description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
     permission: "servers:inventory:read",

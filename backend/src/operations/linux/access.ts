@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
@@ -33,6 +34,20 @@ const userShellSchema = z.object({
 }).strict();
 const groupSchema = z.object({ groupName: accountNameSchema }).strict();
 const groupMemberSchema = z.object({ groupName: accountNameSchema, userName: accountNameSchema }).strict();
+
+const sshPublicKeySchema = z.string()
+  .trim()
+  .min(1, "Indica la llave pública SSH.")
+  .max(4096, "La llave pública SSH es demasiado larga.")
+  .regex(/^(?:ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-dss) [A-Za-z0-9+/]+={0,2}(?: [A-Za-z0-9@._ +-]{0,100})?$/, "Usa una llave pública SSH válida en una sola línea.");
+const authorizedKeySchema = z.object({ userName: accountNameSchema, publicKey: sshPublicKeySchema }).strict();
+
+const SUDOERS_TEMPLATES = ["service_status", "service_reload", "log_readonly"] as const;
+const sudoersTemplateSchema = z.object({
+  template: z.enum(SUDOERS_TEMPLATES, { message: "La plantilla debe ser service_status, service_reload o log_readonly." }),
+  groupName: accountNameSchema,
+  enabled: z.boolean(),
+}).strict();
 
 const sshDirectiveAllowedValues: Record<string, (value: string) => boolean> = {
   permitrootlogin: (value) => value === "no" || value === "prohibit-password",
@@ -521,6 +536,152 @@ export const linuxAccessOperations = [
         ...(directive ? { sshDirective: directive } : {}),
         ...(snapshot?.dropInFile ? { dropInFile: snapshot.dropInFile } : {}),
       };
+    },
+  }),
+  defineOperation({
+    id: "linux.ssh.authorized_key.add",
+    version: 1,
+    title: "Agregar llave pública SSH autorizada",
+    description: "Agrega una llave pública SSH al archivo authorized_keys de un usuario local normal mediante el helper root controlado, con permisos correctos, verificación y rollback. Nunca expone llaves privadas.",
+    os: "linux",
+    connector: "ssh",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: authorizedKeySchema,
+    summarize: (params: { userName: string }) => `Agregar llave pública SSH autorizada al usuario ${params.userName}`,
+    connectorCapability: "linux.access",
+    examples: [{ userName: "operador_demo", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operador@ejemplo" }],
+    warnings: [
+      "La llave concederá acceso SSH al usuario indicado; verifica que sea la llave pública correcta.",
+      "No se permite operar sobre root, cuentas del sistema ni la cuenta del conector SSH.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxAuthorizedKeyState(server, credentials, String(params.userName), String(params.publicKey));
+      const hash = createHash("sha256").update(String(params.publicKey).trim()).digest("hex").slice(0, 12);
+      return {
+        value: state.present ? "present" : "absent",
+        target: `ssh_authorized_key:${state.userName}:${hash}`,
+        snapshot: { present: state.present, userExists: state.userExists, isSystem: state.isSystem, file: state.file },
+      };
+    },
+    requestedValue: () => "present",
+    validateState(state, { params, credentials }) {
+      const snapshot = state.snapshot as { userExists?: boolean; isSystem?: boolean } | undefined;
+      if (snapshot?.userExists !== true) failPrecondition("El usuario no existe");
+      if (snapshot?.isSystem === true || String(params.userName) === credentials.username) {
+        failPrecondition("No se puede operar sobre una cuenta del sistema ni sobre la cuenta del conector SSH");
+      }
+      if (state.value === "present") failPrecondition("La llave pública ya está autorizada para este usuario");
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      await connector.setLinuxAuthorizedKey(server, credentials, String(params.userName), String(params.publicKey), value === "present");
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { file?: string } | undefined;
+      return { ...(snapshot?.file ? { authorizedKeysFile: snapshot.file } : {}) };
+    },
+  }),
+  defineOperation({
+    id: "linux.ssh.authorized_key.remove",
+    version: 1,
+    title: "Quitar llave pública SSH autorizada",
+    description: "Quita una llave pública SSH del archivo authorized_keys de un usuario local normal mediante el helper root controlado, con verificación y rollback. No opera sobre root, cuentas del sistema ni la cuenta del conector SSH.",
+    os: "linux",
+    connector: "ssh",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_reversible",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: authorizedKeySchema,
+    summarize: (params: { userName: string }) => `Quitar llave pública SSH autorizada del usuario ${params.userName}`,
+    connectorCapability: "linux.access",
+    examples: [{ userName: "operador_demo", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operador@ejemplo" }],
+    warnings: [
+      "Quitar una llave puede dejar al usuario sin acceso SSH si era su única llave.",
+      "No se permite operar sobre root, cuentas del sistema ni la cuenta del conector SSH.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxAuthorizedKeyState(server, credentials, String(params.userName), String(params.publicKey));
+      const hash = createHash("sha256").update(String(params.publicKey).trim()).digest("hex").slice(0, 12);
+      return {
+        value: state.present ? "present" : "absent",
+        target: `ssh_authorized_key:${state.userName}:${hash}`,
+        snapshot: { present: state.present, userExists: state.userExists, isSystem: state.isSystem, file: state.file },
+      };
+    },
+    requestedValue: () => "absent",
+    validateState(state, { params, credentials }) {
+      const snapshot = state.snapshot as { userExists?: boolean; isSystem?: boolean } | undefined;
+      if (snapshot?.userExists !== true) failPrecondition("El usuario no existe");
+      if (snapshot?.isSystem === true || String(params.userName) === credentials.username) {
+        failPrecondition("No se puede operar sobre una cuenta del sistema ni sobre la cuenta del conector SSH");
+      }
+      if (state.value !== "present") failPrecondition("La llave pública no está autorizada para este usuario");
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      await connector.setLinuxAuthorizedKey(server, credentials, String(params.userName), String(params.publicKey), value === "present");
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { file?: string } | undefined;
+      return { ...(snapshot?.file ? { authorizedKeysFile: snapshot.file } : {}) };
+    },
+  }),
+  defineOperation({
+    id: "linux.sudoers.template.set",
+    version: 1,
+    title: "Aplicar o quitar plantilla aprobada de sudoers",
+    description: "Aplica o elimina una plantilla aprobada de sudoers para un grupo local no crítico mediante el helper root controlado, validando con visudo antes de instalar y con rollback. Requiere aprobación crítica.",
+    os: "linux",
+    connector: "ssh",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: sudoersTemplateSchema,
+    summarize: (params: { template: string; groupName: string; enabled: boolean }) => `${params.enabled ? "Aplicar" : "Quitar"} plantilla sudoers ${params.template} al grupo ${params.groupName}`,
+    connectorCapability: "linux.access",
+    examples: [{ template: "service_status", groupName: "operadores_demo", enabled: true }],
+    warnings: [
+      "La plantilla concede permisos elevados acotados al grupo indicado; revisa su alcance antes de aprobar.",
+      "Plantillas disponibles: service_status (systemctl status), service_reload (systemctl reload) y log_readonly (journalctl).",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxSudoersTemplateState(server, credentials, String(params.template), String(params.groupName));
+      return {
+        value: state.present ? "present" : "absent",
+        target: `sudoers_template:${state.template}:${state.groupName}`,
+        snapshot: { present: state.present, groupExists: state.groupExists, isSystem: state.isSystem, file: state.file },
+      };
+    },
+    requestedValue: (params) => (params.enabled === true ? "present" : "absent"),
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { groupExists?: boolean; isSystem?: boolean } | undefined;
+      if (snapshot?.groupExists !== true) failPrecondition("El grupo no existe");
+      if (snapshot?.isSystem === true) failPrecondition("No se puede aplicar una plantilla sudoers a un grupo del sistema");
+      if (state.value === (params.enabled === true ? "present" : "absent")) {
+        failPrecondition(params.enabled === true ? "La plantilla ya está aplicada a ese grupo" : "La plantilla no está aplicada a ese grupo");
+      }
+    },
+    async apply({ connector, server, credentials, params }, value) {
+      await connector.setLinuxSudoersTemplate(server, credentials, String(params.template), String(params.groupName), value === "present");
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { file?: string } | undefined;
+      return { ...(snapshot?.file ? { sudoersFile: snapshot.file } : {}) };
     },
   }),
 ];

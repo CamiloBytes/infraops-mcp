@@ -61,6 +61,7 @@ import type {
   WindowsBiosDetails,
   WindowsCertificateConnector,
   LinuxSshConfigInventory,
+  LinuxSystemInventory,
   LinuxWebInventory,
   WindowsCertificateInfo,
   WindowsCertificatesInventory,
@@ -1184,6 +1185,20 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async getLinuxWebInventory(): Promise<LinuxWebInventory> {
     return { supported: false, services: [], sites: [] };
+  }
+
+  async getLinuxSystemInventory(): Promise<LinuxSystemInventory> {
+    return {
+      supported: false,
+      system: { hostname: null, osId: null, osVersion: null, osPretty: null, kernel: null, architecture: null, virtualization: null, bootTime: null, uptime: null, timezone: null, locale: null, packageManagers: [], initSystem: null },
+      resources: { cpuModel: null, cpuCount: null, loadAverage: null, memoryTotalKb: null, memoryAvailableKb: null, swapTotalKb: null, swapFreeKb: null },
+      systemd: { failedUnits: [], timers: [], sockets: [] },
+      storage: { blockDevices: [], lvm: { pvs: [], vgs: [], lvs: [] }, raid: [], smartAvailable: false, inodes: [] },
+      network: { links: [], defaultRoute: null, firewallBackends: [] },
+      security: { selinux: { available: false, mode: null }, apparmor: { available: false, enabled: null }, uidZeroUsers: [], sudoGroupMembers: [], activeSessions: [], lastLogins: [] },
+      packages: { kernelPackages: [] },
+      containers: [],
+    };
   }
 
   async getWindowsCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<WindowsCertificatesInventory> {
