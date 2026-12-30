@@ -26,7 +26,7 @@ Implementar backups locales Linux por perfiles fijos con verificación de integr
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 45 aprobadas, 0 fallidas.
 - Helper `/usr/local/sbin/infraops-backup-helper` y sudoers instalados; `06248b3` desplegado en `.130` (catálogo 92 operaciones).
-- Validado en vivo: `servers.linux_backup_inventory` → `supported=true`, `available=true`, directorio `/var/backups/infraops`, 0 backups iniciales; `linux.backup.create` `rt_configs_demo` (`4fd3f47f-a120-44f9-b569-d6511c32dfe6`, 1/1 aprobación) → `succeeded`, `verified=true`, archivo `/var/backups/infraops/rt_configs_demo.tar.gz` de 37.422 bytes, SHA-256 `34c2b397...7b1c5a`, `valid=true`; retiro `linux.backup.remove` (`5a03016b-f330-403e-b57f-6fbd99a1978b`, 1/1) → `succeeded`, `verified=true`; inventario final 0 backups y 0 operaciones activas.
+- Validado en vivo: `servers.linux_backup_inventory` → `supported=true`, `available=true`, directorio `/var/backups/infraops`, 0 backups iniciales; `linux.backup.create` `rt_configs_demo` (`4fd3f47f-a120-44f9-b569-d6511c32dfe6`, 1/1 aprobación) → `succeeded`, `verified=true`, archivo `/var/backups/infraops/rt_configs_demo.tar.gz` de 37.422 bytes, SHA-256 `34c2b397...7b1c5a`, `valid=true`; retiro `linux.backup.remove` (`5a03016b-f330-403e-b57f-6fbd99a1978b`, 1/1) → pendiente de aprobación; inventario actual 1 backup y 1 operación activa.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: logs y diagnóstico Linux
 
