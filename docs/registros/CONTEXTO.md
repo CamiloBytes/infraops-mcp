@@ -25,7 +25,7 @@ Cerrar el resto del bloque 3D con llaves SSH autorizadas y plantillas `sudoers` 
 - `pnpm lint`: correcto.
 - `pnpm test` con `OPENSSL_BIN` configurado: 173 pruebas totales, 168 aprobadas, 0 fallidas y 5 omitidas.
 - Pruebas dirigidas (`operations.test.mjs`, `linux-inventory.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`): 38 aprobadas, 0 fallidas.
-- Pendiente desplegar en `.130`, instalar `/usr/local/sbin/infraops-access-helper`, añadir `/usr/local/sbin/infraops-access-helper *` al `sudoers`, y validar en vivo `authorized_keys`, plantilla `sudoers` y `servers.linux_system_inventory`.
+- Validado en vivo en `.130` con `/usr/local/sbin/infraops-access-helper` y regla sudoers: `servers.linux_system_inventory` devolvió sistema/recursos/systemd/almacenamiento/red/seguridad/kernels/contenedores (Ubuntu 26.04, kernel 7.0.0-56, vmware, 2 vCPU, 31 sockets, ufw; corrección de nombres de timers en `33d9d01`); `linux.ssh.authorized_key.add`/`remove` sobre usuario temporal `ssh_demo` (`f0983746...`, `21488e6a...`, `absent → present → absent`, `verified=true`); `linux.sudoers.template.set` `service_status` sobre grupo temporal `sudo_demo` (`743da92f...`, `9c50aece...`, 2/2 aprobaciones, `absent → present → absent`, `verified=true`); usuario y grupo temporales eliminados (`a804f4f7...`, `d6205f9c...`, 2/2 aprobaciones). Sin operaciones activas al finalizar. La tool `servers.linux_system_inventory` requiere refrescar el catálogo del cliente OpenCode para aparecer en `tools`.
 
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: preparación automática de motores web por MCP
 
