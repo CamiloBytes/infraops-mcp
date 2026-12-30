@@ -220,6 +220,7 @@ export const linuxOperations = [
     validateState(state, { params }) {
       const s = state.snapshot as { available?: boolean } | undefined;
       if (s?.available !== true) failPrecondition("cron no está disponible en el servidor");
+      if (params.enabled === true && String(params.user) === "root") failPrecondition("No se permite programar trabajos cron como root; usa un usuario local no root");
       if (params.enabled === true && state.value === "present") failPrecondition("Ya existe un trabajo cron con ese nombre; retíralo antes de recrearlo");
       if (params.enabled === false && state.value !== "present") failPrecondition("El trabajo cron no existe");
     },
