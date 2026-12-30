@@ -335,6 +335,7 @@ export const connectorCapabilityIds = [
   "linux.access",
   "linux.web",
   "linux.power",
+  "linux.security",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -841,6 +842,7 @@ export interface ServerInventoryConnector {
   getLinuxSshConfig(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSshConfigInventory>;
   getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory>;
   getLinuxSystemInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSystemInventory>;
+  getLinuxSecurityInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1025,6 +1027,51 @@ export interface LinuxPowerConnector {
   getLinuxPowerState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState>;
   scheduleLinuxPower(server: ServerRecord, credentials: ServerCredentials, action: LinuxPowerAction, delaySeconds: number): Promise<LinuxPowerState>;
   cancelLinuxPower(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState>;
+}
+
+export type LinuxSelinuxMode = "enforcing" | "permissive";
+export type LinuxApparmorMode = "enforce" | "complain";
+
+export interface LinuxSecurityInventory {
+  supported: boolean;
+  selinux: {
+    available: boolean;
+    mode: "enforcing" | "permissive" | "disabled" | null;
+    policy: string | null;
+    booleans: Array<{ name: string; enabled: boolean }>;
+  };
+  apparmor: {
+    available: boolean;
+    enabled: boolean;
+    profiles: Array<{ name: string; mode: "enforce" | "complain" }>;
+  };
+}
+
+export interface LinuxSelinuxModeState {
+  available: boolean;
+  mode: "enforcing" | "permissive" | "disabled" | null;
+}
+
+export interface LinuxSelinuxBooleanState {
+  available: boolean;
+  exists: boolean;
+  enabled: boolean | null;
+}
+
+export interface LinuxApparmorProfileState {
+  available: boolean;
+  exists: boolean;
+  mode: LinuxApparmorMode | null;
+}
+
+export interface LinuxSecurityConnector {
+  getLinuxSecurityInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityInventory>;
+  getLinuxSelinuxModeState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSelinuxModeState>;
+  setLinuxSelinuxMode(server: ServerRecord, credentials: ServerCredentials, mode: LinuxSelinuxMode): Promise<LinuxSelinuxModeState>;
+  getLinuxSelinuxBooleanState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxSelinuxBooleanState>;
+  setLinuxSelinuxBoolean(server: ServerRecord, credentials: ServerCredentials, name: string, enabled: boolean): Promise<LinuxSelinuxBooleanState>;
+  getLinuxApparmorProfileState(server: ServerRecord, credentials: ServerCredentials, profile: string): Promise<LinuxApparmorProfileState>;
+  setLinuxApparmorProfileMode(server: ServerRecord, credentials: ServerCredentials, profile: string, mode: LinuxApparmorMode): Promise<LinuxApparmorProfileState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1465,6 +1512,7 @@ export interface ConnectorCapabilityMap {
   "linux.access": LinuxAccessConnector;
   "linux.web": LinuxWebConnector;
   "linux.power": LinuxPowerConnector;
+  "linux.security": LinuxSecurityConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

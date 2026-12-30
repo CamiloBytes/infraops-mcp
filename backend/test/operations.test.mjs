@@ -183,6 +183,11 @@ function makeConnector() {
   const linuxSudoersTemplates = new Set();
   let linuxPowerState = { scheduled: false, action: null, scheduledAt: null };
   let failNextLinuxPowerSchedule = false;
+  const linuxSecurityState = {
+    selinux: { available: true, mode: "enforcing", policy: "targeted" },
+    booleans: new Map([["httpd_can_network_connect", false]]),
+    apparmor: { available: true, profiles: new Map([["docker-default", "enforce"]]) },
+  };
   const sshDefaultValues = {
     permitrootlogin: "prohibit-password",
     passwordauthentication: "yes",
@@ -251,7 +256,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -285,6 +290,14 @@ function makeConnector() {
     failNextLinuxWebAction(value) { failNextLinuxWebAction = value; },
     setLinuxPowerState(value) { linuxPowerState = { ...value }; },
     failNextLinuxPowerSchedule(value) { failNextLinuxPowerSchedule = value; },
+    setLinuxSecurityState({ selinuxAvailable, selinuxMode, apparmorAvailable }) {
+      if (selinuxAvailable !== undefined) {
+        linuxSecurityState.selinux.available = selinuxAvailable;
+        if (!selinuxAvailable) linuxSecurityState.selinux.mode = null;
+      }
+      if (selinuxMode !== undefined) linuxSecurityState.selinux.mode = selinuxMode;
+      if (apparmorAvailable !== undefined) linuxSecurityState.apparmor.available = apparmorAvailable;
+    },
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
@@ -946,6 +959,51 @@ function makeConnector() {
       linuxPowerState = { scheduled: false, action: null, scheduledAt: null };
       return { ...linuxPowerState };
     },
+    async getLinuxSecurityInventory() {
+      calls.push(["getLinuxSecurityInventory"]);
+      return {
+        supported: true,
+        selinux: {
+          available: linuxSecurityState.selinux.available,
+          mode: linuxSecurityState.selinux.mode,
+          policy: linuxSecurityState.selinux.policy,
+          booleans: [...linuxSecurityState.booleans.entries()].map(([name, enabled]) => ({ name, enabled })),
+        },
+        apparmor: {
+          available: true,
+          enabled: true,
+          profiles: [...linuxSecurityState.apparmor.profiles.entries()].map(([name, mode]) => ({ name, mode })),
+        },
+      };
+    },
+    async getLinuxSelinuxModeState() {
+      calls.push(["getLinuxSelinuxModeState"]);
+      return { available: linuxSecurityState.selinux.available, mode: linuxSecurityState.selinux.mode };
+    },
+    async setLinuxSelinuxMode(_server, _credentials, mode) {
+      calls.push(["setLinuxSelinuxMode", mode]);
+      linuxSecurityState.selinux.mode = mode;
+      return { available: linuxSecurityState.selinux.available, mode };
+    },
+    async getLinuxSelinuxBooleanState(_server, _credentials, name) {
+      calls.push(["getLinuxSelinuxBooleanState", name]);
+      return { available: linuxSecurityState.selinux.available, exists: linuxSecurityState.booleans.has(name), enabled: linuxSecurityState.booleans.get(name) ?? null };
+    },
+    async setLinuxSelinuxBoolean(_server, _credentials, name, enabled) {
+      calls.push(["setLinuxSelinuxBoolean", name, enabled]);
+      linuxSecurityState.booleans.set(name, enabled);
+      return this.getLinuxSelinuxBooleanState(_server, _credentials, name);
+    },
+    async getLinuxApparmorProfileState(_server, _credentials, profile) {
+      calls.push(["getLinuxApparmorProfileState", profile]);
+      const mode = linuxSecurityState.apparmor.profiles.get(profile) ?? null;
+      return { available: linuxSecurityState.apparmor.available, exists: mode !== null, mode };
+    },
+    async setLinuxApparmorProfileMode(_server, _credentials, profile, mode) {
+      calls.push(["setLinuxApparmorProfileMode", profile, mode]);
+      linuxSecurityState.apparmor.profiles.set(profile, mode);
+      return this.getLinuxApparmorProfileState(_server, _credentials, profile);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1091,7 +1149,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 67);
+    assert.equal(catalog.json.operations.length, 70);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1136,6 +1194,9 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sudoers.template.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.power.schedule" && entry.risk === "change_critical" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.power.cancel" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.selinux.mode.set" && entry.risk === "change_critical" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.selinux.boolean.set" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.apparmor.profile.set_mode" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3260,6 +3321,63 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const linuxFailedPower = await approveCriticalAndDrain(linuxFailingPowerRequest.json.operation.id);
     assert.equal(linuxFailedPower.status, "failed");
     assert.equal(JSON.parse(linuxFailedPower.result).rollback, "succeeded");
+
+    const selinuxModeRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.selinux.mode.set", serverId: linuxServer.id, params: { mode: "permissive" } },
+    });
+    assert.equal(selinuxModeRequest.status, 201);
+    assert.equal(JSON.parse(selinuxModeRequest.json.operation.planJson).requiredApprovals, 2);
+    const selinuxModeApplied = await approveCriticalAndDrain(selinuxModeRequest.json.operation.id);
+    assert.equal(selinuxModeApplied.status, "succeeded");
+    assert.equal(JSON.parse(selinuxModeApplied.result).selinuxMode, "permissive");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxSelinuxMode" && call[1] === "permissive"));
+    const duplicateSelinuxMode = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.selinux.mode.set", serverId: linuxServer.id, params: { mode: "permissive" } },
+    });
+    assert.equal(duplicateSelinuxMode.status, 400);
+    assert.match(duplicateSelinuxMode.json.error, /ya está en modo permissive/);
+    const selinuxBooleanRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.selinux.boolean.set", serverId: linuxServer.id, params: { boolean: "httpd_can_network_connect", enabled: true } },
+    });
+    assert.equal(selinuxBooleanRequest.status, 201);
+    const selinuxBooleanApplied = await approveCriticalAndDrain(selinuxBooleanRequest.json.operation.id);
+    assert.equal(selinuxBooleanApplied.status, "succeeded");
+    const selinuxBooleanResult = JSON.parse(selinuxBooleanApplied.result);
+    assert.equal(selinuxBooleanResult.selinuxBoolean, "httpd_can_network_connect");
+    assert.equal(selinuxBooleanResult.selinuxBooleanValue, "on");
+    const duplicateBoolean = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.selinux.boolean.set", serverId: linuxServer.id, params: { boolean: "httpd_can_network_connect", enabled: true } },
+    });
+    assert.equal(duplicateBoolean.status, 400);
+    assert.match(duplicateBoolean.json.error, /ya está en on/);
+    const apparmorRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.apparmor.profile.set_mode", serverId: linuxServer.id, params: { profile: "docker-default", mode: "complain" } },
+    });
+    assert.equal(apparmorRequest.status, 201);
+    const apparmorApplied = await approveCriticalAndDrain(apparmorRequest.json.operation.id);
+    assert.equal(apparmorApplied.status, "succeeded");
+    const apparmorResult = JSON.parse(apparmorApplied.result);
+    assert.equal(apparmorResult.apparmorProfile, "docker-default");
+    assert.equal(apparmorResult.apparmorMode, "complain");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxApparmorProfileMode" && call[1] === "docker-default" && call[2] === "complain"));
+    const missingProfile = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.apparmor.profile.set_mode", serverId: linuxServer.id, params: { profile: "no-existe", mode: "enforce" } },
+    });
+    assert.equal(missingProfile.status, 400);
+    assert.match(missingProfile.json.error, /no existe en el servidor/);
+    connector.setLinuxSecurityState({ selinuxAvailable: false });
+    const selinuxUnavailable = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.selinux.mode.set", serverId: linuxServer.id, params: { mode: "enforcing" } },
+    });
+    assert.equal(selinuxUnavailable.status, 400);
+    assert.match(selinuxUnavailable.json.error, /SELinux no está habilitado/);
   } finally {
     server.close();
     await once(server, "close");

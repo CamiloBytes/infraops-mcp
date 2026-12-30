@@ -60,6 +60,7 @@ import type {
   ServerInventoryConnector,
   WindowsBiosDetails,
   WindowsCertificateConnector,
+  LinuxSecurityInventory,
   LinuxSshConfigInventory,
   LinuxSystemInventory,
   LinuxWebInventory,
@@ -1185,6 +1186,14 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async getLinuxWebInventory(): Promise<LinuxWebInventory> {
     return { supported: false, services: [], sites: [] };
+  }
+
+  async getLinuxSecurityInventory(): Promise<LinuxSecurityInventory> {
+    return {
+      supported: false,
+      selinux: { available: false, mode: null, policy: null, booleans: [] },
+      apparmor: { available: false, enabled: false, profiles: [] },
+    };
   }
 
   async getLinuxSystemInventory(): Promise<LinuxSystemInventory> {

@@ -5,6 +5,7 @@ import { linuxAccessOperations } from "./linux/access.js";
 import { linuxFirewallOperations } from "./linux/firewall.js";
 import { linuxPackageOperations } from "./linux/packages.js";
 import { linuxPowerOperations } from "./linux/power.js";
+import { linuxSecurityOperations } from "./linux/security.js";
 import { linuxWebOperations } from "./linux/web.js";
 import { linuxWebSiteOperations } from "./linux/web-site-create.js";
 import { windowsCertificateOperations } from "./windows/certificates.js";
@@ -38,6 +39,7 @@ const definitions = [
   ...linuxWebOperations,
   ...linuxWebSiteOperations,
   ...linuxPowerOperations,
+  ...linuxSecurityOperations,
 ];
 
 export type OperationId = (typeof definitions)[number]["id"];

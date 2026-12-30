@@ -13,6 +13,7 @@ import {
   type FirewallRuleInfo,
   type FolderUsage,
   type IisInventory,
+  type LinuxSecurityInventory,
   type LinuxSshConfigInventory,
   type LinuxSystemInventory,
   type LinuxWebInventory,
@@ -679,6 +680,10 @@ export class InfrastructureService {
 
   async linuxSystemInventory(user: User, serverId: string): Promise<LinuxSystemInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.system_inventory", {}, (connector, server, credentials) => connector.getLinuxSystemInventory(server, credentials));
+  }
+
+  async linuxSecurityInventory(user: User, serverId: string): Promise<LinuxSecurityInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.security_inventory", {}, (connector, server, credentials) => connector.getLinuxSecurityInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

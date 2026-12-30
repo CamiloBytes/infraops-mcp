@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: seguridad Linux SELinux y AppArmor
+
+### Objetivo
+
+Implementar el bloque de seguridad del host Linux: inventario de SELinux/AppArmor y operaciones aprobadas para cambiar modo/booleanos SELinux y modo de perfiles AppArmor, con preflight, verificación y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.security`, tipos `LinuxSecurityInventory`, `LinuxSelinuxModeState`, `LinuxSelinuxBooleanState`, `LinuxApparmorProfileState` y `LinuxSecurityConnector`; `getLinuxSecurityInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-security.ts` (nuevo): comando de inventario, allowlist `linuxSelinuxBooleans`, validador y parser puro `parseLinuxSecurityInventory`.
+- `backend/src/connectors/ssh-connector.ts`: implementación de `getLinuxSecurityInventory` y estados/cambios de SELinux/AppArmor vía `/usr/local/sbin/infraops-security-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `getLinuxSecurityInventory` con `supported:false`.
+- `backend/src/operations/linux/security.ts` (nuevo): `linux.selinux.mode.set`, `linux.selinux.boolean.set`, `linux.apparmor.profile.set_mode` (críticas, 2 aprobaciones, rollback).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 67 a 70 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `linuxSecurityInventory` y tool MCP `servers.linux_security_inventory`.
+- `backend/test/linux-security.test.mjs` (nuevo), `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`, `backend/test/connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`.
+- Helper pendiente de bootstrap en `.130`: `/usr/local/sbin/infraops-security-helper`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- Pruebas dirigidas (`linux-security.test.mjs`, `operations.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`): 47 aprobadas, 0 fallidas (antes de la suite completa final).
+- Pendiente: bootstrap del helper y regla sudoers `/usr/local/sbin/infraops-security-helper *`, desplegar y validar en vivo inventario AppArmor, preflight negativo de SELinux y, si `aa-enforce`/`aa-complain` están disponibles, cambio de modo de un perfil con aprobaciones y reversión.
+
 ## Avance — 2026-12-30 — Plataforma / Tiempo real WebSocket en todo el panel
 
 ### Objetivo

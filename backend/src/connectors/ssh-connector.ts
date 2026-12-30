@@ -25,10 +25,17 @@ import type {
   LinuxPackageConnector,
   LinuxPackageManager,
   LinuxPackageState,
+  LinuxApparmorMode,
+  LinuxApparmorProfileState,
   LinuxPowerAction,
   LinuxPowerConnector,
   LinuxPowerState,
+  LinuxSecurityConnector,
+  LinuxSecurityInventory,
   LinuxSecurityUpdatesState,
+  LinuxSelinuxBooleanState,
+  LinuxSelinuxMode,
+  LinuxSelinuxModeState,
   LinuxSshConfigInventory,
   LinuxSshDirectiveState,
   LinuxSudoersTemplateState,
@@ -85,6 +92,7 @@ import type {
 } from "../interfaces/server-connector.js";
 import { validateNetworkProbe } from "../network-probe.js";
 import { parseLinuxSystemInventory, LINUX_SYSTEM_INVENTORY_COMMAND } from "./linux-inventory.js";
+import { isAllowedLinuxSelinuxBoolean, parseLinuxSecurityInventory, LINUX_SECURITY_INVENTORY_COMMAND } from "./linux-security.js";
 import {
   applyProcessQuery,
   normalizeLogQuery,
@@ -400,8 +408,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -1174,6 +1182,63 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async cancelLinuxPower(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState> {
     await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-power-helper cancel", { timeoutMs: 30_000 });
     return this.getLinuxPowerState(server, credentials);
+  }
+
+  async getLinuxSecurityInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityInventory> {
+    return parseLinuxSecurityInventory(await this.execute(server, credentials, LINUX_SECURITY_INVENTORY_COMMAND));
+  }
+
+  private validateLinuxSelinuxMode(mode: string): LinuxSelinuxMode {
+    if (mode !== "enforcing" && mode !== "permissive") throw new Error("El modo SELinux no es válido");
+    return mode;
+  }
+
+  private validateLinuxApparmorProfile(profile: string): string {
+    if (typeof profile !== "string" || profile.length < 1 || profile.length > 200 || !/^[A-Za-z0-9_./:@+-]+$/.test(profile)) {
+      throw new Error("El perfil AppArmor no es válido");
+    }
+    return profile;
+  }
+
+  async getLinuxSelinuxModeState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSelinuxModeState> {
+    const raw = await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-security-helper selinux-mode-state 2>/dev/null || true");
+    const [available, mode] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", ""];
+    const parsed = mode === "enforcing" || mode === "permissive" || mode === "disabled" ? mode : null;
+    return { available: available === "1", mode: parsed };
+  }
+
+  async setLinuxSelinuxMode(server: ServerRecord, credentials: ServerCredentials, mode: LinuxSelinuxMode): Promise<LinuxSelinuxModeState> {
+    const safeMode = this.validateLinuxSelinuxMode(mode);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper selinux-mode-set ${safeMode}`, { timeoutMs: 30_000 });
+    return this.getLinuxSelinuxModeState(server, credentials);
+  }
+
+  async getLinuxSelinuxBooleanState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxSelinuxBooleanState> {
+    if (!isAllowedLinuxSelinuxBoolean(name)) throw new Error("El booleano SELinux no está permitido");
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper selinux-boolean-state ${name} 2>/dev/null || true`);
+    const [available, exists, value] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", "0", ""];
+    return { available: available === "1", exists: exists === "1", enabled: value === "on" ? true : value === "off" ? false : null };
+  }
+
+  async setLinuxSelinuxBoolean(server: ServerRecord, credentials: ServerCredentials, name: string, enabled: boolean): Promise<LinuxSelinuxBooleanState> {
+    if (!isAllowedLinuxSelinuxBoolean(name)) throw new Error("El booleano SELinux no está permitido");
+    if (typeof enabled !== "boolean") throw new Error("El valor del booleano SELinux no es válido");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper selinux-boolean-set ${name} ${enabled ? "on" : "off"}`, { timeoutMs: 30_000 });
+    return this.getLinuxSelinuxBooleanState(server, credentials, name);
+  }
+
+  async getLinuxApparmorProfileState(server: ServerRecord, credentials: ServerCredentials, profile: string): Promise<LinuxApparmorProfileState> {
+    const safeProfile = this.validateLinuxApparmorProfile(profile);
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-state ${shellQuote(safeProfile)} 2>/dev/null || true`);
+    const [available, exists, mode] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", "0", ""];
+    return { available: available === "1", exists: exists === "1", mode: mode === "enforce" || mode === "complain" ? mode : null };
+  }
+
+  async setLinuxApparmorProfileMode(server: ServerRecord, credentials: ServerCredentials, profile: string, mode: LinuxApparmorMode): Promise<LinuxApparmorProfileState> {
+    const safeProfile = this.validateLinuxApparmorProfile(profile);
+    if (mode !== "enforce" && mode !== "complain") throw new Error("El modo del perfil AppArmor no es válido");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-set ${shellQuote(safeProfile)} ${mode}`, { timeoutMs: 30_000 });
+    return this.getLinuxApparmorProfileState(server, credentials, safeProfile);
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {
