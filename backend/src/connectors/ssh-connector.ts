@@ -931,7 +931,12 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxWebServiceState(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName): Promise<LinuxWebServiceState> {
     const safeService = this.validateLinuxWebService(service);
-    const loadRaw = await this.execute(server, credentials, `systemctl show -p LoadState --value ${safeService} 2>/dev/null || true`);
+    const binary = safeService === "apache2" ? "apache2" : safeService;
+    const loadRaw = await this.execute(
+      server,
+      credentials,
+      `command -v ${binary} >/dev/null 2>&1 && systemctl show -p LoadState --value ${safeService} 2>/dev/null || true`,
+    );
     const installed = loadRaw.trim() === "loaded";
     if (!installed) {
       return { service: safeService, unit: safeService, installed: false, active: false, version: null, configTestOk: null, configTestMessage: null };
@@ -967,7 +972,12 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const state = await this.getLinuxWebServiceState(server, credentials, safeService);
     if (!state.installed) throw new Error(`El servicio web ${safeService} no está instalado`);
     if (state.configTestOk !== true) throw new Error(`La configuración de ${safeService} no es válida: ${state.configTestMessage ?? "sin detalle"}`);
-    await this.execute(server, credentials, `sudo -n systemctl ${action} ${safeService}`);
+    try {
+      await this.execute(server, credentials, `sudo -n systemctl ${action} ${safeService}`);
+    } catch (error) {
+      if (safeService !== "caddy" || action !== "reload") throw error;
+      await this.execute(server, credentials, "sudo -n systemctl restart caddy");
+    }
     return this.getLinuxWebServiceState(server, credentials, safeService);
   }
 

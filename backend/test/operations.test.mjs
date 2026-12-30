@@ -4228,9 +4228,7 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
   let configOk = true;
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
-    if (command.startsWith("systemctl show -p LoadState --value ")) {
-      return command.includes(" --value nginx ") || command.endsWith(" --value nginx 2>/dev/null || true") ? "loaded\n" : "not-found\n";
-    }
+    if (command.startsWith("command -v ")) return command.includes("--value nginx") ? "loaded\n" : "";
     if (command.startsWith("systemctl is-active nginx ")) return "active\n";
     if (command.startsWith("nginx -v ")) return "nginx version: nginx/1.24.0\n";
     if (command.startsWith("if sudo -n nginx -t ")) {
@@ -4287,8 +4285,7 @@ test("SSH: creación y eliminación de vhosts nginx usa helper root-owned con va
   let exists = false;
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
-    if (command.startsWith("systemctl show -p LoadState --value nginx")) return "loaded\n";
-    if (command.startsWith("systemctl show -p LoadState --value apache2")) return "not-found\n";
+    if (command.startsWith("command -v ")) return command.includes("--value nginx") ? "loaded\n" : "";
     if (command.startsWith("systemctl is-active nginx")) return "active\n";
     if (command.startsWith("nginx -v ")) return "nginx version: nginx/1.28.3\n";
     if (command.startsWith("if sudo -n nginx -t ")) return "nginx: test is successful\n\n__INFRAOPS_TEST__=ok\n";
