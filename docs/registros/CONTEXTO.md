@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: cron jobs Linux
+
+### Objetivo
+
+Cerrar el bloque Systemd/kernel con gestión aprobada de trabajos cron en `/etc/cron.d/infraops-<nombre>`, con validación estricta y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.cron`, tipos `LinuxCronJobState`/`LinuxCronConnector`.
+- `backend/src/connectors/ssh-connector.ts`: métodos de cron vía `/usr/local/sbin/infraops-cron-helper`.
+- `installer/helpers/infraops-cron-helper` (nuevo): `state|set|restore` con validación de nombre, schedule, usuario no root y comando absoluto sin metacaracteres.
+- `backend/src/operations/linux.ts`: `linux.cron.job.set` (crítica, 2 aprobaciones, rollback).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 88 a 89 operaciones.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 37 aprobadas, 0 fallidas.
+- Pendiente: instalar helper de cron y sudoers, desplegar y validar en vivo.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: systemd y kernel avanzados
 
 ### Objetivo

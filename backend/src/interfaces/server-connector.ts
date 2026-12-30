@@ -340,6 +340,7 @@ export const connectorCapabilityIds = [
   "linux.storage",
   "linux.network",
   "linux.kernel",
+  "linux.cron",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -1644,6 +1645,19 @@ export interface LinuxKernelConnector {
   setLinuxKernelModuleState(server: ServerRecord, credentials: ServerCredentials, moduleName: string, loaded: boolean): Promise<LinuxKernelModuleState>;
 }
 
+export interface LinuxCronJobState {
+  name: string;
+  available: boolean;
+  present: boolean;
+  content: string | null;
+}
+
+export interface LinuxCronConnector {
+  getLinuxCronJobState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxCronJobState>;
+  setLinuxCronJob(server: ServerRecord, credentials: ServerCredentials, name: string, input: { schedule: string; user: string; command: string }): Promise<LinuxCronJobState>;
+  restoreLinuxCronJob(server: ServerRecord, credentials: ServerCredentials, name: string, content: string | null): Promise<LinuxCronJobState>;
+}
+
 export interface LinuxFirewallConnector {
   getLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule): Promise<LinuxFirewallPortState>;
   setLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule, present: boolean): Promise<LinuxFirewallPortState>;
@@ -1726,6 +1740,7 @@ export interface ConnectorCapabilityMap {
   "linux.storage": LinuxStorageConnector;
   "linux.network": LinuxNetworkConnector;
   "linux.kernel": LinuxKernelConnector;
+  "linux.cron": LinuxCronConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

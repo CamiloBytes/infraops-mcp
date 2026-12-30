@@ -191,6 +191,7 @@ function makeConnector() {
   const linuxNetworkState = { dnsAvailable: true, dnsContent: null, routes: new Map(), netplan: new Map() };
   let systemdMasked = false;
   const kernelModules = new Map([["dummy", { available: true, loaded: false }]]);
+  const cronJobs = new Map();
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -273,7 +274,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1200,6 +1201,22 @@ function makeConnector() {
       linuxNetworkState.routes.set(destination, content);
       return this.getLinuxNetworkRouteState(_server, _credentials, destination);
     },
+    async getLinuxCronJobState(_server, _credentials, name) {
+      calls.push(["getLinuxCronJobState", name]);
+      const job = cronJobs.get(name);
+      return job ? { name, available: true, present: true, content: job } : { name, available: true, present: false, content: null };
+    },
+    async setLinuxCronJob(_server, _credentials, name, input) {
+      calls.push(["setLinuxCronJob", name, input.schedule, input.user, input.command]);
+      const content = `# INFRAOPS MANAGED CRON ${name}\n${input.schedule} ${input.user} ${input.command}\n`;
+      cronJobs.set(name, content);
+      return this.getLinuxCronJobState(_server, _credentials, name);
+    },
+    async restoreLinuxCronJob(_server, _credentials, name, content) {
+      calls.push(["restoreLinuxCronJob", name]);
+      if (content === null) cronJobs.delete(name); else cronJobs.set(name, content);
+      return this.getLinuxCronJobState(_server, _credentials, name);
+    },
     async getSystemdUnitMaskedState(_server, _credentials, unitName) {
       calls.push(["getSystemdUnitMaskedState", unitName]);
       return { unitName, state: systemdMasked ? "masked" : "enabled", masked: systemdMasked };
@@ -1381,7 +1398,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 88);
+    assert.equal(catalog.json.operations.length, 89);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1445,6 +1462,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.netplan.confirm" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_masked" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.kernel.module.set" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.cron.job.set" && entry.supportsRollback === true));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3852,6 +3870,18 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(kernelLoaded.status, "succeeded");
     assert.equal(JSON.parse(kernelLoaded.result).kernelModuleLoaded, true);
     assert.ok(connector.calls.some((call) => call[0] === "setLinuxKernelModuleState" && call[1] === "dummy" && call[2] === true));
+
+    const cronRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.cron.job.set", serverId: linuxServer.id, params: { name: "demo", enabled: true, schedule: "0 3 * * *", user: "cparra", command: "/usr/bin/true" } } });
+    assert.equal(cronRequest.status, 201);
+    const cronApplied = await approveCriticalAndDrain(cronRequest.json.operation.id);
+    assert.equal(cronApplied.status, "succeeded");
+    assert.equal(JSON.parse(cronApplied.result).cronJobState, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxCronJob" && call[1] === "demo" && call[2] === "0 3 * * *" && call[3] === "cparra" && call[4] === "/usr/bin/true"));
+    const cronRemove = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.cron.job.set", serverId: linuxServer.id, params: { name: "demo", enabled: false } } });
+    assert.equal(cronRemove.status, 201);
+    const cronRemoved = await approveCriticalAndDrain(cronRemove.json.operation.id);
+    assert.equal(cronRemoved.status, "succeeded");
+    assert.equal(JSON.parse(cronRemoved.result).cronJobState, "absent");
   } finally {
     server.close();
     await once(server, "close");

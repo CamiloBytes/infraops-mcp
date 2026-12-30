@@ -32,6 +32,18 @@ const systemdActiveSchema = z.object({
 }).strict();
 
 const systemdMaskedSchema = z.object({ unitName: systemdUnitNameSchema, masked: z.boolean() }).strict();
+const cronJobSchema = z.object({
+  name: z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "El nombre cron debe usar minúsculas, números, guion o guion bajo."),
+  enabled: z.boolean(),
+  schedule: z.string().trim().min(1).max(100).regex(/^([0-9*/,-]+[ \t]+){4}[0-9*/,-]+$/, "La expresión cron debe tener 5 campos válidos.").optional(),
+  user: z.string().trim().regex(/^[a-z_][a-z0-9_.-]{0,31}$/, "El usuario cron no es válido.").optional(),
+  command: z.string().trim().min(1).max(500).regex(/^\/[A-Za-z0-9_./@%+=:,-]+([ \t]+[A-Za-z0-9_./@%+=:,-]+)*$/, "El comando debe ser una ruta absoluta sin metacaracteres de shell.").optional(),
+}).strict().superRefine((value, context) => {
+  if (!value.enabled) return;
+  if (!value.schedule) context.addIssue({ code: "custom", path: ["schedule"], message: "Indica la expresión cron." });
+  if (!value.user) context.addIssue({ code: "custom", path: ["user"], message: "Indica el usuario no root." });
+  if (!value.command) context.addIssue({ code: "custom", path: ["command"], message: "Indica el comando." });
+});
 const kernelModuleSchema = z.object({
   module: z.enum(["8021q", "bonding", "br_netfilter", "bridge", "dummy", "loop", "nf_conntrack", "overlay", "vxlan", "wireguard"], { message: "El módulo de kernel no está en la allowlist." }),
   loaded: z.boolean(),
@@ -188,5 +200,41 @@ export const linuxOperations = [
       await connector.setLinuxKernelModuleState(server, credentials, String(params.module), value === true);
     },
     resultExtras: (state) => ({ kernelModuleLoaded: state.value === true }),
+  }),
+  defineOperation({
+    id: "linux.cron.job.set",
+    version: 1,
+    title: "Publicar o retirar trabajo cron Linux",
+    description: "Crea o retira un archivo administrado /etc/cron.d/infraops-<nombre> con una expresión cron, usuario no root y comando sin metacaracteres de shell; verifica y restaura el archivo previo si falla. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 30_000, maxAttempts: 1, supportsRollback: true,
+    schema: cronJobSchema,
+    summarize: (params: { name: string; enabled: boolean; schedule?: string; user?: string; command?: string }) => params.enabled ? `Crear cron ${params.name}: ${params.schedule} ${params.user} ${params.command}` : `Retirar cron ${params.name}`,
+    connectorCapability: "linux.cron",
+    examples: [{ name: "demo", enabled: true, schedule: "0 3 * * *", user: "cparra", command: "/usr/bin/true" }],
+    warnings: ["Un trabajo cron se ejecuta periódicamente en el servidor; revisa comando, usuario y frecuencia.", "Solo se permite un usuario local no root, comando con ruta absoluta y sin metacaracteres de shell; cron debe estar instalado."],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxCronJobState(server, credentials, String(params.name));
+      return { value: state.present ? "present" : "absent", target: `cron_job:${state.name}`, snapshot: { available: state.available, present: state.present, content: state.content } };
+    },
+    requestedValue: (params) => params.enabled === true ? "present" : "absent",
+    validateState(state, { params }) {
+      const s = state.snapshot as { available?: boolean } | undefined;
+      if (s?.available !== true) failPrecondition("cron no está disponible en el servidor");
+      if (params.enabled === true && state.value === "present") failPrecondition("Ya existe un trabajo cron con ese nombre; retíralo antes de recrearlo");
+      if (params.enabled === false && state.value !== "present") failPrecondition("El trabajo cron no existe");
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      const s = options.snapshot as { present?: boolean; content?: string | null } | undefined;
+      if (options.revert) {
+        await connector.restoreLinuxCronJob(server, credentials, String(params.name), s?.present && s.content ? s.content : null);
+        return;
+      }
+      if (params.enabled === true) {
+        await connector.setLinuxCronJob(server, credentials, String(params.name), { schedule: String(params.schedule), user: String(params.user), command: String(params.command) });
+      } else {
+        await connector.restoreLinuxCronJob(server, credentials, String(params.name), null);
+      }
+    },
+    resultExtras: (state) => ({ cronJobState: state.value }),
   }),
 ];

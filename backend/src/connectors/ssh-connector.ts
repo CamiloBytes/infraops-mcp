@@ -31,6 +31,8 @@ import type {
   LinuxFileAclState,
   LinuxFilesConnector,
   LinuxFstabState,
+  LinuxCronConnector,
+  LinuxCronJobState,
   LinuxKernelConnector,
   LinuxKernelModuleState,
   LinuxFsState,
@@ -458,8 +460,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -636,6 +638,40 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (typeof loaded !== "boolean") throw new Error("El estado del módulo de kernel no es válido");
     await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-kernel-helper module-${loaded ? "load" : "unload"} ${safe}`, { timeoutMs: 30_000 });
     return this.getLinuxKernelModuleState(server, credentials, safe);
+  }
+
+  private validateCronName(name: string): string {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) throw new Error("El nombre de cron no es válido");
+    return name;
+  }
+
+  async getLinuxCronJobState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxCronJobState> {
+    const safe = this.validateCronName(name);
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-cron-helper state ${safe} 2>/dev/null || true`);
+    const [available, present, encoded] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", "0", ""];
+    if (present !== "1") return { name: safe, available: available === "1", present: false, content: null };
+    let content = "";
+    try { content = Buffer.from(encoded ?? "", "base64").toString("utf8"); } catch { content = ""; }
+    return { name: safe, available: available === "1", present: true, content };
+  }
+
+  async setLinuxCronJob(server: ServerRecord, credentials: ServerCredentials, name: string, input: { schedule: string; user: string; command: string }): Promise<LinuxCronJobState> {
+    const safe = this.validateCronName(name);
+    if (typeof input.schedule !== "string" || input.schedule.length > 100 || /[\r\n\u0000]/.test(input.schedule)) throw new Error("La expresión cron no es válida");
+    if (typeof input.user !== "string" || !/^[a-z_][a-z0-9_.-]{0,31}$/.test(input.user)) throw new Error("El usuario cron no es válido");
+    if (typeof input.command !== "string" || input.command.length > 500 || /[\r\n\u0000]/.test(input.command)) throw new Error("El comando cron no es válido");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-cron-helper set ${safe} ${shellQuote(input.schedule)} ${input.user} ${shellQuote(input.command)}`, { timeoutMs: 30_000 });
+    return this.getLinuxCronJobState(server, credentials, safe);
+  }
+
+  async restoreLinuxCronJob(server: ServerRecord, credentials: ServerCredentials, name: string, content: string | null): Promise<LinuxCronJobState> {
+    const safe = this.validateCronName(name);
+    const encoded = content === null ? "-" : (() => {
+      if (content.length === 0 || content.length > 2000 || content.includes("\u0000")) throw new Error("El snapshot cron no es válido");
+      return Buffer.from(content, "utf8").toString("base64");
+    })();
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-cron-helper restore ${safe} ${encoded === "-" ? "-" : shellQuote(encoded)}`, { timeoutMs: 30_000 });
+    return this.getLinuxCronJobState(server, credentials, safe);
   }
 
   private validateLinuxFirewallPortRule(rule: LinuxFirewallPortRule): LinuxFirewallPortRule {
