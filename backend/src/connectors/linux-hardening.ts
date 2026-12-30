@@ -6,7 +6,7 @@ export const LINUX_HARDENING_INVENTORY_COMMAND = [
   "printf '==SUDO==\\n'",
   "(ls -1 /etc/sudoers.d 2>/dev/null; grep -hE '^[^#].*(NOPASSWD|ALL[[:space:]]*=)' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | head -n 30) | head -n 50",
   "printf '==SSH==\\n'",
-  "sshd -T 2>/dev/null | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication|x11forwarding|maxauthtries|permitemptypasswords) ' | head -n 20 || true",
+  "(sudo -n /usr/sbin/sshd -T 2>/dev/null || /usr/sbin/sshd -T 2>/dev/null) | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication|x11forwarding|maxauthtries|permitemptypasswords) ' | head -n 20 || true",
   "printf '==SUID==\\n'",
   "find /usr /bin /sbin /opt -xdev -perm /6000 -type f 2>/dev/null | head -n 100",
   "printf '==PAM==\\n'",
