@@ -336,6 +336,7 @@ export const connectorCapabilityIds = [
   "linux.web",
   "linux.power",
   "linux.security",
+  "linux.files",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -843,6 +844,8 @@ export interface ServerInventoryConnector {
   getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory>;
   getLinuxSystemInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSystemInventory>;
   getLinuxSecurityInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityInventory>;
+  getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory>;
+  getLinuxSharesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSharesInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1074,6 +1077,83 @@ export interface LinuxSecurityConnector {
   setLinuxSelinuxBoolean(server: ServerRecord, credentials: ServerCredentials, name: string, enabled: boolean): Promise<LinuxSelinuxBooleanState>;
   getLinuxApparmorProfileState(server: ServerRecord, credentials: ServerCredentials, profile: string): Promise<LinuxApparmorProfileState>;
   setLinuxApparmorProfileMode(server: ServerRecord, credentials: ServerCredentials, profile: string, mode: LinuxApparmorMode): Promise<LinuxApparmorProfileState>;
+}
+
+export interface LinuxFileAclEntry {
+  type: "user" | "group";
+  name: string;
+  permissions: string;
+}
+
+export interface LinuxFileAclState {
+  available: boolean;
+  exists: boolean;
+  entries: LinuxFileAclEntry[];
+  rawBase64: string;
+}
+
+export interface LinuxQuotaEntry {
+  filesystem: string;
+  name: string;
+  usedKb: number;
+  softKb: number;
+  hardKb: number;
+}
+
+export interface LinuxQuotaInventory {
+  supported: boolean;
+  filesystems: Array<{ mountpoint: string; options: string }>;
+  users: LinuxQuotaEntry[];
+  groups: LinuxQuotaEntry[];
+}
+
+export interface LinuxQuotaState {
+  available: boolean;
+  exists: boolean;
+  filesystem: string;
+  targetType: "user" | "group";
+  name: string;
+  usedKb: number | null;
+  softKb: number | null;
+  hardKb: number | null;
+}
+
+export interface LinuxSharesInventory {
+  supported: boolean;
+  samba: { available: boolean; active: boolean; shares: SharedFolderInfo[] };
+  nfs: { available: boolean; exports: Array<{ name: string; path: string; clients: string; options: string }> };
+}
+
+export interface LinuxNfsExportState {
+  available: boolean;
+  name: string;
+  present: boolean;
+  content: string | null;
+  path: string | null;
+  clients: string | null;
+  options: string | null;
+}
+
+export interface LinuxSambaShareState {
+  available: boolean;
+  name: string;
+  present: boolean;
+  path: string | null;
+  readOnly: boolean | null;
+}
+
+export interface LinuxFilesConnector {
+  getLinuxFileAclState(server: ServerRecord, credentials: ServerCredentials, root: string, path: string): Promise<LinuxFileAclState>;
+  setLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, entries: LinuxFileAclEntry[]): Promise<LinuxFileAclState>;
+  restoreLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, rawBase64: string): Promise<LinuxFileAclState>;
+  getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory>;
+  getLinuxQuotaState(server: ServerRecord, credentials: ServerCredentials, targetType: "user" | "group", name: string, filesystem: string): Promise<LinuxQuotaState>;
+  setLinuxQuota(server: ServerRecord, credentials: ServerCredentials, targetType: "user" | "group", name: string, filesystem: string, softKb: number, hardKb: number): Promise<LinuxQuotaState>;
+  getLinuxSharesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSharesInventory>;
+  getLinuxNfsExportState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNfsExportState>;
+  setLinuxNfsExport(server: ServerRecord, credentials: ServerCredentials, name: string, content: string | null): Promise<LinuxNfsExportState>;
+  getLinuxSambaShareState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxSambaShareState>;
+  setLinuxSambaShare(server: ServerRecord, credentials: ServerCredentials, name: string, root: string, path: string, readOnly: boolean, present: boolean): Promise<LinuxSambaShareState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1515,6 +1595,7 @@ export interface ConnectorCapabilityMap {
   "linux.web": LinuxWebConnector;
   "linux.power": LinuxPowerConnector;
   "linux.security": LinuxSecurityConnector;
+  "linux.files": LinuxFilesConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

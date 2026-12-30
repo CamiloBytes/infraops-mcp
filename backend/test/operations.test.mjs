@@ -188,6 +188,15 @@ function makeConnector() {
     booleans: new Map([["httpd_can_network_connect", false]]),
     apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
+  const linuxFsState = {
+    acl: new Map([["/var/www/html/demo.txt", [{ type: "user", name: "www-data", permissions: "r--" }]]]),
+    aclSnapshots: new Map(),
+    quotas: new Map([["user:operador_demo:/", { available: true, exists: true, usedKb: 100, softKb: 0, hardKb: 0 }]]),
+    nfsAvailable: true,
+    nfs: new Map(),
+    sambaAvailable: true,
+    samba: new Map(),
+  };
   const sshDefaultValues = {
     permitrootlogin: "prohibit-password",
     passwordauthentication: "yes",
@@ -256,7 +265,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1006,6 +1015,78 @@ function makeConnector() {
       linuxSecurityState.apparmor.profiles.set(profile, mode);
       return this.getLinuxApparmorProfileState(_server, _credentials, profile);
     },
+    async getLinuxFileAclState(_server, _credentials, _root, path) {
+      calls.push(["getLinuxFileAclState", path]);
+      const entries = linuxFsState.acl.get(path) ?? [];
+      const raw = Buffer.from(`# file: ${path}\n`, "utf8").toString("base64");
+      linuxFsState.aclSnapshots.set(raw, structuredClone(entries));
+      return { available: true, exists: true, entries: structuredClone(entries), rawBase64: raw };
+    },
+    async setLinuxFileAcl(_server, _credentials, _root, path, entries) {
+      calls.push(["setLinuxFileAcl", path, entries.length]);
+      const current = linuxFsState.acl.get(path) ?? [];
+      for (const entry of entries) {
+        const index = current.findIndex((item) => item.type === entry.type && item.name === entry.name);
+        if (index >= 0) current[index] = entry; else current.push(entry);
+      }
+      linuxFsState.acl.set(path, current);
+      return this.getLinuxFileAclState(_server, _credentials, _root, path);
+    },
+    async restoreLinuxFileAcl(_server, _credentials, _root, path, rawBase64) {
+      calls.push(["restoreLinuxFileAcl", path]);
+      const entries = linuxFsState.aclSnapshots.get(rawBase64) ?? [];
+      linuxFsState.acl.set(path, structuredClone(entries));
+      return this.getLinuxFileAclState(_server, _credentials, _root, path);
+    },
+    async getLinuxQuotaInventory() {
+      calls.push(["getLinuxQuotaInventory"]);
+      return { supported: true, filesystems: [{ mountpoint: "/", options: "rw,usrquota,grpquota" }], users: [], groups: [] };
+    },
+    async getLinuxQuotaState(_server, _credentials, targetType, name, filesystem) {
+      calls.push(["getLinuxQuotaState", targetType, name, filesystem]);
+      const entry = linuxFsState.quotas.get(`${targetType}:${name}:${filesystem}`);
+      return entry ? { ...entry, targetType, name, filesystem } : { available: true, exists: false, targetType, name, filesystem, usedKb: null, softKb: null, hardKb: null };
+    },
+    async setLinuxQuota(_server, _credentials, targetType, name, filesystem, softKb, hardKb) {
+      calls.push(["setLinuxQuota", targetType, name, filesystem, softKb, hardKb]);
+      const key = `${targetType}:${name}:${filesystem}`;
+      const current = linuxFsState.quotas.get(key) ?? { available: true, exists: true, usedKb: 100, softKb: 0, hardKb: 0 };
+      linuxFsState.quotas.set(key, { ...current, available: true, exists: true, softKb, hardKb });
+      return this.getLinuxQuotaState(_server, _credentials, targetType, name, filesystem);
+    },
+    async getLinuxSharesInventory() {
+      calls.push(["getLinuxSharesInventory"]);
+      return {
+        supported: true,
+        samba: { available: linuxFsState.sambaAvailable, active: true, shares: [] },
+        nfs: { available: linuxFsState.nfsAvailable, exports: [] },
+      };
+    },
+    async getLinuxNfsExportState(_server, _credentials, name) {
+      calls.push(["getLinuxNfsExportState", name]);
+      const entry = linuxFsState.nfs.get(name);
+      return entry ? { ...entry, name } : { available: linuxFsState.nfsAvailable, name, present: false, content: null, path: null, clients: null, options: null };
+    },
+    async setLinuxNfsExport(_server, _credentials, name, content) {
+      calls.push(["setLinuxNfsExport", name, content]);
+      if (content === null) linuxFsState.nfs.delete(name);
+      else {
+        const match = /^(\/\S+)\s+(\S+)\(([^()]+)\)$/.exec(content);
+        linuxFsState.nfs.set(name, { available: linuxFsState.nfsAvailable, name, present: true, content, path: match?.[1] ?? null, clients: match?.[2] ?? null, options: match?.[3] ?? null });
+      }
+      return this.getLinuxNfsExportState(_server, _credentials, name);
+    },
+    async getLinuxSambaShareState(_server, _credentials, name) {
+      calls.push(["getLinuxSambaShareState", name]);
+      const entry = linuxFsState.samba.get(name);
+      return entry ? { ...entry, name } : { available: linuxFsState.sambaAvailable, name, present: false, path: null, readOnly: null };
+    },
+    async setLinuxSambaShare(_server, _credentials, name, _root, path, readOnly, present) {
+      calls.push(["setLinuxSambaShare", name, path, readOnly, present]);
+      if (present) linuxFsState.samba.set(name, { available: linuxFsState.sambaAvailable, name, present: true, path, readOnly });
+      else linuxFsState.samba.delete(name);
+      return this.getLinuxSambaShareState(_server, _credentials, name);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1151,7 +1232,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 70);
+    assert.equal(catalog.json.operations.length, 74);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1199,6 +1280,10 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.selinux.mode.set" && entry.risk === "change_critical" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.selinux.boolean.set" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.apparmor.profile.set_mode" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.file.acl.set" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.quota.set" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.nfs.export.set" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.samba.share.set" && entry.os === "linux"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3387,6 +3472,96 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(selinuxUnavailable.status, 400);
     assert.match(selinuxUnavailable.json.error, /SELinux no está habilitado/);
+
+    const aclRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.file.acl.set", serverId: linuxServer.id, params: { path: "/var/www/html/demo.txt", entries: [{ type: "user", name: "www-data", permissions: "rw-" }] } },
+    });
+    assert.equal(aclRequest.status, 201);
+    assert.equal(JSON.parse(aclRequest.json.operation.planJson).requiredApprovals, 2);
+    const aclApplied = await approveCriticalAndDrain(aclRequest.json.operation.id);
+    assert.equal(aclApplied.status, "succeeded");
+    const aclResult = JSON.parse(aclApplied.result);
+    assert.equal(aclResult.fileAclState, "applied");
+    assert.equal(aclResult.fileAclPath, "/var/www/html/demo.txt");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxFileAcl" && call[1] === "/var/www/html/demo.txt" && call[2] === 1));
+    const duplicateAcl = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.file.acl.set", serverId: linuxServer.id, params: { path: "/var/www/html/demo.txt", entries: [{ type: "user", name: "www-data", permissions: "rw-" }] } },
+    });
+    assert.equal(duplicateAcl.status, 400);
+    assert.match(duplicateAcl.json.error, /ya contiene las entradas/);
+    const outsideRoot = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.file.acl.set", serverId: linuxServer.id, params: { path: "/etc/passwd", entries: [{ type: "user", name: "www-data", permissions: "r--" }] } },
+    });
+    assert.equal(outsideRoot.status, 400);
+    assert.match(outsideRoot.json.error, /raíces permitidas/);
+
+    const quotaRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.quota.set", serverId: linuxServer.id, params: { filesystem: "/", targetType: "user", name: "operador_demo", softKb: 1024, hardKb: 2048 } },
+    });
+    assert.equal(quotaRequest.status, 201);
+    assert.equal(JSON.parse(quotaRequest.json.operation.planJson).requiredApprovals, 2);
+    const quotaApplied = await approveCriticalAndDrain(quotaRequest.json.operation.id);
+    assert.equal(quotaApplied.status, "succeeded");
+    assert.equal(JSON.parse(quotaApplied.result).quotaState, "configured");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxQuota" && call[1] === "user" && call[2] === "operador_demo" && call[3] === "/" && call[4] === 1024 && call[5] === 2048));
+    const duplicateQuota = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.quota.set", serverId: linuxServer.id, params: { filesystem: "/", targetType: "user", name: "operador_demo", softKb: 1024, hardKb: 2048 } },
+    });
+    assert.equal(duplicateQuota.status, 400);
+    assert.match(duplicateQuota.json.error, /ya tiene los límites/);
+    const invalidQuota = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.quota.set", serverId: linuxServer.id, params: { filesystem: "/", targetType: "user", name: "operador_demo", softKb: 3000, hardKb: 2000 } },
+    });
+    assert.equal(invalidQuota.status, 400);
+
+    const nfsRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.nfs.export.set", serverId: linuxServer.id, params: { name: "datos", enabled: true, path: "/srv/datos", clients: "192.168.243.0/24", options: ["rw", "sync", "no_subtree_check"] } },
+    });
+    assert.equal(nfsRequest.status, 201);
+    assert.equal(JSON.parse(nfsRequest.json.operation.planJson).requiredApprovals, 2);
+    const nfsApplied = await approveCriticalAndDrain(nfsRequest.json.operation.id);
+    assert.equal(nfsApplied.status, "succeeded");
+    assert.equal(JSON.parse(nfsApplied.result).nfsExportState, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxNfsExport" && call[1] === "datos" && call[2] === "/srv/datos 192.168.243.0/24(rw,sync,no_subtree_check)"));
+    const nfsDisableRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.nfs.export.set", serverId: linuxServer.id, params: { name: "datos", enabled: false } },
+    });
+    assert.equal(nfsDisableRequest.status, 201);
+    const nfsDisabled = await approveCriticalAndDrain(nfsDisableRequest.json.operation.id);
+    assert.equal(nfsDisabled.status, "succeeded");
+    assert.equal(JSON.parse(nfsDisabled.result).nfsExportState, "absent");
+    const nfsMissing = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.nfs.export.set", serverId: linuxServer.id, params: { name: "datos", enabled: false } },
+    });
+    assert.equal(nfsMissing.status, 400);
+    assert.match(nfsMissing.json.error, /no existe/);
+
+    const sambaRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.samba.share.set", serverId: linuxServer.id, params: { name: "docs", enabled: true, path: "/var/www/html", readOnly: true } },
+    });
+    assert.equal(sambaRequest.status, 201);
+    const sambaApplied = await approveCriticalAndDrain(sambaRequest.json.operation.id);
+    assert.equal(sambaApplied.status, "succeeded");
+    assert.equal(JSON.parse(sambaApplied.result).sambaShareState, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxSambaShare" && call[1] === "docs" && call[2] === "/var/www/html" && call[3] === true && call[4] === true));
+    const sambaDisableRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.samba.share.set", serverId: linuxServer.id, params: { name: "docs", enabled: false } },
+    });
+    assert.equal(sambaDisableRequest.status, 201);
+    const sambaDisabled = await approveCriticalAndDrain(sambaDisableRequest.json.operation.id);
+    assert.equal(sambaDisabled.status, "succeeded");
+    assert.equal(JSON.parse(sambaDisabled.result).sambaShareState, "absent");
   } finally {
     server.close();
     await once(server, "close");

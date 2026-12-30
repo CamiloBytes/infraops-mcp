@@ -2,7 +2,7 @@ import { z } from "zod";
 import { config } from "../../config.js";
 import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
-const DEFAULT_PACKAGE_ALLOWLIST = ["apache2", "apparmor-utils", "caddy", "curl", "git", "haproxy", "htop", "jq", "nginx", "tmux", "tree", "unzip", "vim", "wget", "zip"] as const;
+const DEFAULT_PACKAGE_ALLOWLIST = ["acl", "apache2", "apparmor-utils", "caddy", "curl", "git", "haproxy", "htop", "jq", "nginx", "tmux", "tree", "unzip", "vim", "wget", "zip"] as const;
 
 const packageNameSchema = z.string()
   .trim()

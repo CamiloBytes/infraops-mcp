@@ -27,10 +27,18 @@ import type {
   LinuxPackageState,
   LinuxApparmorMode,
   LinuxApparmorProfileState,
+  LinuxFileAclEntry,
+  LinuxFileAclState,
+  LinuxFilesConnector,
+  LinuxNfsExportState,
   LinuxPowerAction,
   LinuxPowerConnector,
   LinuxPowerState,
+  LinuxQuotaInventory,
+  LinuxQuotaState,
+  LinuxSambaShareState,
   LinuxSecurityConnector,
+  LinuxSharesInventory,
   LinuxSecurityInventory,
   LinuxSecurityUpdatesState,
   LinuxSelinuxBooleanState,
@@ -93,6 +101,17 @@ import type {
 import { validateNetworkProbe } from "../network-probe.js";
 import { parseLinuxSystemInventory, LINUX_SYSTEM_INVENTORY_COMMAND } from "./linux-inventory.js";
 import { isAllowedLinuxSelinuxBoolean, parseLinuxSecurityInventory, LINUX_SECURITY_INVENTORY_COMMAND } from "./linux-security.js";
+import {
+  LINUX_FS_HELPER,
+  LINUX_QUOTA_INVENTORY_COMMAND,
+  LINUX_SHARES_INVENTORY_COMMAND,
+  parseLinuxFileAclState,
+  parseLinuxNfsExportState,
+  parseLinuxQuotaInventory,
+  parseLinuxQuotaState,
+  parseLinuxSambaShareState,
+  parseLinuxSharesInventory,
+} from "./linux-fs.js";
 import {
   applyProcessQuery,
   normalizeLogQuery,
@@ -408,8 +427,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -1244,6 +1263,118 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (mode !== "enforce" && mode !== "complain") throw new Error("El modo del perfil AppArmor no es válido");
     await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-set ${shellQuote(safeProfile)} ${mode}`, { timeoutMs: 30_000 });
     return this.getLinuxApparmorProfileState(server, credentials, safeProfile);
+  }
+
+  private validateLinuxFsName(name: string, label: string): string {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) throw new Error(`El nombre de ${label} no es válido`);
+    return name;
+  }
+
+  private validateLinuxFsRootPath(root: string, path: string): { root: string; path: string } {
+    const valid = (value: string) => typeof value === "string" && value.startsWith("/") && value.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(value)
+      && !value.split("/").some((segment) => segment === "." || segment === "..") && !value.includes("//");
+    if (!valid(root) || !valid(path) || !path.startsWith(`${root.replace(/\/+$/, "")}/`)) throw new Error("La ruta sale de la raíz permitida");
+    return { root: root.replace(/\/+$/, ""), path };
+  }
+
+  async getLinuxFileAclState(server: ServerRecord, credentials: ServerCredentials, root: string, path: string): Promise<LinuxFileAclState> {
+    const safe = this.validateLinuxFsRootPath(root, path);
+    const raw = await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} acl-state ${shellQuote(safe.root)} ${shellQuote(safe.path)} 2>/dev/null || true`);
+    return parseLinuxFileAclState(raw);
+  }
+
+  async setLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, entries: LinuxFileAclEntry[]): Promise<LinuxFileAclState> {
+    const safe = this.validateLinuxFsRootPath(root, path);
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 20) throw new Error("La lista de ACL no es válida");
+    const specs = entries.map((entry) => {
+      if ((entry.type !== "user" && entry.type !== "group") || !/^[a-z_][a-z0-9_.-]{0,63}$/.test(entry.name) || !/^[r-][w-][x-]$/.test(entry.permissions)) {
+        throw new Error("La entrada ACL no es válida");
+      }
+      return `${entry.type === "user" ? "u" : "g"}:${entry.name}:${entry.permissions}`;
+    }).join(";");
+    await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} acl-set ${shellQuote(safe.root)} ${shellQuote(safe.path)} ${shellQuote(specs)}`, { timeoutMs: 30_000 });
+    return this.getLinuxFileAclState(server, credentials, safe.root, safe.path);
+  }
+
+  async restoreLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, rawBase64: string): Promise<LinuxFileAclState> {
+    const safe = this.validateLinuxFsRootPath(root, path);
+    if (typeof rawBase64 !== "string" || rawBase64.length === 0 || rawBase64.length > 24_000 || !/^[A-Za-z0-9+/=]+$/.test(rawBase64)) throw new Error("El snapshot ACL no es válido");
+    await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} acl-restore ${shellQuote(safe.root)} ${shellQuote(safe.path)} ${shellQuote(rawBase64)}`, { timeoutMs: 30_000 });
+    return this.getLinuxFileAclState(server, credentials, safe.root, safe.path);
+  }
+
+  async getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory> {
+    return parseLinuxQuotaInventory(await this.execute(server, credentials, LINUX_QUOTA_INVENTORY_COMMAND));
+  }
+
+  private validateLinuxQuotaInput(targetType: "user" | "group", name: string, filesystem: string): { targetType: "user" | "group"; name: string; filesystem: string } {
+    if (targetType !== "user" && targetType !== "group") throw new Error("El tipo de cuota no es válido");
+    if (!/^[a-z_][a-z0-9_.-]{0,63}$/.test(name)) throw new Error("La cuenta de cuota no es válida");
+    if (typeof filesystem !== "string" || !/^\/[A-Za-z0-9_./@+-]{0,255}$/.test(filesystem) || filesystem.includes("..")) throw new Error("El filesystem de cuota no es válido");
+    return { targetType, name, filesystem };
+  }
+
+  async getLinuxQuotaState(server: ServerRecord, credentials: ServerCredentials, targetType: "user" | "group", name: string, filesystem: string): Promise<LinuxQuotaState> {
+    const safe = this.validateLinuxQuotaInput(targetType, name, filesystem);
+    const raw = await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} quota-state ${safe.targetType} ${safe.name} ${shellQuote(safe.filesystem)} 2>/dev/null || true`);
+    return parseLinuxQuotaState(raw, safe.targetType, safe.name, safe.filesystem);
+  }
+
+  async setLinuxQuota(server: ServerRecord, credentials: ServerCredentials, targetType: "user" | "group", name: string, filesystem: string, softKb: number, hardKb: number): Promise<LinuxQuotaState> {
+    const safe = this.validateLinuxQuotaInput(targetType, name, filesystem);
+    if (!Number.isInteger(softKb) || !Number.isInteger(hardKb) || softKb < 0 || hardKb < 0 || softKb > 1_099_511_627_776 || hardKb > 1_099_511_627_776 || (hardKb > 0 && softKb > hardKb)) {
+      throw new Error("Los límites de cuota no son válidos");
+    }
+    await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} quota-set ${safe.targetType} ${safe.name} ${shellQuote(safe.filesystem)} ${softKb} ${hardKb}`, { timeoutMs: 30_000 });
+    return this.getLinuxQuotaState(server, credentials, safe.targetType, safe.name, safe.filesystem);
+  }
+
+  async getLinuxSharesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSharesInventory> {
+    const inventory = parseLinuxSharesInventory(await this.execute(server, credentials, LINUX_SHARES_INVENTORY_COMMAND));
+    if (inventory.samba.available) {
+      try {
+        inventory.samba.shares = await this.listShares(server, credentials);
+      } catch {
+        inventory.samba.shares = [];
+      }
+    }
+    return inventory;
+  }
+
+  async getLinuxNfsExportState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNfsExportState> {
+    const safeName = this.validateLinuxFsName(name, "export NFS");
+    const raw = await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} nfs-state ${safeName} 2>/dev/null || true`);
+    return parseLinuxNfsExportState(raw, safeName);
+  }
+
+  async setLinuxNfsExport(server: ServerRecord, credentials: ServerCredentials, name: string, content: string | null): Promise<LinuxNfsExportState> {
+    const safeName = this.validateLinuxFsName(name, "export NFS");
+    if (content === null) {
+      await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} nfs-remove ${safeName}`, { timeoutMs: 30_000 });
+    } else {
+      if (typeof content !== "string" || content.length > 2000 || /[\r\n\u0000]/.test(content)) throw new Error("La definición del export NFS no es válida");
+      const encoded = Buffer.from(content, "utf8").toString("base64");
+      await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} nfs-set ${safeName} ${shellQuote(encoded)}`, { timeoutMs: 30_000 });
+    }
+    return this.getLinuxNfsExportState(server, credentials, safeName);
+  }
+
+  async getLinuxSambaShareState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxSambaShareState> {
+    const safeName = this.validateLinuxFsName(name, "recurso Samba");
+    const raw = await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} samba-state ${safeName} 2>/dev/null || true`);
+    return parseLinuxSambaShareState(raw, safeName);
+  }
+
+  async setLinuxSambaShare(server: ServerRecord, credentials: ServerCredentials, name: string, root: string, path: string, readOnly: boolean, present: boolean): Promise<LinuxSambaShareState> {
+    const safeName = this.validateLinuxFsName(name, "recurso Samba");
+    if (typeof present !== "boolean" || typeof readOnly !== "boolean") throw new Error("El estado del recurso Samba no es válido");
+    if (present) {
+      const safe = this.validateLinuxFsRootPath(root, path);
+      await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} samba-set ${safeName} ${shellQuote(safe.root)} ${shellQuote(safe.path)} ${readOnly ? "1" : "0"}`, { timeoutMs: 30_000 });
+    } else {
+      await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} samba-remove ${safeName}`, { timeoutMs: 30_000 });
+    }
+    return this.getLinuxSambaShareState(server, credentials, safeName);
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {

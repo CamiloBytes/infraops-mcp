@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; }
+valid_account() { [[ "$1" =~ ^[a-z_][a-z0-9_.-]{0,63}$ ]]; }
+valid_path() {
+  local root="$1" path="$2"
+  [[ "$root" == /* && "$path" == /* ]] || fail "ruta no valida"
+  [[ "$path" == "$root/"* ]] || fail "la ruta sale de la raiz permitida"
+  case "$path" in *"/../"*|*"/.."|*"/./"*|*"/."|*"//"*) fail "la ruta no es valida" ;; esac
+  [[ "$path" != *$'\n'* && "$path" != *$'\r'* ]] || fail "la ruta no es valida"
+}
+service_active() { /usr/bin/systemctl is-active --quiet "$1" 2>/dev/null; }
+reload_service() {
+  local unit="$1"
+  if service_active "$unit"; then
+    /usr/bin/systemctl reload "$unit" >/dev/null 2>&1 || /usr/bin/systemctl restart "$unit" >/dev/null 2>&1 || fail "no se pudo recargar $unit"
+  fi
+}
+
+quota_available() {
+  command -v repquota >/dev/null 2>&1 && command -v setquota >/dev/null 2>&1
+}
+quota_filesystems() {
+  [[ -r /proc/mounts ]] || return 0
+  awk '$4 ~ /(^|,)(usrquota|grpquota|quota)(,|$)/ { print $2 "|" $4 }' /proc/mounts
+}
+quota_report() {
+  local flag="$1" label="$2"
+  if ! quota_available; then return 0; fi
+  repquota "$flag" -a 2>/dev/null | awk -v label="$label" '
+    /^\*\*\* Report for/ {
+      fs="";
+      for (i = 1; i <= NF; i++) if ($i == "device") { fs = $(i + 1); break }
+      next
+    }
+    /^[Uu]ser / || /^[Gg]roup / || /^Block grace/ || /^-----/ || /^$/ { next }
+    {
+      name = $1
+      if (name == "" || name ~ /^#/) next
+      off = ($2 ~ /^[+-]/ ? 1 : 0)
+      used = $(2 + off); soft = $(3 + off); hard = $(4 + off)
+      if (fs != "" && used ~ /^[0-9]+$/ && soft ~ /^[0-9]+$/ && hard ~ /^[0-9]+$/) {
+        print label "=" fs "|" name "|" used "|" soft "|" hard
+      }
+    }'
+}
+nfs_available() {
+  command -v exportfs >/dev/null 2>&1 && [[ -d /etc/exports.d ]] && service_active nfs-server
+}
+nfs_file() { echo "/etc/exports.d/infraops-${1}.exports"; }
+nfs_parse_line() {
+  local line="$1" path rest clients options
+  [[ "$line" =~ ^(/[^[:space:]]+)[[:space:]]+([^[:space:]]+)\(([^()]+)\)$ ]] || return 1
+  path="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"; options="${BASH_REMATCH[3]}"; clients="$rest"
+  [[ -n "$path" && -n "$clients" && -n "$options" ]] || return 1
+  printf '%s|%s|%s' "$path" "$clients" "$options"
+}
+samba_available() {
+  command -v testparm >/dev/null 2>&1 && [[ -d /etc/samba ]]
+}
+samba_file() { echo "/etc/samba/infraops-shares.conf"; }
+samba_section() {
+  local name="$1"
+  testparm -s 2>/dev/null | awk -v target="[$name]" '
+    /^\[/ { inside = ($0 == target); next }
+    inside && /^[[:space:]]*path[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); path=$0 }
+    inside && /^[[:space:]]*read only[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); ro=tolower($0) }
+    END { if (path != "") print path "|" ro }
+  '
+}
+
+case "$action" in
+  acl-state)
+    root="${2:-}"; path="${3:-}"
+    valid_path "$root" "$path"
+    if ! command -v getfacl >/dev/null 2>&1; then echo "AVAILABLE=0"; echo "EXISTS=0"; exit 0; fi
+    echo "AVAILABLE=1"
+    if [[ ! -e "$path" ]]; then echo "EXISTS=0"; exit 0; fi
+    echo "EXISTS=1"; echo "ACL_BEGIN"
+    getfacl -cp -- "$path" 2>/dev/null || fail "no se pudo leer la ACL"
+    echo "ACL_END"
+    ;;
+
+  acl-set)
+    root="${2:-}"; path="${3:-}"; specs="${4:-}"
+    valid_path "$root" "$path"
+    command -v setfacl >/dev/null 2>&1 || fail "setfacl no disponible"
+    [[ -e "$path" ]] || fail "la ruta no existe"
+    IFS=';' read -r -a list <<< "$specs"
+    (( ${#list[@]} >= 1 && ${#list[@]} <= 20 )) || fail "lista de ACL no valida"
+    for spec in "${list[@]}"; do
+      [[ "$spec" =~ ^[ug]:[a-z_][a-z0-9_.-]{0,63}:[r-][w-][x-]$ ]] || fail "entrada ACL no valida"
+    done
+    for spec in "${list[@]}"; do
+      setfacl -m "$spec" -- "$path" || fail "setfacl fallo"
+    done
+    ;;
+
+  acl-restore)
+    root="${2:-}"; path="${3:-}"; encoded="${4:-}"
+    valid_path "$root" "$path"
+    command -v setfacl >/dev/null 2>&1 || fail "setfacl no disponible"
+    [[ -e "$path" ]] || fail "la ruta no existe"
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    printf '%s' "$encoded" | base64 -d > "$tmp" 2>/dev/null || fail "snapshot ACL invalido"
+    setfacl -b -- "$path" || fail "no se pudo limpiar la ACL"
+    setfacl --restore="$tmp" || fail "no se pudo restaurar la ACL"
+    ;;
+
+  quota-inventory)
+    if ! quota_available; then echo "QUOTA_AVAILABLE=0"; exit 0; fi
+    echo "QUOTA_AVAILABLE=1"
+    while IFS='|' read -r mountpoint options; do
+      [[ -n "$mountpoint" ]] && echo "FILESYSTEM=${mountpoint}|${options}"
+    done < <(quota_filesystems)
+    quota_report -u USER_QUOTA
+    quota_report -g GROUP_QUOTA
+    ;;
+
+  quota-state)
+    target_type="${2:-}"; name="${3:-}"; fs="${4:-}"
+    [[ "$target_type" == "user" || "$target_type" == "group" ]] || fail "tipo de cuota no valido"
+    valid_account "$name" || fail "cuenta no valida"
+    [[ "$fs" == /* && "$fs" != *"|"* && "$fs" != *$'\n'* ]] || fail "filesystem no valido"
+    if ! quota_available || ! quota_filesystems | awk -F'|' -v fs="$fs" '$1 == fs { found = 1 } END { exit !found }'; then
+      echo "0|0||||"
+      exit 0
+    fi
+    flag="-u"; label="USER_QUOTA"; [[ "$target_type" == "group" ]] && { flag="-g"; label="GROUP_QUOTA"; }
+    row="$(quota_report "$flag" "$label" | awk -F'|' -v fs="$fs" -v name="$name" '$1 == label && $2 == fs && $3 == name { print $0; exit }')"
+    if [[ -z "$row" ]]; then echo "1|0|||"; else
+      IFS='|' read -r _ fs2 name2 used soft hard <<< "$row"
+      echo "1|1|${used}|${soft}|${hard}"
+    fi
+    ;;
+
+  quota-set)
+    target_type="${2:-}"; name="${3:-}"; fs="${4:-}"; soft="${5:-}"; hard="${6:-}"
+    [[ "$target_type" == "user" || "$target_type" == "group" ]] || fail "tipo de cuota no valido"
+    valid_account "$name" || fail "cuenta no valida"
+    [[ "$fs" == /* && "$fs" != *$'\n'* ]] || fail "filesystem no valido"
+    [[ "$soft" =~ ^[0-9]{1,15}$ && "$hard" =~ ^[0-9]{1,15}$ ]] || fail "limites de cuota no validos"
+    (( hard == 0 || soft <= hard )) || fail "soft debe ser menor o igual que hard"
+    quota_available || fail "cuotas no disponibles"
+    quota_filesystems | awk -F'|' -v fs="$fs" '$1 == fs { found = 1 } END { exit !found }' || fail "el filesystem no tiene cuotas habilitadas"
+    flag="-u"; [[ "$target_type" == "group" ]] && flag="-g"
+    setquota "$flag" "$name" "$soft" "$hard" 0 0 "$fs" || fail "setquota fallo"
+    ;;
+
+  shares-inventory)
+    if samba_available; then echo "SAMBA_AVAILABLE=1"; if service_active smbd; then echo "SAMBA_ACTIVE=1"; else echo "SAMBA_ACTIVE=0"; fi; else echo "SAMBA_AVAILABLE=0"; echo "SAMBA_ACTIVE=0"; fi
+    if nfs_available; then echo "NFS_AVAILABLE=1"; else echo "NFS_AVAILABLE=0"; fi
+    if [[ -d /etc/exports.d ]]; then
+      for file in /etc/exports.d/infraops-*.exports; do
+        [[ -f "$file" ]] || continue
+        base="$(basename "$file")"; name="${base#infraops-}"; name="${name%.exports}"
+        line="$(grep -v '^[[:space:]]*#' "$file" 2>/dev/null | head -n 1 || true)"
+        [[ -n "$line" ]] || continue
+        if parsed="$(nfs_parse_line "$line")"; then
+          echo "NFS_EXPORT=${name}|${parsed}"
+        fi
+      done
+    fi
+    ;;
+
+  nfs-state)
+    name="${2:-}"; valid_name "$name" || fail "nombre de export no valido"
+    avail=0; nfs_available && avail=1
+    file="$(nfs_file "$name")"
+    if [[ -f "$file" ]]; then
+      line="$(grep -v '^[[:space:]]*#' "$file" 2>/dev/null | head -n 1 || true)"
+      encoded="$(printf '%s' "$line" | base64 -w 0)"
+      echo "${avail}|1|${encoded}|${line}"
+    else
+      echo "${avail}|0||"
+    fi
+    ;;
+
+  nfs-set)
+    name="${2:-}"; encoded="${3:-}"
+    valid_name "$name" || fail "nombre de export no valido"
+    nfs_available || fail "NFS no esta disponible o activo"
+    line="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
+    [[ "$line" != *$'\n'* && "$line" != *$'\r'* ]] || fail "export no valido"
+    parsed="$(nfs_parse_line "$line")" || fail "export no valido"
+    path="${parsed%%|*}"; [[ -d "$path" ]] || fail "la ruta del export no existe o no es directorio"
+    file="$(nfs_file "$name")"; mkdir -p /etc/exports.d
+    backup=""
+    if [[ -f "$file" ]]; then backup="$(mktemp)"; cp -p "$file" "$backup"; fi
+    tmp="$(mktemp)"
+    printf '%s\n' "$line" > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"
+    install -m 0644 -o root -g root "$tmp" "$file"; rm -f "$tmp"
+    if ! exportfs -ra >/dev/null 2>&1; then
+      if [[ -n "$backup" ]]; then mv -f "$backup" "$file"; else rm -f "$file"; fi
+      exportfs -ra >/dev/null 2>&1 || true
+      fail "exportfs rechazo la exportacion"
+    fi
+    [[ -n "$backup" ]] && rm -f "$backup"
+    ;;
+
+  nfs-remove)
+    name="${2:-}"; valid_name "$name" || fail "nombre de export no valido"
+    nfs_available || fail "NFS no esta disponible o activo"
+    file="$(nfs_file "$name")"
+    [[ -f "$file" ]] || exit 0
+    backup="$(mktemp)"; cp -p "$file" "$backup"
+    rm -f "$file"
+    if ! exportfs -ra >/dev/null 2>&1; then
+      mv -f "$backup" "$file"
+      exportfs -ra >/dev/null 2>&1 || true
+      fail "exportfs no pudo retirar la exportacion"
+    fi
+    rm -f "$backup"
+    ;;
+
+  samba-state)
+    name="${2:-}"; valid_name "$name" || fail "nombre de recurso Samba no valido"
+    if ! samba_available; then echo "0|0|||"; exit 0; fi
+    info="$(samba_section "$name")"
+    if [[ -n "$info" ]]; then
+      path="${info%%|*}"; ro="${info##*|}"
+      encoded="$(printf '%s' "$path" | base64 -w 0)"
+      if [[ "$ro" == "yes" || "$ro" == "true" ]]; then ro=1; else ro=0; fi
+      echo "1|1|${encoded}|${ro}"
+    else
+      echo "1|0||"
+    fi
+    ;;
+
+  samba-set)
+    name="${2:-}"; root="${3:-}"; path="${4:-}"; read_only="${5:-}"
+    valid_name "$name" || fail "nombre de recurso Samba no valido"
+    valid_path "$root" "$path"
+    [[ "$read_only" == "0" || "$read_only" == "1" ]] || fail "read only no valido"
+    samba_available || fail "Samba no esta disponible"
+    [[ -d "$path" ]] || fail "la ruta no existe o no es directorio"
+    shares="$(samba_file)"; smb="/etc/samba/smb.conf"
+    [[ -f "$smb" ]] || fail "smb.conf no existe"
+    tmp_dir="$(mktemp -d)"; trap 'rm -rf "$tmp_dir"' EXIT
+    cp -p "$smb" "$tmp_dir/smb.conf"; [[ -f "$shares" ]] && cp -p "$shares" "$tmp_dir/shares.conf" || : > "$tmp_dir/shares.conf"
+    restore_samba() {
+      cp -p "$tmp_dir/smb.conf" "$smb"
+      if [[ -f "$tmp_dir/shares.conf" ]]; then install -m 0644 -o root -g root "$tmp_dir/shares.conf" "$shares"; fi
+    }
+    if ! grep -Eq '^[[:space:]]*include[[:space:]]*=[[:space:]]*/etc/samba/infraops-shares\.conf[[:space:]]*$' "$smb"; then
+      printf '\ninclude = /etc/samba/infraops-shares.conf\n' >> "$smb"
+    fi
+    tmp="$(mktemp)"
+    awk -v target="[$name]" '
+      BEGIN { skip = 0 }
+      /^\[/ { skip = ($0 == target) }
+      skip { next }
+      { print }
+    ' "$shares" > "$tmp"
+    {
+      echo ""
+      echo "[$name]"
+      echo "   path = $path"
+      if [[ "$read_only" == "1" ]]; then echo "   read only = yes"; else echo "   read only = no"; fi
+      echo "   browseable = yes"
+    } >> "$tmp"
+    install -m 0644 -o root -g root "$tmp" "$shares"; rm -f "$tmp"
+    if ! testparm -s >/dev/null 2>&1; then restore_samba; fail "testparm rechazo la configuracion"; fi
+    reload_service smbd
+    ;;
+
+  samba-remove)
+    name="${2:-}"; valid_name "$name" || fail "nombre de recurso Samba no valido"
+    samba_available || fail "Samba no esta disponible"
+    shares="$(samba_file)"
+    [[ -f "$shares" ]] || exit 0
+    tmp="$(mktemp)"; cp -p "$shares" "$tmp"
+    awk -v target="[$name]" '
+      /^\[/ { skip = ($0 == target) }
+      skip { next }
+      { print }
+    ' "$shares" > "$tmp.new"
+    install -m 0644 -o root -g root "$tmp.new" "$shares"; rm -f "$tmp.new"
+    if ! testparm -s >/dev/null 2>&1; then install -m 0644 -o root -g root "$tmp" "$shares"; rm -f "$tmp"; fail "testparm rechazo la configuracion"; fi
+    rm -f "$tmp"
+    reload_service smbd
+    ;;
+
+  *)
+    fail "accion no valida"
+    ;;
+esac

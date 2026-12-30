@@ -13,7 +13,9 @@ import {
   type FirewallRuleInfo,
   type FolderUsage,
   type IisInventory,
+  type LinuxQuotaInventory,
   type LinuxSecurityInventory,
+  type LinuxSharesInventory,
   type LinuxSshConfigInventory,
   type LinuxSystemInventory,
   type LinuxWebInventory,
@@ -684,6 +686,14 @@ export class InfrastructureService {
 
   async linuxSecurityInventory(user: User, serverId: string): Promise<LinuxSecurityInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.security_inventory", {}, (connector, server, credentials) => connector.getLinuxSecurityInventory(server, credentials));
+  }
+
+  async linuxQuotaInventory(user: User, serverId: string): Promise<LinuxQuotaInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.quota_inventory", {}, (connector, server, credentials) => connector.getLinuxQuotaInventory(server, credentials));
+  }
+
+  async linuxSharesInventory(user: User, serverId: string): Promise<LinuxSharesInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.shares_inventory", {}, (connector, server, credentials) => connector.getLinuxSharesInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

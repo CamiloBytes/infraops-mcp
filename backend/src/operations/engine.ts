@@ -288,6 +288,7 @@ export class OperationEngine {
         "Tiempo de preparación de la operación agotado",
       );
     } catch (error) {
+      if (error instanceof ValidationError) throw error;
       const detail = error instanceof Error ? error.message : String(error);
       console.error(`Fallo al preparar operación (${definition.id}) con ${server.host}: ${detail.slice(0, 400)}`);
       throw new ConnectorError("No se pudo preparar la operación en el servidor");

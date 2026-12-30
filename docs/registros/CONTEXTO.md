@@ -1,5 +1,34 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: archivos y permisos Linux (bloque 2.5)
+
+### Objetivo
+
+Completar archivos y permisos Linux con ACL POSIX, cuotas de disco y recursos compartidos Samba/NFS, con inventario, preflight, aprobaciones, verificación y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.files`, tipos `LinuxFileAclState`, `LinuxQuotaInventory`, `LinuxQuotaState`, `LinuxSharesInventory`, `LinuxNfsExportState`, `LinuxSambaShareState` y `LinuxFilesConnector`; `getLinuxQuotaInventory`/`getLinuxSharesInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-fs.ts` (nuevo): comandos y parsers puros de ACL, cuotas, NFS, Samba y shares.
+- `backend/src/connectors/ssh-connector.ts`: implementación de `linux.files` vía `/usr/local/sbin/infraops-fs-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stubs `supported:false` de inventarios de cuotas y shares.
+- `installer/helpers/infraops-fs-helper` (nuevo): helper root versionado para ACL (`acl-state|set|restore`), cuotas (`quota-inventory|state|set`), NFS (`nfs-state|set|remove`), Samba (`samba-state|set|remove`) y `shares-inventory`.
+- `backend/src/operations/linux/files.ts` (nuevo): `linux.file.acl.set`, `linux.quota.set`, `linux.nfs.export.set`, `linux.samba.share.set` (críticas, 2 aprobaciones, rollback).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 70 a 74 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_quota_inventory` y `servers.linux_shares_inventory`.
+- `backend/src/operations/linux/packages.ts`: `acl` añadido a la allowlist integrada.
+- `backend/src/operations/engine.ts`: conserva `ValidationError` de `readState` (p. ej. rutas fuera de `fileRoots`) en lugar de convertirlo en `ConnectorError`.
+- `backend/test/linux-files.test.mjs` (nuevo), `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`, `backend/test/connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` completo: 187 pruebas totales, 182 aprobadas, 0 fallidas y 5 omitidas.
+- Pendiente: bootstrap de `/usr/local/sbin/infraops-fs-helper` y sudoers, desplegar, validar en vivo inventarios y operaciones (ACL real sobre archivo de prueba, preflight negativo de cuotas/NFS/Samba si no están instalados).
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: seguridad Linux SELinux y AppArmor
 
 ### Objetivo

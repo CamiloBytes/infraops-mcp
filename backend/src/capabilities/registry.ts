@@ -538,6 +538,22 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxSecurityInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_quota_inventory",
+    description: "Inventario de cuotas de disco Linux: disponibilidad de herramientas/cuotas, filesystems habilitados y límites/uso por usuario y grupo. En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de cuotas Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxQuotaInventory(user, serverId),
+  }),
+  defineCapability({
+    name: "servers.linux_shares_inventory",
+    description: "Inventario de recursos compartidos Linux: disponibilidad/estado de Samba y sus recursos, y disponibilidad/exportaciones NFS administradas en /etc/exports.d. En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de recursos compartidos Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxSharesInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.web_deploy_plan",
     description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
     permission: "servers:inventory:read",
