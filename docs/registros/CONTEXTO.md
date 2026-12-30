@@ -1,5 +1,33 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo Debian 13 y corrección de inventario de red
+
+### Objetivo
+
+Validar InfraOps en un servidor Debian 13 (trixie) adicional como parte del laboratorio multi-distro y corregir diferencias reales detectadas en el inventario de red.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- Servidor Debian registrado en InfraOps: `infraops-debian` (`1a6e0f3c-fdb4-453e-8caa-088e71e22086`, `192.168.243.132`, SSH puerto 22, usuario `camilo`).
+- Debian: helpers versionados copiados a `/usr/local/sbin/infraops-*-helper` y sudoers acotado en `/etc/sudoers.d/infraops-helpers` y `/etc/sudoers.d/infraops-ops` (`sshd -T/-t`, `apt-get`, usuarios/grupos, systemd y sysctl); `visudo` OK.
+- `backend/src/connectors/linux-network.ts`: `providers.networkd` solo se activa con `ND_ACTIVE=1`; se eliminó el falso positivo por presencia de `networkctl`.
+- `backend/test/linux-network.test.mjs` (nuevo): fixtures de Debian con ifupdown (`networkctl` presente sin `systemd-networkd` activo) y de host con proveedores activos.
+- `docs/guias/MATRIZ_PARIDAD_LINUX_WINDOWS.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 5 aprobadas, 0 fallidas (`linux-network.test.mjs` + `linux-multidistro.test.mjs`).
+- `030572c` corrige el inventario de red; queda pendiente desplegarlo en `.130` para revalidar el host Ubuntu.
+- Inventarios de solo lectura validados en Debian: salud, sistema, red, almacenamiento, seguridad, logs, backups, hardening, servicios web/app, TLS, configuración SSH efectiva y huellas, usuarios/grupos, paquetes, actualizaciones pendientes, tareas programadas, puertos y disco.
+- Debian detectado como `Debian GNU/Linux 13 (trixie)`, kernel `6.12.122+deb13-amd64`, `apt-get`, systemd, virt `vmware`; inventario de seguridad: SELinux no disponible, AppArmor disponible/activo con 29 perfiles y `manageable=true` tras instalar `apparmor-utils`.
+- Operaciones positivas verificadas en Debian: `linux.logs.journald.retention.set` (`ae4ae4da...` configurado, `d9f1c19a...` retiro), `linux.backup.create`/`remove` (`5da5098c...`/`ed7e46bf...`), `linux.package.install`/`remove` `tree` (`a0778a6a...`/`49e0f0a0...`, versión `2.2.1-1`), `linux.package.install`/`remove` `apparmor-utils` (`48e7f4da...`/`d0f9688d...`/`06467368...`/`7878238b...`, `4.1.0-1`), `linux.package.clean_cache` (`bfa27a35...`), `linux.user.create`/`delete` (`aba44e55...`/`66dbe5bb...`, con home), `linux.group.create`/`delete` (`a4cca71a...`/`dc80586d...`), `linux.cron.job.set` crear/retirar (`def987bc...`/`adfb0ec5...`), `linux.kernel.module.set` cargar/descargar `dummy` (`a1f7c7fa...`/`06bf1e52...`) y `linux.apparmor.profile.set_mode` `sbuild` `complain→enforce→complain` (`4b427703...`/`095596b9...`).
+- Preflight negativos correctos en Debian: DNS (`systemd-resolved` inactivo), netplan no disponible, SELinux no habilitado, actualizaciones de seguridad sin pendientes, AppArmor sin `apparmor-utils`; firewall sin backend (`ufw`/`firewalld` no instalados), cuotas sin `quota`, Samba/NFS y LVM no disponibles.
+- Hallazgos de laboratorio: `linux.group.create` con el mismo nombre que un usuario recién creado choca con su grupo privado en Debian (`El grupo ya existe`); `aa-complain man_filter` (subperfil) no cambió el modo verificable y la operación revirtió a `enforce` sin dejar cambios; aprobar en paralelo el retiro de `apparmor-utils` y el revert del perfil provocó fallo de preflight por dependencia (se resolvió reinstalando `apparmor-utils`, revirtiendo `sbuild` y retirando el paquete en secuencia).
+- Limpieza final: 0 operaciones activas; sin usuario, grupo, cron, backup, paquete de prueba ni override journald; `sbuild` en `complain`; módulo `dummy` descargado; `apparmor.manageable=false`; quedan instalados helpers y sudoers para operar el servidor.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: despliegue TLS gestionado
 
 ### Objetivo
