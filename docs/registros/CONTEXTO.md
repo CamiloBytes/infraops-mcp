@@ -23,7 +23,7 @@ Permitir que la IA prepare Apache/HAProxy/Caddy (puerto, sitio por defecto, vali
 - `pnpm lint`: correcto.
 - `pnpm test` con `OPENSSL_BIN` configurado: 170 pruebas totales, 165 aprobadas, 0 fallidas y 5 omitidas.
 - Pruebas dirigidas: 36 aprobadas, 0 fallidas.
-- Pendiente instalar `/usr/local/sbin/infraops-web-engine`, añadir su línea de `sudoers`, desplegar y validar Apache/HAProxy/Caddy en vivo; la instalación de paquetes se hace con `linux.package.install` desde MCP.
+- Validado en vivo en `.130`: paquetes `apache2` (2.4.66), `haproxy` (3.2.25) y `caddy` (2.6.2) instalados vía `linux.package.install`; `linux.web.service.prepare` configuró Apache en 8080, HAProxy en 8083 y Caddy en 8084 (`succeeded`, `verified=true`, `configTestOk=true`, puertos accesibles por sondeo local). `linux.web.site.create`/`delete` de vhost Apache (`infraops-demo-apache`, 8080) con verificación y limpieza final; `linux.web.service.reload` de Apache y HAProxy correctos; Caddy reload falló inicialmente por `admin off` en el Caddyfile, se corrigió en `69ee587` con fallback a `restart` y el reintento (`5dd48678...`) quedó `succeeded`, `verified=true`. Corregido también el falso positivo `httpd` en Ubuntu (requiere binario `httpd`). Sin operaciones activas al finalizar.
 
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: creación automática de vhosts web (ampliación bloque 3E)
 
