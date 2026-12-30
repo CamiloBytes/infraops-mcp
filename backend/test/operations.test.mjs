@@ -192,6 +192,7 @@ function makeConnector() {
   let systemdMasked = false;
   const kernelModules = new Map([["dummy", { available: true, loaded: false }]]);
   const cronJobs = new Map();
+  let journaldRetention = null;
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -274,7 +275,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1201,6 +1202,19 @@ function makeConnector() {
       linuxNetworkState.routes.set(destination, content);
       return this.getLinuxNetworkRouteState(_server, _credentials, destination);
     },
+    async getLinuxLogInventory() {
+      calls.push(["getLinuxLogInventory"]);
+      return { supported: true, journald: { available: true, active: true, diskUsage: "Archived and active journals take up 12.0M", storage: "persistent", systemMaxUse: null, maxRetention: null }, rsyslog: { available: true, active: true, configPresent: true }, files: [] };
+    },
+    async getLinuxJournaldRetentionState() {
+      calls.push(["getLinuxJournaldRetentionState"]);
+      return { available: true, present: journaldRetention !== null, content: journaldRetention };
+    },
+    async setLinuxJournaldRetention(_server, _credentials, content) {
+      calls.push(["setLinuxJournaldRetention", content]);
+      journaldRetention = content;
+      return this.getLinuxJournaldRetentionState(_server, _credentials);
+    },
     async getLinuxCronJobState(_server, _credentials, name) {
       calls.push(["getLinuxCronJobState", name]);
       const job = cronJobs.get(name);
@@ -1398,7 +1412,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 89);
+    assert.equal(catalog.json.operations.length, 90);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1463,6 +1477,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.systemd.unit.set_masked" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.kernel.module.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.cron.job.set" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.logs.journald.retention.set" && entry.risk === "change_reversible"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3882,6 +3897,20 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const cronRemoved = await approveCriticalAndDrain(cronRemove.json.operation.id);
     assert.equal(cronRemoved.status, "succeeded");
     assert.equal(JSON.parse(cronRemoved.result).cronJobState, "absent");
+
+    const retentionRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.logs.journald.retention.set", serverId: linuxServer.id, params: { maxUse: "200M" } } });
+    assert.equal(retentionRequest.status, 201);
+    const retentionApplied = await approveSingleAndDrain(retentionRequest.json.operation.id);
+    assert.equal(retentionApplied.status, "succeeded");
+    assert.equal(JSON.parse(retentionApplied.result).journaldRetentionState, "configured");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxJournaldRetention" && typeof call[1] === "string" && call[1].includes("SystemMaxUse=200M")));
+    const duplicateRetention = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.logs.journald.retention.set", serverId: linuxServer.id, params: { maxUse: "200M" } } });
+    assert.equal(duplicateRetention.status, 400);
+    const resetRetention = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.logs.journald.retention.set", serverId: linuxServer.id, params: { maxUse: null } } });
+    assert.equal(resetRetention.status, 201);
+    const retentionReset = await approveSingleAndDrain(resetRetention.json.operation.id);
+    assert.equal(retentionReset.status, "succeeded");
+    assert.equal(JSON.parse(retentionReset.result).journaldRetentionState, "default");
   } finally {
     server.close();
     await once(server, "close");

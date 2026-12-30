@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+FILE=/etc/systemd/journald.conf.d/90-infraops-retention.conf
+journal_available() { /usr/bin/systemctl is-active --quiet systemd-journald 2>/dev/null; }
+reload_journal() { /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || fail "no se pudo reiniciar systemd-journald"; }
+valid_content() {
+  local content="$1"
+  [[ "$content" == "[Journal]"$'\n'"SystemMaxUse="*$'\n' ]] || return 1
+  local value="${content#*SystemMaxUse=}"
+  value="${value%$'\n'}"
+  case "$value" in 50M|100M|200M|500M|1G|2G|5G) return 0 ;; *) return 1 ;; esac
+}
+
+case "$action" in
+  state)
+    if ! journal_available; then echo "0|0|"; exit 0; fi
+    if [[ -f "$FILE" ]]; then echo "1|1|$(base64 -w 0 < "$FILE")"; else echo "1|0|"; fi
+    ;;
+  set)
+    encoded="${2:-}"
+    journal_available || fail "systemd-journald no esta activo"
+    content="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
+    valid_content "$content" || fail "contenido de retencion journald invalido"
+    mkdir -p /etc/systemd/journald.conf.d
+    backup=""; [[ -f "$FILE" ]] && { backup="$(mktemp)"; cp -p "$FILE" "$backup"; }
+    tmp="$(mktemp)"; printf '%s' "$content" > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"
+    install -m 0644 -o root -g root "$tmp" "$FILE"; rm -f "$tmp"
+    if ! reload_journal; then
+      if [[ -n "$backup" ]]; then mv -f "$backup" "$FILE"; else rm -f "$FILE"; fi
+      /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || true
+      fail "no se pudo recargar systemd-journald"
+    fi
+    [[ -n "$backup" ]] && rm -f "$backup"
+    ;;
+  clear)
+    journal_available || fail "systemd-journald no esta activo"
+    backup=""; [[ -f "$FILE" ]] && { backup="$(mktemp)"; cp -p "$FILE" "$backup"; }
+    rm -f "$FILE"
+    if ! reload_journal; then
+      [[ -n "$backup" ]] && mv -f "$backup" "$FILE"
+      /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || true
+      fail "no se pudo recargar systemd-journald"
+    fi
+    [[ -n "$backup" ]] && rm -f "$backup"
+    ;;
+  *) fail "accion no valida" ;;
+esac

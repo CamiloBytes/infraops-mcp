@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: logs y diagnóstico Linux
+
+### Objetivo
+
+Añadir inventario de `journald`/`rsyslog`/archivos de log y retención configurable de journald con aprobación y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.logs`, tipos `LinuxLogInventory`/`LinuxJournaldRetentionState`/`LinuxLogsConnector`; `getLinuxLogInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-logs.ts` (nuevo): comando de inventario y parsers puros.
+- `backend/src/connectors/ssh-connector.ts`: inventario y retención vía `/usr/local/sbin/infraops-log-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false` de inventario de logs.
+- `installer/helpers/infraops-log-helper` (nuevo): `state|set|clear`.
+- `backend/src/operations/linux/logs.ts` (nuevo): `linux.logs.journald.retention.set` (reversible, 1 aprobación, rollback).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 89 a 90 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_log_inventory`.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 45 aprobadas, 0 fallidas.
+- Pendiente: instalar helper de logs y sudoers, desplegar (incluye `f140ce5` y `71ffff6`) y validar en vivo inventario y retención.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: cron jobs Linux
 
 ### Objetivo

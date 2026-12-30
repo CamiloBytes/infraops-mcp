@@ -33,6 +33,9 @@ import type {
   LinuxFstabState,
   LinuxCronConnector,
   LinuxCronJobState,
+  LinuxJournaldRetentionState,
+  LinuxLogInventory,
+  LinuxLogsConnector,
   LinuxKernelConnector,
   LinuxKernelModuleState,
   LinuxFsState,
@@ -137,6 +140,12 @@ import {
   parseLinuxMkfsState,
   parseLinuxStorageInventory,
 } from "./linux-storage.js";
+import {
+  LINUX_LOG_HELPER,
+  LINUX_LOG_INVENTORY_COMMAND,
+  parseLinuxJournaldRetentionState,
+  parseLinuxLogInventory,
+} from "./linux-logs.js";
 import {
   LINUX_NETWORK_HELPER,
   LINUX_NETWORK_INVENTORY_COMMAND,
@@ -460,8 +469,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -672,6 +681,25 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     })();
     await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-cron-helper restore ${safe} ${encoded === "-" ? "-" : shellQuote(encoded)}`, { timeoutMs: 30_000 });
     return this.getLinuxCronJobState(server, credentials, safe);
+  }
+
+  async getLinuxLogInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxLogInventory> {
+    return parseLinuxLogInventory(await this.execute(server, credentials, LINUX_LOG_INVENTORY_COMMAND));
+  }
+
+  async getLinuxJournaldRetentionState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxJournaldRetentionState> {
+    return parseLinuxJournaldRetentionState(await this.execute(server, credentials, `sudo -n ${LINUX_LOG_HELPER} state 2>/dev/null || true`));
+  }
+
+  async setLinuxJournaldRetention(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxJournaldRetentionState> {
+    if (content === null) {
+      await this.execute(server, credentials, `sudo -n ${LINUX_LOG_HELPER} clear`, { timeoutMs: 30_000 });
+    } else {
+      if (!/^\[Journal\]\nSystemMaxUse=(?:50M|100M|200M|500M|1G|2G|5G)\n$/.test(content)) throw new Error("La configuración de retención journald no es válida");
+      const encoded = Buffer.from(content, "utf8").toString("base64");
+      await this.execute(server, credentials, `sudo -n ${LINUX_LOG_HELPER} set ${shellQuote(encoded)}`, { timeoutMs: 30_000 });
+    }
+    return this.getLinuxJournaldRetentionState(server, credentials);
   }
 
   private validateLinuxFirewallPortRule(rule: LinuxFirewallPortRule): LinuxFirewallPortRule {

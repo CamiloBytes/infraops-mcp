@@ -9,6 +9,7 @@ import { linuxSecurityOperations } from "./linux/security.js";
 import { linuxFilesOperations } from "./linux/files.js";
 import { linuxStorageOperations } from "./linux/storage.js";
 import { linuxNetworkOperations } from "./linux/network.js";
+import { linuxLogsOperations } from "./linux/logs.js";
 import { linuxWebOperations } from "./linux/web.js";
 import { linuxWebSiteOperations } from "./linux/web-site-create.js";
 import { windowsCertificateOperations } from "./windows/certificates.js";
@@ -46,6 +47,7 @@ const definitions = [
   ...linuxFilesOperations,
   ...linuxStorageOperations,
   ...linuxNetworkOperations,
+  ...linuxLogsOperations,
 ];
 
 export type OperationId = (typeof definitions)[number]["id"];

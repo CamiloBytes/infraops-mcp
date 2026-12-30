@@ -341,6 +341,7 @@ export const connectorCapabilityIds = [
   "linux.network",
   "linux.kernel",
   "linux.cron",
+  "linux.logs",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -852,6 +853,7 @@ export interface ServerInventoryConnector {
   getLinuxSharesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSharesInventory>;
   getLinuxStorageInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxStorageInventory>;
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
+  getLinuxLogInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxLogInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1263,6 +1265,24 @@ export interface LinuxNetworkConnector {
   setLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string, gateway: string, device: string | null): Promise<LinuxNetworkRouteState>;
   removeLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string): Promise<LinuxNetworkRouteState>;
   restoreLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string, content: string): Promise<LinuxNetworkRouteState>;
+}
+
+export interface LinuxLogInventory {
+  supported: boolean;
+  journald: { available: boolean; active: boolean; diskUsage: string | null; storage: string | null; systemMaxUse: string | null; maxRetention: string | null };
+  rsyslog: { available: boolean; active: boolean; configPresent: boolean };
+  files: Array<{ path: string; exists: boolean; sizeBytes: number | null; modifiedAt: string | null }>;
+}
+
+export interface LinuxJournaldRetentionState {
+  available: boolean;
+  present: boolean;
+  content: string | null;
+}
+
+export interface LinuxLogsConnector {
+  getLinuxJournaldRetentionState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxJournaldRetentionState>;
+  setLinuxJournaldRetention(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxJournaldRetentionState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1741,6 +1761,7 @@ export interface ConnectorCapabilityMap {
   "linux.network": LinuxNetworkConnector;
   "linux.kernel": LinuxKernelConnector;
   "linux.cron": LinuxCronConnector;
+  "linux.logs": LinuxLogsConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

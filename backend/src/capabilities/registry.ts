@@ -570,6 +570,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxNetworkInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_log_inventory",
+    description: "Inventario de logs Linux: estado/uso/configuración de systemd-journald, disponibilidad/estado de rsyslog y archivos de log permitidos con tamaño y fecha de modificación. En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de logs Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxLogInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.web_deploy_plan",
     description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
     permission: "servers:inventory:read",
