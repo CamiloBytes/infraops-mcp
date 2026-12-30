@@ -34,6 +34,7 @@ import type {
   LinuxBackupConnector,
   LinuxBackupInventory,
   LinuxBackupState,
+  LinuxHardeningInventory,
   LinuxCronConnector,
   LinuxCronJobState,
   LinuxJournaldRetentionState,
@@ -143,6 +144,10 @@ import {
   parseLinuxMkfsState,
   parseLinuxStorageInventory,
 } from "./linux-storage.js";
+import {
+  LINUX_HARDENING_INVENTORY_COMMAND,
+  parseLinuxHardeningInventory,
+} from "./linux-hardening.js";
 import {
   LINUX_BACKUP_HELPER,
   LINUX_BACKUP_INVENTORY_COMMAND,
@@ -718,6 +723,10 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory> {
     return parseLinuxBackupInventory(await this.execute(server, credentials, LINUX_BACKUP_INVENTORY_COMMAND));
+  }
+
+  async getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory> {
+    return parseLinuxHardeningInventory(await this.execute(server, credentials, LINUX_HARDENING_INVENTORY_COMMAND));
   }
 
   async getLinuxBackupState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState> {

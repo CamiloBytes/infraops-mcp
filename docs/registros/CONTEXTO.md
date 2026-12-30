@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: hardening y matriz de paridad
+
+### Objetivo
+
+Añadir inventario de hardening Linux de solo lectura y documentar la matriz de paridad Linux/Windows con diferencias justificadas.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: tipo `LinuxHardeningInventory` y `getLinuxHardeningInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-hardening.ts` (nuevo): comando fijo de solo lectura y parser puro.
+- `backend/src/connectors/ssh-connector.ts`: `getLinuxHardeningInventory`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false`.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_hardening_inventory`.
+- `backend/test/linux-hardening.test.mjs` (nuevo), `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`.
+- `docs/guias/MATRIZ_PARIDAD_LINUX_WINDOWS.md` (nuevo), `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 9 aprobadas, 0 fallidas.
+- Pendiente: desplegar y validar inventario de hardening en `.130`; matriz CI/laboratorio multi-distro sigue pendiente de ejecución real.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: backups locales y scripts Linux
 
 ### Objetivo

@@ -856,6 +856,7 @@ export interface ServerInventoryConnector {
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
   getLinuxLogInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxLogInventory>;
   getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory>;
+  getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1307,6 +1308,25 @@ export interface LinuxBackupConnector {
   getLinuxBackupState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
   createLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string, profile: "configs" | "web"): Promise<LinuxBackupState>;
   removeLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
+}
+
+export interface LinuxHardeningInventory {
+  supported: boolean;
+  uidZeroUsers: string[];
+  sudoersFiles: string[];
+  ssh: {
+    permitRootLogin: string | null;
+    passwordAuthentication: string | null;
+    pubkeyAuthentication: string | null;
+    x11Forwarding: string | null;
+    maxAuthTries: string | null;
+    permitEmptyPasswords: string | null;
+  };
+  suidFiles: string[];
+  pamServices: string[];
+  loginDefs: { umask: string | null; passMaxDays: string | null; passMinDays: string | null; passWarnAge: string | null; encryptMethod: string | null };
+  fileModes: Array<{ path: string; mode: string; owner: string; group: string }>;
+  securityServices: { fail2ban: boolean; auditd: boolean; apparmor: boolean; selinux: boolean; ufw: boolean };
 }
 
 export interface LinuxSystemInventory {
