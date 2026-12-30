@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: corrección helper de authorized_keys
+
+### Objetivo
+
+Corregir la verificación de presencia de llaves en `infraops-access-helper`: usaba `grep -Fxv` (invertido) y devolvía `absent` aunque la llave estuviera en `authorized_keys`.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-access-helper`: `ssh-key state` y comprobación de duplicados en `ssh-key add` ahora usan `grep -Fqx`; `ssh-key remove` mantiene `grep -Fxv` para excluir la línea exacta.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n`: correcto.
+- Prueba manual en Debian: `add` escribió la llave; el fallo de `state` se reprodujo y se corrigió la opción de `grep`. Pendiente actualizar helper en Debian y repetir la operación.
+- `linux.web.service.prepare` `apache2:8080` validado en vivo: **succeeded** (`configTestOk=true`).
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: PATH remoto con sbin en SSH
 
 ### Objetivo

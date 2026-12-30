@@ -50,7 +50,7 @@ ssh_key_state() {
   key="$(decode_key "$2")"
   IFS='|' read -r home group < <(user_home_and_group "$user")
   file="${home}/.ssh/authorized_keys"
-  if [[ -f "$file" ]] && grep -Fxv -- "$key" "$file" >/dev/null 2>&1; then
+  if [[ -f "$file" ]] && grep -Fqx -- "$key" "$file" >/dev/null 2>&1; then
     echo "present"
   else
     echo "absent"
@@ -68,7 +68,7 @@ ssh_key_add() {
   if [[ ! -f "$file" ]]; then
     install -m 0600 -o "$user" -g "$group" /dev/null "$file"
   fi
-  if ! grep -Fxv -- "$key" "$file" >/dev/null 2>&1; then
+  if ! grep -Fqx -- "$key" "$file" >/dev/null 2>&1; then
     printf '%s\n' "$key" >> "$file"
   fi
   tmp="$(mktemp)"
