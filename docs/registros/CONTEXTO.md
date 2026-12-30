@@ -22,7 +22,8 @@ Desplegar certificado y clave privada TLS de forma segura con helper root, SFTP 
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 37 aprobadas, 0 fallidas (incluye redacción de clave privada en params).
-- Pendiente: instalar helper/sudoers, desplegar y validar en vivo con certificado/clave de prueba (rechazo de clave inválida y despliegue/reversión o preflight seguro).
+- Helper `/usr/local/sbin/infraops-tls-helper` y sudoers instalados; `25590c2` desplegado en `.130` (catálogo 94 operaciones).
+- Validado en vivo: preview con certificado no PEM rechazado (“El certificado debe estar en formato PEM.”); prueba negativa `linux.tls.certificate.set` `tls_bad_demo` (`df23ce86-ca74-4729-a9c3-5f8a36383a29`, 2/2 aprobaciones) con PEM de cabeceras válidas pero contenido inválido → `failed`, `errorDetail: "certificado x509 invalido"`, `rollback: "succeeded"`; preview posterior `before=absent` (sin archivos gestionados) y 0 operaciones activas. El despliegue positivo con certificado/clave reales queda cubierto por pruebas y pendiente de un caso de uso con certificado válido.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: inventario TLS Linux
 
