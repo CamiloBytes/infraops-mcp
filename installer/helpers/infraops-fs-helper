@@ -114,6 +114,21 @@ case "$action" in
     setfacl --restore="$tmp" || fail "no se pudo restaurar la ACL"
     ;;
 
+  acl-remove)
+    root="${2:-}"; path="${3:-}"; specs="${4:-}"
+    valid_path "$root" "$path"
+    command -v setfacl >/dev/null 2>&1 || fail "setfacl no disponible"
+    [[ -e "$path" ]] || fail "la ruta no existe"
+    IFS=';' read -r -a list <<< "$specs"
+    (( ${#list[@]} >= 1 && ${#list[@]} <= 20 )) || fail "lista de ACL no valida"
+    for spec in "${list[@]}"; do
+      [[ "$spec" =~ ^[ug]:[a-z_][a-z0-9_.-]{0,63}$ ]] || fail "entrada ACL no valida"
+    done
+    for spec in "${list[@]}"; do
+      setfacl -x "$spec" -- "$path" || fail "setfacl fallo"
+    done
+    ;;
+
   quota-inventory)
     if ! quota_available; then echo "QUOTA_AVAILABLE=0"; exit 0; fi
     echo "QUOTA_AVAILABLE=1"

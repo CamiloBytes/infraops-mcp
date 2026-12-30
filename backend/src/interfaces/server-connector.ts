@@ -1146,6 +1146,7 @@ export interface LinuxFilesConnector {
   getLinuxFileAclState(server: ServerRecord, credentials: ServerCredentials, root: string, path: string): Promise<LinuxFileAclState>;
   setLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, entries: LinuxFileAclEntry[]): Promise<LinuxFileAclState>;
   restoreLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, rawBase64: string): Promise<LinuxFileAclState>;
+  removeLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, entries: Array<{ type: "user" | "group"; name: string }>): Promise<LinuxFileAclState>;
   getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory>;
   getLinuxQuotaState(server: ServerRecord, credentials: ServerCredentials, targetType: "user" | "group", name: string, filesystem: string): Promise<LinuxQuotaState>;
   setLinuxQuota(server: ServerRecord, credentials: ServerCredentials, targetType: "user" | "group", name: string, filesystem: string, softKb: number, hardKb: number): Promise<LinuxQuotaState>;

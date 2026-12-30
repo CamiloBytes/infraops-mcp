@@ -76,6 +76,7 @@ test("SSH: archivos Linux invocan al helper con rutas y parámetros validados", 
     }
     if (command.startsWith(`sudo -n ${LINUX_FS_HELPER} acl-set '/var/www' '/var/www/html/demo.txt' `)) return "";
     if (command.startsWith(`sudo -n ${LINUX_FS_HELPER} acl-restore '/var/www' '/var/www/html/demo.txt' `)) return "";
+    if (command === `sudo -n ${LINUX_FS_HELPER} acl-remove '/var/www' '/var/www/html/demo.txt' 'u:www-data'`) return "";
     if (command === `sudo -n ${LINUX_FS_HELPER} quota-state user operador_demo '/' 2>/dev/null || true`) return "1|1|100|1024|2048\n";
     if (command === `sudo -n ${LINUX_FS_HELPER} quota-set user operador_demo '/' 1024 2048`) return "";
     if (command === `sudo -n ${LINUX_FS_HELPER} nfs-state datos 2>/dev/null || true`) return "1|1|L3Nydi9kYXRvcw==|/srv/datos 192.168.243.0/24(rw,sync)\n";
@@ -93,6 +94,7 @@ test("SSH: archivos Linux invocan al helper con rutas y parámetros validados", 
   const applied = await connector.setLinuxFileAcl(serverRecord, credentials, "/var/www", "/var/www/html/demo.txt", acl);
   assert.equal(applied.entries[0]?.name, "www-data");
   await connector.restoreLinuxFileAcl(serverRecord, credentials, "/var/www", "/var/www/html/demo.txt", state.rawBase64);
+  await connector.removeLinuxFileAcl(serverRecord, credentials, "/var/www", "/var/www/html/demo.txt", [{ type: "user", name: "www-data" }]);
   assert.deepEqual(await connector.getLinuxQuotaState(serverRecord, credentials, "user", "operador_demo", "/"), {
     available: true, exists: true, filesystem: "/", targetType: "user", name: "operador_demo", usedKb: 100, softKb: 1024, hardKb: 2048,
   });

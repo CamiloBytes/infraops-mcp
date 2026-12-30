@@ -26,8 +26,11 @@ Completar archivos y permisos Linux con ACL POSIX, cuotas de disco y recursos co
 
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
-- `pnpm test` completo: 187 pruebas totales, 182 aprobadas, 0 fallidas y 5 omitidas.
-- Pendiente: bootstrap de `/usr/local/sbin/infraops-fs-helper` y sudoers, desplegar, validar en vivo inventarios y operaciones (ACL real sobre archivo de prueba, preflight negativo de cuotas/NFS/Samba si no están instalados).
+- `pnpm test` completo: 187 pruebas totales, 182 aprobadas, 0 fallidas y 5 omitidas (antes de añadir `linux.file.acl.remove`; pruebas dirigidas posteriores 35/35 y lint correctos).
+- Desplegado `dc74857` en `.130`: `servers.linux_quota_inventory` → `supported=false`; `servers.linux_shares_inventory` → `supported=true` con Samba/NFS no disponibles; preflight negativos correctos para ACL, cuota, NFS y Samba.
+- Instalado `acl` vía `linux.package.install` (`a9124091-1191-461e-b427-d85c63e762a9`, 1/1 aprobación) → `succeeded`, versión `2.3.2-2`.
+- `linux.file.acl.set` `/var/www/html/index.html` entrada `user:www-data:r--` (`03ad8e62-ebfe-4441-aa5c-715271440cee`, 2/2 aprobaciones) → `succeeded`, `verified=true`, `not_applied → applied`; `get_permissions` mostró `user:www-data:r--` (se corrigió además el parseo de `stat` para Linux, pendiente de desplegar).
+- Añadido `linux.file.acl.remove` y acción `acl-remove` al helper versionado para poder revertir ACL aplicadas; pendiente actualizar helper/desplegar y ejecutar la reversión (catálogo pasa a 75 operaciones).
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: seguridad Linux SELinux y AppArmor
 

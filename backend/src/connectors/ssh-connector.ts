@@ -1303,6 +1303,17 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     return this.getLinuxFileAclState(server, credentials, safe.root, safe.path);
   }
 
+  async removeLinuxFileAcl(server: ServerRecord, credentials: ServerCredentials, root: string, path: string, entries: Array<{ type: "user" | "group"; name: string }>): Promise<LinuxFileAclState> {
+    const safe = this.validateLinuxFsRootPath(root, path);
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 20) throw new Error("La lista de ACL no es válida");
+    const specs = entries.map((entry) => {
+      if ((entry.type !== "user" && entry.type !== "group") || !/^[a-z_][a-z0-9_.-]{0,63}$/.test(entry.name)) throw new Error("La entrada ACL no es válida");
+      return `${entry.type === "user" ? "u" : "g"}:${entry.name}`;
+    }).join(";");
+    await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} acl-remove ${shellQuote(safe.root)} ${shellQuote(safe.path)} ${shellQuote(specs)}`, { timeoutMs: 30_000 });
+    return this.getLinuxFileAclState(server, credentials, safe.root, safe.path);
+  }
+
   async getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory> {
     return parseLinuxQuotaInventory(await this.execute(server, credentials, LINUX_QUOTA_INVENTORY_COMMAND));
   }
@@ -1662,7 +1673,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async getPermissions(server: ServerRecord, credentials: ServerCredentials, request: RemotePathRequest): Promise<FilePermissionInfo> {
     const path = assertSafePathArgument(request.path);
     if (!isWithinRoot(assertSafePathArgument(request.root), path)) throw new Error("La ruta remota sale de la raíz permitida");
-    const raw = await this.execute(server, credentials, `stat -c '%U\\t%G\\t%a' -- ${shellQuote(path)}; printf '\\n--INFRAOPS-ACL--\\n'; getfacl -p -- ${shellQuote(path)} 2>/dev/null | head -n 50`);
+    const raw = await this.execute(server, credentials, `stat -c '%U %G %a' -- ${shellQuote(path)}; printf '\\n--INFRAOPS-ACL--\\n'; getfacl -p -- ${shellQuote(path)} 2>/dev/null | head -n 50`);
     return parsePermissions(raw, path);
   }
 

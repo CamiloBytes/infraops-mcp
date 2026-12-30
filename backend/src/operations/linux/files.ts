@@ -13,6 +13,11 @@ const aclSchema = z.object({
   path: z.string().trim().min(1).max(4096),
   entries: z.array(aclEntrySchema).min(1).max(20),
 }).strict();
+const aclRemoveEntrySchema = z.object({ type: z.enum(["user", "group"]), name: accountSchema }).strict();
+const aclRemoveSchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  entries: z.array(aclRemoveEntrySchema).min(1).max(20),
+}).strict();
 const quotaSchema = z.object({
   filesystem: z.string().trim().min(1).max(256).regex(/^\/[A-Za-z0-9_./@+-]*$/, "El filesystem debe ser una ruta absoluta.").refine((value) => !value.includes(".."), "El filesystem no puede contener .."),
   targetType: z.enum(["user", "group"], { message: "El tipo de cuota debe ser user o group." }),
@@ -42,6 +47,7 @@ const sambaSchema = z.object({
 }).strict().refine((value) => !value.enabled || Boolean(value.path), { message: "Indica la ruta de la carpeta compartida." });
 
 type AclParams = { path: string; entries: LinuxFileAclEntry[] };
+type AclRemoveParams = { path: string; entries: Array<{ type: "user" | "group"; name: string }> };
 type QuotaParams = { filesystem: string; targetType: "user" | "group"; name: string; softKb: number; hardKb: number };
 type NfsParams = { name: string; enabled: boolean; path?: string; clients?: string; options?: string[] };
 type SambaParams = { name: string; enabled: boolean; path?: string; readOnly?: boolean };
@@ -97,6 +103,62 @@ export const linuxFilesOperations = [
         return;
       }
       await connector.setLinuxFileAcl(server, credentials, resolved.root, resolved.path, params.entries as LinuxFileAclEntry[]);
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { path?: string } | undefined;
+      return { ...(snapshot?.path ? { fileAclPath: snapshot.path } : {}), fileAclState: state.value };
+    },
+  }),
+  defineOperation({
+    id: "linux.file.acl.remove",
+    version: 1,
+    title: "Quitar entradas ACL Linux de una ruta permitida",
+    description: "Elimina entradas ACL POSIX de usuario o grupo en una ruta dentro de fileRoots mediante el helper root controlado, verifica su ausencia y restaura la ACL previa si falla. Requiere aprobación crítica.",
+    os: "linux",
+    connector: "ssh",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 30_000,
+    maxAttempts: 1,
+    supportsRollback: true,
+    schema: aclRemoveSchema,
+    summarize: (params: AclRemoveParams) => `Quitar ${params.entries.length} entrada(s) ACL de ${params.path}`,
+    connectorCapability: "linux.files",
+    examples: [{ path: "/var/www/html", entries: [{ type: "user", name: "www-data" }] }],
+    warnings: [
+      "Quitar una ACL puede retirar permisos explícitos a un usuario o grupo.",
+      "Solo se permite dentro de las raíces permitidas del servidor; la ACL previa se guarda para rollback.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const resolved = resolveAllowedRemotePath(server, String(params.path), false);
+      const state = await connector.getLinuxFileAclState(server, credentials, resolved.root, resolved.path);
+      const requested = params.entries as Array<{ type: "user" | "group"; name: string }>;
+      const anyPresent = state.available && state.exists && requested.some((entry) => state.entries.some((current) => current.type === entry.type && current.name === entry.name));
+      return {
+        value: anyPresent ? "present" : "absent",
+        target: `file_acl:${resolved.path}`,
+        snapshot: { available: state.available, exists: state.exists, root: resolved.root, path: resolved.path, aclBase64: state.rawBase64 },
+      };
+    },
+    requestedValue: () => "absent",
+    validateState(state) {
+      const snapshot = state.snapshot as { available?: boolean; exists?: boolean } | undefined;
+      if (snapshot?.available !== true) failPrecondition("Las ACL no están disponibles en el servidor (instala el paquete acl)");
+      if (snapshot.exists !== true) failPrecondition("La ruta no existe en el servidor");
+      if (state.value === "absent") failPrecondition("Las entradas ACL indicadas no existen en la ruta");
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      const snapshot = options.snapshot as { root?: string; path?: string; aclBase64?: string } | undefined;
+      const resolved = resolveAllowedRemotePath(server, String(params.path), false);
+      if (options.revert) {
+        if (!snapshot?.aclBase64) throw new Error("No hay snapshot ACL para restaurar");
+        await connector.restoreLinuxFileAcl(server, credentials, snapshot.root ?? resolved.root, snapshot.path ?? resolved.path, snapshot.aclBase64);
+        return;
+      }
+      await connector.removeLinuxFileAcl(server, credentials, resolved.root, resolved.path, params.entries as Array<{ type: "user" | "group"; name: string }>);
     },
     resultExtras(state) {
       const snapshot = state.snapshot as { path?: string } | undefined;

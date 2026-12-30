@@ -1038,6 +1038,12 @@ function makeConnector() {
       linuxFsState.acl.set(path, structuredClone(entries));
       return this.getLinuxFileAclState(_server, _credentials, _root, path);
     },
+    async removeLinuxFileAcl(_server, _credentials, _root, path, entries) {
+      calls.push(["removeLinuxFileAcl", path, entries.length]);
+      const current = linuxFsState.acl.get(path) ?? [];
+      linuxFsState.acl.set(path, current.filter((item) => !entries.some((entry) => entry.type === item.type && entry.name === item.name)));
+      return this.getLinuxFileAclState(_server, _credentials, _root, path);
+    },
     async getLinuxQuotaInventory() {
       calls.push(["getLinuxQuotaInventory"]);
       return { supported: true, filesystems: [{ mountpoint: "/", options: "rw,usrquota,grpquota" }], users: [], groups: [] };
@@ -1232,7 +1238,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 74);
+    assert.equal(catalog.json.operations.length, 75);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1281,6 +1287,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.selinux.boolean.set" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.apparmor.profile.set_mode" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.file.acl.set" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.file.acl.remove" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.quota.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.nfs.export.set" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.samba.share.set" && entry.os === "linux"));
@@ -3497,6 +3504,21 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(outsideRoot.status, 400);
     assert.match(outsideRoot.json.error, /raíces permitidas/);
+    const aclRemoveRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.file.acl.remove", serverId: linuxServer.id, params: { path: "/var/www/html/demo.txt", entries: [{ type: "user", name: "www-data" }] } },
+    });
+    assert.equal(aclRemoveRequest.status, 201);
+    const aclRemoved = await approveCriticalAndDrain(aclRemoveRequest.json.operation.id);
+    assert.equal(aclRemoved.status, "succeeded");
+    assert.equal(JSON.parse(aclRemoved.result).fileAclState, "absent");
+    assert.ok(connector.calls.some((call) => call[0] === "removeLinuxFileAcl" && call[1] === "/var/www/html/demo.txt" && call[2] === 1));
+    const missingAclRemove = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.file.acl.remove", serverId: linuxServer.id, params: { path: "/var/www/html/demo.txt", entries: [{ type: "user", name: "www-data" }] } },
+    });
+    assert.equal(missingAclRemove.status, 400);
+    assert.match(missingAclRemove.json.error, /no existen en la ruta/);
 
     const quotaRequest = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,
