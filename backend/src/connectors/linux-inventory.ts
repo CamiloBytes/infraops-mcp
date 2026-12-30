@@ -16,7 +16,7 @@ export const LINUX_SYSTEM_INVENTORY_COMMAND = [
   "printf '%s\\n' '==LOAD=='; awk '{print $1, $2, $3}' /proc/loadavg",
   "printf '%s\\n' '==MEMINFO=='; awk '/^MemTotal:|^MemAvailable:|^SwapTotal:|^SwapFree:/{print $1, $2}' /proc/meminfo",
   "printf '%s\\n' '==FAILED=='; systemctl --failed --no-legend --plain 2>/dev/null | head -n 50",
-  "printf '%s\\n' '==TIMERS=='; systemctl list-timers --all --no-legend --no-pager 2>/dev/null | head -n 50",
+  "printf '%s\\n' '==TIMERS=='; systemctl list-timers --all --no-legend --no-pager 2>/dev/null | awk '{print $(NF-1)}' | grep -E '\\.timer$' | head -n 50",
   "printf '%s\\n' '==SOCKETS=='; systemctl list-units --type=socket --state=active --no-legend --no-pager 2>/dev/null | head -n 50",
   "printf '%s\\n' '==LSBLK=='; lsblk -J -o NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE 2>/dev/null || true",
   "printf '%s\\n' '==PVS=='; command -v pvs >/dev/null 2>&1 && pvs --noheadings 2>/dev/null | head -n 50 || true",
