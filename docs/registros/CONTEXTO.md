@@ -22,7 +22,8 @@ Añadir enmascarado/desenmascarado de unidades systemd, soporte de timers/socket
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 37 aprobadas, 0 fallidas.
-- Pendiente: instalar helper de kernel y sudoers (`mask`/`unmask` + helper), desplegar y validar en vivo; cron jobs queda pendiente en este bloque.
+- Helper `/usr/local/sbin/infraops-kernel-helper` y sudoers instalados (incluye `mask`/`unmask`); `b309600` desplegado en `.130` (catálogo 88 operaciones).
+- Validado en vivo: `linux.systemd.unit.set_masked` `haproxy.service` `false → true` (`3b74ac4a-20fb-49a2-a73d-df9db95b4844`, 2/2 aprobaciones) → `succeeded`, `verified=true`; reversión `true → false` (`da472211-92c8-4dc7-91eb-edec0af8a1f1`, 2/2) → `succeeded`, `verified=true`; `linux.kernel.module.set` `dummy` `false → true` (`88cd9d68-3c61-4601-b2cb-db746cb0b8ae`, 2/2) → `succeeded`, `verified=true`; reversión `true → false` (`53e145ed-4a3a-426d-97b5-8cb58610efb6`, 2/2) → `succeeded`, `verified=true`. Previews finales `before=false` y 0 operaciones activas. Pendiente del bloque: cron jobs.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: red Linux (inventario y DNS)
 
