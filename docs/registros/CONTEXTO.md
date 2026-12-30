@@ -22,7 +22,7 @@ Añadir inventario de hardening Linux de solo lectura y documentar la matriz de 
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 9 aprobadas, 0 fallidas.
-- Pendiente: desplegar y validar inventario de hardening en `.130`; matriz CI/laboratorio multi-distro sigue pendiente de ejecución real.
+- `23688dd` desplegado en `.130`; validado `servers.linux_hardening_inventory`: `supported=true`, UID 0 solo `root`, 14 entradas sudoers, 21 SUID/SGID, 22 servicios PAM, `login.defs` (`PASS_MAX_DAYS=99999`, `PASS_MIN_DAYS=0`, `PASS_WARN_AGE=7`, `ENCRYPT_METHOD=YESCRYPT`), permisos correctos (`/etc/shadow 640 root:shadow`, `/etc/passwd 644 root:root`, `/etc/ssh/sshd_config 644 root:root`, `/etc/sudoers 440 root:root`), servicios `apparmor=true`, `ufw=true`, `fail2ban/auditd/selinux=false`. Los campos SSH salieron `null` porque `sshd -T` requiere root; corregido en `535c1db` (`sudo -n /usr/sbin/sshd -T`) y revalidado: `permitrootlogin=prohibit-password`, `passwordauthentication=yes`, `pubkeyauthentication=yes`, `x11forwarding=yes`, `maxauthtries=6`, `permitemptypasswords=no`. Matriz de paridad documentada; ejecución real multi-distro/CI pendiente de laboratorios adicionales.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: backups locales y scripts Linux
 
