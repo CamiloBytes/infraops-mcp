@@ -25,7 +25,8 @@ Ampliar la cobertura web con inventario y recarga controlada de `php-fpm`, `post
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 45 aprobadas, 0 fallidas.
-- Pendiente: instalar helper/sudoers, desplegar y validar inventario y preflight negativo/positivo en `.130`.
+- Helper `/usr/local/sbin/infraops-app-helper` y sudoers instalados; `7986dc3` desplegado en `.130` (catálogo 93 operaciones; se corrigió el script de inventario uniendo líneas con `\n`).
+- Validado en vivo: `servers.linux_app_services_inventory` → `supported=true`, `php-fpm`, `postgresql`, `mysql`, `mariadb` y `redis-server` todos `installed=false`/`active=false`; preflight de `linux.app_service.reload` rechaza cada servicio con “El servicio <x> no está instalado en el servidor”. Al no haber servicios de aplicación instalados en `.130`, la recarga positiva queda pendiente de un host con php-fpm/base de datos.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: hardening y matriz de paridad
 
