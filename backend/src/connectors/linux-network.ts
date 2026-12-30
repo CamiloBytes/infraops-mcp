@@ -11,7 +11,7 @@ export const LINUX_NETWORK_INVENTORY_COMMAND = [
   "printf '==DNS==\\n'",
   "cat /etc/resolv.conf 2>/dev/null | head -n 50",
   "printf '==PROVIDER==\\n'",
-  "for c in netplan nmcli networkctl; do command -v $c >/dev/null 2>&1 && echo HAVE:$c; done",
+  "for c in netplan nmcli; do command -v $c >/dev/null 2>&1 && echo HAVE:$c; done",
   "systemctl is-active --quiet NetworkManager 2>/dev/null && echo NM_ACTIVE=1 || true",
   "systemctl is-active --quiet systemd-networkd 2>/dev/null && echo ND_ACTIVE=1 || true",
 ].join("; ");
@@ -59,7 +59,7 @@ export function parseLinuxNetworkInventory(raw: string): LinuxNetworkInventory {
     } else if (section === "PROVIDER") {
       if (trimmed === "HAVE:netplan") inventory.providers.netplan = true;
       if (trimmed === "HAVE:nmcli" || trimmed === "NM_ACTIVE=1") inventory.providers.networkManager = true;
-      if (trimmed === "HAVE:networkctl" || trimmed === "ND_ACTIVE=1") inventory.providers.networkd = true;
+      if (trimmed === "ND_ACTIVE=1") inventory.providers.networkd = true;
     }
   }
   inventory.dns.servers = [...new Set(inventory.dns.servers)].slice(0, 10);
