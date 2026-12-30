@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo de helpers, backup verify y web en Debian
+
+### Objetivo
+
+Validar en Debian 13 los helpers root versionados (acceso, energía y web), la verificación de restauración de backups, la detección de `ifupdown` y el `PATH` remoto con `sbin`.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-access-helper`, `infraops-power-helper`, `infraops-nginx-site`, `infraops-web-site`, `infraops-web-engine`, `infraops-backup-helper`, `infraops-security-helper`.
+- `backend/src/connectors/ssh-connector.ts`, `linux-network.ts`, `backend/src/operations/linux/backup.ts`, `backend/src/operations/runbooks.ts`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `linux.backup.create` `debian_verify_demo` (`18554f14...`) → **succeeded**; `linux.backup.verify` (`89998a51...`) → **succeeded**, `restoreVerified=true`; `linux.backup.remove` (`48a25f97...`) → **succeeded**.
+- `linux.user.create` `debian_rt_demo` (`f14fea28...`) → **succeeded**; `linux.sudoers.template.set` `service_status` aplicar/retirar (`39dbc6b3...`/`f613562e...`) → **succeeded**; `linux.user.delete` con home (`3fa57aeb...`) → **succeeded**.
+- `linux.ssh.authorized_key.add`/`remove` con helper corregido (`8a0df52c...`/`fd14cd70...`, tras `8747915` corregir `grep -Fqx`; fallos previos `26eb37c8...`/`40bfdd44...` con rollback) → **succeeded**, `absent → present → absent`.
+- `linux.power.schedule` `restart 3600s` (`7b0a40b9...`) → **succeeded**, `scheduled`; `linux.power.cancel` (`948cd84b...`) → **succeeded**, `idle`.
+- `linux.package.install` `nginx` (`23ad4f85...`, `1.26.3-3+deb13u12`) y `apache2` (`91f9eaa0...`, `2.4.72-1~deb13u1`) → **succeeded**; `servers.linux_web_inventory` los detectó correctamente tras `f765071` (PATH remoto con `sbin`).
+- `linux.web.service.prepare` Apache en 8080 (`f27ee7a5...`) y nginx en 80 (`4de13096...`) → **succeeded**, ambos activos con `configTestOk=true`.
+- `linux.web.site.create` nginx 8081 (`8b810a6f...`) y Apache 8080 (`4446c3aa...`) → **succeeded**, `enabled=true`; `linux.web.site.set_enabled` nginx `enabled→disabled→enabled` (`2d677330...`/`fac0e44c...`) → **succeeded**; `linux.web.service.reload` nginx (`fc393eff...`) → **succeeded**; `linux.web.site.delete` Apache/nginx (`becde20e...`/`2dc59e80...`) → **succeeded**.
+- `servers.linux_network_inventory` en Debian: `ifupdown=true`, `networkd=false`, `netplan=false`, `networkManager=false`; runbooks publicados: 9 (4 Windows + 5 Linux); catálogo 95 operaciones.
+- Limpieza final: 0 operaciones activas; 0 backups, usuarios/grupos temporales, vhosts ni paquetes `nginx`/`apache2` (purge manual tras pruebas); solo SSH escuchando en 22; helpers y sudoers permanecen instalados.
+- Pendientes mayores del Subplan 03 fuera de este bloque: operaciones NetworkManager/`ifcfg`, gestión de repositorios/firmas, conector/agente sin SSH entrante y validaciones positivas en Rocky/AlmaLinux/SUSE, almacenamiento, DNS/netplan, TLS y servicios de aplicación.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: corrección helper de authorized_keys
 
 ### Objetivo
@@ -15,7 +41,7 @@ Corregir la verificación de presencia de llaves en `infraops-access-helper`: us
 ### Resultado y validación
 
 - `bash -n`: correcto.
-- Prueba manual en Debian: `add` escribió la llave; el fallo de `state` se reprodujo y se corrigió la opción de `grep`. Pendiente actualizar helper en Debian y repetir la operación.
+- Prueba manual en Debian: `add` escribió la llave; el fallo de `state` se reprodujo y se corrigió la opción de `grep`. Helper actualizado en Debian y revalidado en vivo con `linux.ssh.authorized_key.add`/`remove` (`8a0df52c...`/`fd14cd70...`).
 - `linux.web.service.prepare` `apache2:8080` validado en vivo: **succeeded** (`configTestOk=true`).
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: PATH remoto con sbin en SSH
@@ -35,7 +61,7 @@ Corregir la detección de servicios web y herramientas de administración en hos
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 36 aprobadas, 0 fallidas.
-- Pendiente de desplegar en `.130` y revalidar `servers.linux_web_inventory` en Debian (nginx/apache2 deben aparecer instalados).
+- `f765071` desplegado en `.130` y revalidado: `servers.linux_web_inventory` en Debian detecta `nginx` y `apache2` instalados, activos y con `configTestOk=true`.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: verificación de restauración de backups y proveedor ifupdown
 
@@ -59,7 +85,7 @@ Cerrar dos huecos del Subplan 03: verificar restauración de backups locales en 
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 42 aprobadas, 0 fallidas (catálogo 95 operaciones, `linux.backup.verify`, red ifupdown, runbooks y helpers versionados).
-- Pendiente de validar en vivo en Debian: actualizar helpers/backend, ejecutar `linux.backup.verify` con backup temporal, verificar `providers.ifupdown=true` y probar acceso/energía/web con los helpers nuevos.
+- Validado en vivo en Debian: `providers.ifupdown=true`; `linux.backup.verify` (`89998a51...`) con `restoreVerified=true`; helpers de acceso, energía y web probados mediante operaciones (ver avance superior).
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: helpers root versionados y runbooks Linux
 
@@ -85,7 +111,7 @@ Versionar en el repositorio los helpers root que faltaban (acceso/SSH, energía 
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: `helpers-versioned` 1/1 y `operations-engine`/`operations` 37/37 correctas.
-- Pendiente de validar en vivo en Debian: actualizar `installer/helpers`, añadir sudoers para `infraops-access-helper`, `infraops-power-helper`, `infraops-nginx-site`, `infraops-web-site` e `infraops-web-engine`, y probar acceso/energía/web.
+- Validado en vivo en Debian con sudoers adicionales para `infraops-access-helper`, `infraops-power-helper`, `infraops-nginx-site`, `infraops-web-site` e `infraops-web-engine`: acceso/SSH, energía, sitios nginx/Apache y preparación de servicios web mediante operaciones (ver avance superior).
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo Debian 13 y corrección de inventario de red
 
