@@ -28,7 +28,8 @@ Incorporar un canal WebSocket de tiempo real (`/api/events`) completo y seguro p
 - `pnpm test`: 183 pruebas totales, 178 aprobadas, 0 fallidas y 5 omitidas.
 - Pruebas nuevas: `backend/test/realtime.test.mjs` (auth/origen/query, temas permitidos, entrega filtrada por tema/permiso/alcance/propiedad, replay/resync, límites de mensajes/tasa/conexiones, expiración de sesión 4401, instrumentación de auditoría y cloud), `frontend/test/realtime.test.mjs` (endpoint ws/wss, backoff con jitter, parser de mensajes), más ciclo real de operaciones en `operations-engine.test.mjs`.
 - Características: indicador de estado en cabecera (`Tiempo real`/`Reconectando`/`Sin tiempo real`), refresco automático de aprobaciones, trabajos, servidores, cloud, usuarios, permisos, configuración, auditoría y detalle de servidor; notificaciones locales de operaciones; `useQuery`/`usePanelResource` conservan datos mientras revalidan; reconexión con `since` y `resync`; heartbeat y `4401`.
-- Pendiente: desplegar en `.130` y validar en vivo el handshake `/api/events` con sesión y la recepción de eventos de una operación en el navegador.
+- Desplegado en `.130` (`255be3c`): `/api/events` sin cookie respondió `401`, con `Origin` incorrecto `403`, con query string `400` y ruta desconocida `404`; `/api/terminal` sin cookie respondió `401` (enrutador de upgrades compartido operativo). El bundle servido `assets/index-CoBpZH_S.js` contiene `/api/events`, `Tiempo real`, `Reconectando`, `Sin tiempo real` y `user.updated`.
+- Pendiente confirmación visual en navegador del usuario (indicador verde **Tiempo real** y sincronización entre dos pestañas); no se usó la contraseña del panel durante la validación automática.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: energía controlada Linux y verificación de retorno
 
