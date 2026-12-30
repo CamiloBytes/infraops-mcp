@@ -17,6 +17,7 @@ import {
   type LinuxSecurityInventory,
   type LinuxSharesInventory,
   type LinuxSshConfigInventory,
+  type LinuxNetworkInventory,
   type LinuxStorageInventory,
   type LinuxSystemInventory,
   type LinuxWebInventory,
@@ -699,6 +700,10 @@ export class InfrastructureService {
 
   async linuxStorageInventory(user: User, serverId: string): Promise<LinuxStorageInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.storage_inventory", {}, (connector, server, credentials) => connector.getLinuxStorageInventory(server, credentials));
+  }
+
+  async linuxNetworkInventory(user: User, serverId: string): Promise<LinuxNetworkInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.network_inventory", {}, (connector, server, credentials) => connector.getLinuxNetworkInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+DNS_FILE=/etc/systemd/resolved.conf.d/90-infraops-dns.conf
+dns_available() { service_active systemd-resolved && command -v resolvectl >/dev/null 2>&1; }
+service_active() { /usr/bin/systemctl is-active --quiet "$1" 2>/dev/null; }
+reload_resolved() {
+  /usr/bin/systemctl restart systemd-resolved >/dev/null 2>&1 || fail "no se pudo reiniciar systemd-resolved"
+  resolvectl flush-caches >/dev/null 2>&1 || true
+}
+
+case "$action" in
+  dns-state)
+    if ! dns_available; then echo "0|0|"; exit 0; fi
+    if [[ -f "$DNS_FILE" ]]; then
+      encoded="$(base64 -w 0 < "$DNS_FILE")"
+      echo "1|1|${encoded}"
+    else
+      echo "1|0|"
+    fi
+    ;;
+  dns-set)
+    encoded="${2:-}"
+    dns_available || fail "systemd-resolved no esta activo o resolvectl no disponible"
+    content="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
+    [[ -n "$content" ]] || fail "contenido DNS invalido"
+    [[ "$content" != *$'\r'* ]] || fail "contenido DNS invalido"
+    mkdir -p /etc/systemd/resolved.conf.d
+    backup=""; [[ -f "$DNS_FILE" ]] && { backup="$(mktemp)"; cp -p "$DNS_FILE" "$backup"; }
+    tmp="$(mktemp)"; printf '%s' "$content" > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"
+    install -m 0644 -o root -g root "$tmp" "$DNS_FILE"; rm -f "$tmp"
+    if ! reload_resolved; then
+      if [[ -n "$backup" ]]; then mv -f "$backup" "$DNS_FILE"; else rm -f "$DNS_FILE"; fi
+      reload_resolved >/dev/null 2>&1 || true
+      fail "no se pudo recargar systemd-resolved"
+    fi
+    [[ -n "$backup" ]] && rm -f "$backup"
+    ;;
+  dns-clear)
+    dns_available || fail "systemd-resolved no esta activo o resolvectl no disponible"
+    backup=""; [[ -f "$DNS_FILE" ]] && { backup="$(mktemp)"; cp -p "$DNS_FILE" "$backup"; }
+    rm -f "$DNS_FILE"
+    if ! reload_resolved; then
+      [[ -n "$backup" ]] && mv -f "$backup" "$DNS_FILE"
+      reload_resolved >/dev/null 2>&1 || true
+      fail "no se pudo recargar systemd-resolved"
+    fi
+    [[ -n "$backup" ]] && rm -f "$backup"
+    ;;
+  *)
+    fail "accion no valida"
+    ;;
+esac

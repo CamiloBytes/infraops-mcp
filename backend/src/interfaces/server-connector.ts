@@ -338,6 +338,7 @@ export const connectorCapabilityIds = [
   "linux.security",
   "linux.files",
   "linux.storage",
+  "linux.network",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -848,6 +849,7 @@ export interface ServerInventoryConnector {
   getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory>;
   getLinuxSharesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSharesInventory>;
   getLinuxStorageInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxStorageInventory>;
+  getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1218,6 +1220,27 @@ export interface LinuxStorageConnector {
   runLinuxMkfs(server: ServerRecord, credentials: ServerCredentials, device: string, fstype: string, label: string | null): Promise<LinuxMkfsState>;
   getLinuxFsState(server: ServerRecord, credentials: ServerCredentials, mountpoint: string): Promise<LinuxFsState>;
   expandLinuxFilesystem(server: ServerRecord, credentials: ServerCredentials, mountpoint: string): Promise<LinuxFsState>;
+}
+
+export interface LinuxNetworkInventory {
+  supported: boolean;
+  links: Array<{ name: string; state: string | null; mac: string | null; kind: string }>;
+  addresses: Array<{ interface: string; address: string; cidr: number }>;
+  routes: string[];
+  dns: { servers: string[]; search: string[] };
+  providers: { netplan: boolean; networkManager: boolean; networkd: boolean };
+}
+
+export interface LinuxNetworkDnsState {
+  available: boolean;
+  present: boolean;
+  content: string | null;
+}
+
+export interface LinuxNetworkConnector {
+  getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
+  getLinuxNetworkDnsState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkDnsState>;
+  setLinuxNetworkDns(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxNetworkDnsState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1661,6 +1684,7 @@ export interface ConnectorCapabilityMap {
   "linux.security": LinuxSecurityConnector;
   "linux.files": LinuxFilesConnector;
   "linux.storage": LinuxStorageConnector;
+  "linux.network": LinuxNetworkConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

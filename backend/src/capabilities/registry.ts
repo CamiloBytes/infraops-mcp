@@ -562,6 +562,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxStorageInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_network_inventory",
+    description: "Inventario de red Linux: interfaces/links (incluye detección de bond/VLAN/bridge), direcciones IPv4, rutas, DNS efectivo y proveedores disponibles (netplan/NetworkManager/systemd-networkd). En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de red Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxNetworkInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.web_deploy_plan",
     description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
     permission: "servers:inventory:read",

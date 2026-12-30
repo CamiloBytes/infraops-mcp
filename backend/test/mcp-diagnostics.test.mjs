@@ -258,6 +258,7 @@ test("MCP: registra las herramientas de diagnóstico y aplica permisos antes de 
       "servers.linux_quota_inventory",
       "servers.linux_shares_inventory",
       "servers.linux_storage_inventory",
+      "servers.linux_network_inventory",
       "servers.web_deploy_plan",
       "servers.list_firewall_rules",
       "servers.list_scheduled_tasks",

@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: red Linux (inventario y DNS)
+
+### Objetivo
+
+Iniciar el bloque de red Linux con inventario de interfaces/rutas/DNS/proveedores y configuración aprobada de DNS vía systemd-resolved, con helper root y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.network`, tipos `LinuxNetworkInventory`, `LinuxNetworkDnsState`, `LinuxNetworkConnector`; `getLinuxNetworkInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-network.ts` (nuevo): comando de inventario y parsers puros.
+- `backend/src/connectors/ssh-connector.ts`: implementación de inventario y DNS mediante `/usr/local/sbin/infraops-network-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false` de inventario de red.
+- `installer/helpers/infraops-network-helper` (nuevo): helper root versionado (`dns-state`, `dns-set`, `dns-clear`).
+- `backend/src/operations/linux/network.ts` (nuevo): `linux.network.dns.set` (crítica, 2 aprobaciones, rollback).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 82 a 83 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_network_inventory`.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 45 aprobadas, 0 fallidas.
+- Pendiente de bootstrap/despliegue/validación en vivo; pendientes de completar en Red Linux: operaciones de rutas, netplan/NetworkManager/ifcfg, bonding/VLAN/bridge con salvaguarda anti-corte.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: almacenamiento local Linux
 
 ### Objetivo

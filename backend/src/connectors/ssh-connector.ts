@@ -34,6 +34,9 @@ import type {
   LinuxFsState,
   LinuxLvmLvState,
   LinuxMkfsState,
+  LinuxNetworkConnector,
+  LinuxNetworkDnsState,
+  LinuxNetworkInventory,
   LinuxNfsExportState,
   LinuxPowerAction,
   LinuxPowerConnector,
@@ -127,6 +130,12 @@ import {
   parseLinuxMkfsState,
   parseLinuxStorageInventory,
 } from "./linux-storage.js";
+import {
+  LINUX_NETWORK_HELPER,
+  LINUX_NETWORK_INVENTORY_COMMAND,
+  parseLinuxNetworkDnsState,
+  parseLinuxNetworkInventory,
+} from "./linux-network.js";
 import {
   applyProcessQuery,
   normalizeLogQuery,
@@ -442,8 +451,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -1500,6 +1509,25 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const safeMp = this.validateStoragePath(mountpoint, "El punto de montaje");
     await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} fs-expand ${shellQuote(safeMp)}`, { timeoutMs: 120_000 });
     return this.getLinuxFsState(server, credentials, safeMp);
+  }
+
+  async getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory> {
+    return parseLinuxNetworkInventory(await this.execute(server, credentials, LINUX_NETWORK_INVENTORY_COMMAND));
+  }
+
+  async getLinuxNetworkDnsState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkDnsState> {
+    return parseLinuxNetworkDnsState(await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} dns-state 2>/dev/null || true`));
+  }
+
+  async setLinuxNetworkDns(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxNetworkDnsState> {
+    if (content === null) {
+      await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} dns-clear`, { timeoutMs: 30_000 });
+    } else {
+      if (content.length === 0 || content.length > 2000 || /\u0000/.test(content)) throw new Error("La configuración DNS no es válida");
+      const encoded = Buffer.from(content, "utf8").toString("base64");
+      await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} dns-set ${shellQuote(encoded)}`, { timeoutMs: 30_000 });
+    }
+    return this.getLinuxNetworkDnsState(server, credentials);
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {

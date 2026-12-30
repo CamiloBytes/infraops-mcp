@@ -188,6 +188,7 @@ function makeConnector() {
     booleans: new Map([["httpd_can_network_connect", false]]),
     apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
+  const linuxNetworkState = { dnsAvailable: true, dnsContent: null };
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -270,7 +271,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1164,6 +1165,19 @@ function makeConnector() {
       if (entry) entry.fsBytes = entry.deviceBytes;
       return this.getLinuxFsState(_server, _credentials, mountpoint);
     },
+    async getLinuxNetworkInventory() {
+      calls.push(["getLinuxNetworkInventory"]);
+      return { supported: true, links: [{ name: "eth0", state: "UP", mac: "52:54:00:12:34:56", kind: "ethernet" }], addresses: [{ interface: "eth0", address: "192.168.243.130", cidr: 24 }], routes: ["default via 192.168.243.1 dev eth0"], dns: { servers: ["192.168.243.1"], search: [] }, providers: { netplan: true, networkManager: false, networkd: true } };
+    },
+    async getLinuxNetworkDnsState() {
+      calls.push(["getLinuxNetworkDnsState"]);
+      return { available: linuxNetworkState.dnsAvailable, present: linuxNetworkState.dnsContent !== null, content: linuxNetworkState.dnsContent };
+    },
+    async setLinuxNetworkDns(_server, _credentials, content) {
+      calls.push(["setLinuxNetworkDns", content]);
+      linuxNetworkState.dnsContent = content;
+      return this.getLinuxNetworkDnsState(_server, _credentials);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1309,7 +1323,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 82);
+    assert.equal(catalog.json.operations.length, 83);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1367,6 +1381,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.fstab.entry.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.fs.expand" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.lvm.snapshot.create" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.dns.set" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3708,6 +3723,24 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(expanded.status, "succeeded");
     assert.equal(JSON.parse(expanded.result).filesystemState, "expanded");
     assert.ok(connector.calls.some((call) => call[0] === "expandLinuxFilesystem" && call[1] === "/srv/demo"));
+
+    const dnsRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.dns.set", serverId: linuxServer.id, params: { servers: ["1.1.1.1", "8.8.8.8"] } } });
+    assert.equal(dnsRequest.status, 201);
+    assert.equal(JSON.parse(dnsRequest.json.operation.planJson).requiredApprovals, 2);
+    const dnsApplied = await approveCriticalAndDrain(dnsRequest.json.operation.id);
+    assert.equal(dnsApplied.status, "succeeded");
+    assert.equal(JSON.parse(dnsApplied.result).dnsState, "configured");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxNetworkDns" && typeof call[1] === "string" && call[1].includes("DNS=1.1.1.1 8.8.8.8")));
+    const duplicateDns = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.dns.set", serverId: linuxServer.id, params: { servers: ["1.1.1.1", "8.8.8.8"] } } });
+    assert.equal(duplicateDns.status, 400);
+    assert.match(duplicateDns.json.error, /ya coincide/);
+    const invalidDns = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.dns.set", serverId: linuxServer.id, params: { servers: ["no-es-ip"] } } });
+    assert.equal(invalidDns.status, 400);
+    const dnsClearRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.dns.set", serverId: linuxServer.id, params: { servers: [] } } });
+    assert.equal(dnsClearRequest.status, 201);
+    const dnsCleared = await approveCriticalAndDrain(dnsClearRequest.json.operation.id);
+    assert.equal(dnsCleared.status, "succeeded");
+    assert.equal(JSON.parse(dnsCleared.result).dnsState, "default");
   } finally {
     server.close();
     await once(server, "close");
