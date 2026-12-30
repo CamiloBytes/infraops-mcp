@@ -17,6 +17,16 @@ const routeSchema = z.object({
   device: z.string().trim().regex(/^[A-Za-z0-9_.:-]{1,15}$/, "La interfaz no es válida.").optional(),
 }).strict().refine((value) => !value.enabled || Boolean(value.gateway), { message: "Indica el gateway de la ruta." });
 
+const netplanNameSchema = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "El nombre netplan debe usar minúsculas, números, guion o guion bajo.");
+const netplanApplySchema = z.object({
+  name: netplanNameSchema,
+  yaml: z.string().min(1, "Indica el YAML de netplan.").max(4000, "El YAML no puede superar 4000 caracteres.").refine((value) => !value.includes("\u0000") && !value.includes("\r"), "El YAML contiene caracteres no permitidos."),
+  delaySeconds: z.number().int().min(30).max(600).optional(),
+}).strict();
+const netplanConfirmSchema = z.object({ name: netplanNameSchema }).strict();
+
+type NetplanApplyParams = { name: string; yaml: string; delaySeconds?: number };
+type NetplanConfirmParams = { name: string };
 type DnsParams = { servers: string[] };
 type RouteParams = { destination: string; enabled: boolean; gateway?: string; device?: string };
 
@@ -128,5 +138,77 @@ export const linuxNetworkOperations = [
       else await connector.removeLinuxNetworkRoute(server, credentials, destination);
     },
     resultExtras: (state) => ({ routeState: state.value }),
+  }),
+  defineOperation({
+    id: "linux.network.netplan.apply",
+    version: 1,
+    title: "Aplicar configuración netplan con rollback automático",
+    description: "Escribe un archivo /etc/netplan/90-infraops-<nombre>.yaml validado con netplan generate, aplica netplan apply y programa un rollback automático tras la ventana de confirmación; si no se confirma con linux.network.netplan.confirm, restaura la configuración anterior. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 60_000, maxAttempts: 1, supportsRollback: false,
+    schema: netplanApplySchema,
+    summarize: (params: NetplanApplyParams) => `Aplicar netplan ${params.name} (rollback automático en ${params.delaySeconds ?? 120} s si no se confirma)`,
+    connectorCapability: "linux.network",
+    examples: [{ name: "vlan100", yaml: "network:\n  version: 2\n  vlans:\n    vlan100:\n      id: 100\n      link: ens33\n      dhcp4: true\n", delaySeconds: 120 }],
+    warnings: [
+      "Un cambio de red puede cortar el acceso SSH; si no se confirma dentro de la ventana, el helper restaura la configuración anterior y reaplica netplan.",
+      "Solo se administra el archivo 90-infraops-<nombre>.yaml; la configuración debe usar netplan (NetworkManager/ifcfg se gestionan fuera de esta operación).",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const s = await connector.getLinuxNetplanState(server, credentials, String(params.name));
+      const matches = s.present && (s.content ?? "").trim() === String(params.yaml).trim();
+      const value = s.pending ? "pending" : matches ? "configured" : "absent";
+      return {
+        value,
+        target: `netplan:${params.name}`,
+        snapshot: { available: s.available, present: s.present, pending: s.pending, content: s.content, delaySeconds: params.delaySeconds ?? 120 },
+      };
+    },
+    requestedValue: () => "pending",
+    validateState(state) {
+      const s = state.snapshot as { available?: boolean } | undefined;
+      if (s?.available !== true) failPrecondition("netplan no está disponible en el servidor");
+      if (state.value === "pending") failPrecondition("Ya existe un cambio netplan pendiente de confirmar");
+      if (state.value === "configured") failPrecondition("La configuración netplan ya coincide con el YAML solicitado");
+    },
+    async apply({ connector, server, credentials, params }) {
+      await connector.applyLinuxNetplan(server, credentials, String(params.name), String(params.yaml), Number(params.delaySeconds ?? 120));
+    },
+    resultExtras(state) {
+      const s = state.snapshot as { delaySeconds?: number } | undefined;
+      return { netplanState: state.value, netplanName: state.target.replace(/^netplan:/, ""), netplanConfirmWithinSeconds: s?.delaySeconds ?? 120 };
+    },
+  }),
+  defineOperation({
+    id: "linux.network.netplan.confirm",
+    version: 1,
+    title: "Confirmar configuración netplan pendiente",
+    description: "Cancela el rollback automático de un cambio netplan aplicado y conserva la configuración nueva de forma permanente. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 30_000, maxAttempts: 1, supportsRollback: false,
+    schema: netplanConfirmSchema,
+    summarize: (params: NetplanConfirmParams) => `Confirmar y conservar configuración netplan ${params.name}`,
+    connectorCapability: "linux.network",
+    examples: [{ name: "vlan100" }],
+    warnings: [
+      "Confirmar conserva la configuración aplicada y elimina el rollback automático pendiente.",
+      "Verifica la conectividad y los servicios antes de confirmar; si el cambio cortó el acceso, espera el rollback automático.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const s = await connector.getLinuxNetplanState(server, credentials, String(params.name));
+      return {
+        value: s.pending ? "pending" : s.present ? "confirmed" : "none",
+        target: `netplan:${params.name}`,
+        snapshot: { available: s.available, present: s.present, pending: s.pending },
+      };
+    },
+    requestedValue: () => "confirmed",
+    validateState(state) {
+      const s = state.snapshot as { available?: boolean } | undefined;
+      if (s?.available !== true) failPrecondition("netplan no está disponible en el servidor");
+      if (state.value !== "pending") failPrecondition("No hay un cambio netplan pendiente de confirmar para ese nombre");
+    },
+    async apply({ connector, server, credentials, params }) {
+      await connector.confirmLinuxNetplan(server, credentials, String(params.name));
+    },
+    resultExtras: (state) => ({ netplanState: state.value }),
   }),
 ];

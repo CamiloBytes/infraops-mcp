@@ -1243,8 +1243,18 @@ export interface LinuxNetworkRouteState {
   content: string | null;
 }
 
+export interface LinuxNetplanState {
+  available: boolean;
+  present: boolean;
+  pending: boolean;
+  content: string | null;
+}
+
 export interface LinuxNetworkConnector {
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
+  getLinuxNetplanState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNetplanState>;
+  applyLinuxNetplan(server: ServerRecord, credentials: ServerCredentials, name: string, yaml: string, delaySeconds: number): Promise<LinuxNetplanState>;
+  confirmLinuxNetplan(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNetplanState>;
   getLinuxNetworkDnsState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkDnsState>;
   setLinuxNetworkDns(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxNetworkDnsState>;
   getLinuxNetworkRouteState(server: ServerRecord, credentials: ServerCredentials, destination: string): Promise<LinuxNetworkRouteState>;

@@ -188,7 +188,7 @@ function makeConnector() {
     booleans: new Map([["httpd_can_network_connect", false]]),
     apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
-  const linuxNetworkState = { dnsAvailable: true, dnsContent: null, routes: new Map() };
+  const linuxNetworkState = { dnsAvailable: true, dnsContent: null, routes: new Map(), netplan: new Map() };
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -1198,6 +1198,22 @@ function makeConnector() {
       linuxNetworkState.routes.set(destination, content);
       return this.getLinuxNetworkRouteState(_server, _credentials, destination);
     },
+    async getLinuxNetplanState(_server, _credentials, name) {
+      calls.push(["getLinuxNetplanState", name]);
+      const entry = linuxNetworkState.netplan.get(name);
+      return entry ? { available: true, present: true, pending: entry.pending, content: entry.content } : { available: true, present: false, pending: false, content: null };
+    },
+    async applyLinuxNetplan(_server, _credentials, name, yaml, delaySeconds) {
+      calls.push(["applyLinuxNetplan", name, delaySeconds]);
+      linuxNetworkState.netplan.set(name, { content: yaml, pending: true });
+      return this.getLinuxNetplanState(_server, _credentials, name);
+    },
+    async confirmLinuxNetplan(_server, _credentials, name) {
+      calls.push(["confirmLinuxNetplan", name]);
+      const entry = linuxNetworkState.netplan.get(name);
+      if (entry) entry.pending = false;
+      return this.getLinuxNetplanState(_server, _credentials, name);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1343,7 +1359,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 84);
+    assert.equal(catalog.json.operations.length, 86);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1403,6 +1419,8 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.lvm.snapshot.create" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.dns.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.route.set" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.netplan.apply" && entry.supportsRollback === false));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.netplan.confirm" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3776,6 +3794,27 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const routeRemoved = await approveCriticalAndDrain(routeRemoveRequest.json.operation.id);
     assert.equal(routeRemoved.status, "succeeded");
     assert.equal(JSON.parse(routeRemoved.result).routeState, "absent");
+
+    const netplanYaml = "network:\n  version: 2\n  vlans:\n    vlan100:\n      id: 100\n      link: ens33\n      dhcp4: true\n";
+    const netplanRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.netplan.apply", serverId: linuxServer.id, params: { name: "vlan100", yaml: netplanYaml, delaySeconds: 120 } } });
+    assert.equal(netplanRequest.status, 201);
+    const netplanApplied = await approveCriticalAndDrain(netplanRequest.json.operation.id);
+    assert.equal(netplanApplied.status, "succeeded");
+    const netplanResult = JSON.parse(netplanApplied.result);
+    assert.equal(netplanResult.netplanState, "pending");
+    assert.equal(netplanResult.netplanConfirmWithinSeconds, 120);
+    assert.ok(connector.calls.some((call) => call[0] === "applyLinuxNetplan" && call[1] === "vlan100" && call[2] === 120));
+    const duplicateNetplan = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.netplan.apply", serverId: linuxServer.id, params: { name: "vlan100", yaml: netplanYaml } } });
+    assert.equal(duplicateNetplan.status, 400);
+    assert.match(duplicateNetplan.json.error, /ya existe un cambio netplan pendiente/i);
+    const netplanConfirm = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.netplan.confirm", serverId: linuxServer.id, params: { name: "vlan100" } } });
+    assert.equal(netplanConfirm.status, 201);
+    const netplanConfirmed = await approveCriticalAndDrain(netplanConfirm.json.operation.id);
+    assert.equal(netplanConfirmed.status, "succeeded");
+    assert.equal(JSON.parse(netplanConfirmed.result).netplanState, "confirmed");
+    const missingConfirm = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.netplan.confirm", serverId: linuxServer.id, params: { name: "vlan100" } } });
+    assert.equal(missingConfirm.status, 400);
+    assert.match(missingConfirm.json.error, /No hay un cambio netplan pendiente/);
   } finally {
     server.close();
     await once(server, "close");

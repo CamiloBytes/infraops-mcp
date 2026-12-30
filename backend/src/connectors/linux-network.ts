@@ -1,4 +1,4 @@
-import type { LinuxNetworkDnsState, LinuxNetworkInventory, LinuxNetworkRouteState } from "../interfaces/server-connector.js";
+import type { LinuxNetplanState, LinuxNetworkDnsState, LinuxNetworkInventory, LinuxNetworkRouteState } from "../interfaces/server-connector.js";
 
 export const LINUX_NETWORK_HELPER = "/usr/local/sbin/infraops-network-helper";
 export const LINUX_NETWORK_INVENTORY_COMMAND = [
@@ -65,6 +65,14 @@ export function parseLinuxNetworkInventory(raw: string): LinuxNetworkInventory {
   inventory.dns.servers = [...new Set(inventory.dns.servers)].slice(0, 10);
   inventory.dns.search = [...new Set(inventory.dns.search)].slice(0, 10);
   return inventory;
+}
+
+export function parseLinuxNetplanState(raw: string): LinuxNetplanState {
+  const [available, present, pending, encoded] = (raw.trim().split(/\r?\n/).pop() ?? "").split("|");
+  if (present !== "1") return { available: available === "1", present: false, pending: pending === "1", content: null };
+  let content = "";
+  try { content = Buffer.from(encoded ?? "", "base64").toString("utf8"); } catch { content = ""; }
+  return { available: available === "1", present: true, pending: pending === "1", content };
 }
 
 export function parseLinuxNetworkRouteState(raw: string): LinuxNetworkRouteState {

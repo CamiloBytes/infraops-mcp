@@ -38,6 +38,7 @@ import type {
   LinuxNetworkDnsState,
   LinuxNetworkInventory,
   LinuxNetworkRouteState,
+  LinuxNetplanState,
   LinuxNfsExportState,
   LinuxPowerAction,
   LinuxPowerConnector,
@@ -137,6 +138,7 @@ import {
   parseLinuxNetworkDnsState,
   parseLinuxNetworkInventory,
   parseLinuxNetworkRouteState,
+  parseLinuxNetplanState,
 } from "./linux-network.js";
 import {
   applyProcessQuery,
@@ -1515,6 +1517,31 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory> {
     return parseLinuxNetworkInventory(await this.execute(server, credentials, LINUX_NETWORK_INVENTORY_COMMAND));
+  }
+
+  private validateNetplanName(name: string): string {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) throw new Error("El nombre de configuración netplan no es válido");
+    return name;
+  }
+
+  async getLinuxNetplanState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNetplanState> {
+    const safeName = this.validateNetplanName(name);
+    return parseLinuxNetplanState(await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} netplan-state ${safeName} 2>/dev/null || true`));
+  }
+
+  async applyLinuxNetplan(server: ServerRecord, credentials: ServerCredentials, name: string, yaml: string, delaySeconds: number): Promise<LinuxNetplanState> {
+    const safeName = this.validateNetplanName(name);
+    if (typeof yaml !== "string" || yaml.length === 0 || yaml.length > 4000 || /[\r\u0000]/.test(yaml)) throw new Error("El YAML de netplan no es válido");
+    if (!Number.isInteger(delaySeconds) || delaySeconds < 30 || delaySeconds > 900) throw new Error("La ventana de confirmación debe estar entre 30 y 900 segundos");
+    const encoded = Buffer.from(yaml, "utf8").toString("base64");
+    await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} netplan-set ${safeName} ${shellQuote(encoded)} ${delaySeconds}`, { timeoutMs: 60_000 });
+    return this.getLinuxNetplanState(server, credentials, safeName);
+  }
+
+  async confirmLinuxNetplan(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNetplanState> {
+    const safeName = this.validateNetplanName(name);
+    await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} netplan-confirm ${safeName}`, { timeoutMs: 30_000 });
+    return this.getLinuxNetplanState(server, credentials, safeName);
   }
 
   async getLinuxNetworkDnsState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkDnsState> {

@@ -13,6 +13,23 @@ reload_resolved() {
   resolvectl flush-caches >/dev/null 2>&1 || true
 }
 
+valid_netplan_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; }
+netplan_available() { command -v netplan >/dev/null 2>&1 && [[ -d /etc/netplan ]]; }
+netplan_file() { echo "/etc/netplan/90-infraops-${1}.yaml"; }
+netplan_backup_file() { echo "/etc/netplan/.infraops-${1}.backup"; }
+netplan_marker() { echo "/run/infraops-netplan-${1}.pending"; }
+netplan_unit() { echo "infraops-netplan-${1}"; }
+stop_netplan_timer() {
+  local unit; unit="$(netplan_unit "$1")"
+  /usr/bin/systemctl stop "${unit}.timer" "${unit}.service" >/dev/null 2>&1 || true
+  /usr/bin/systemctl reset-failed "${unit}.timer" "${unit}.service" >/dev/null 2>&1 || true
+}
+restore_netplan_file() {
+  local name="$1" file backup
+  file="$(netplan_file "$name")"; backup="$(netplan_backup_file "$name")"
+  if [[ -f "$backup" ]]; then mv -f "$backup" "$file"; else rm -f "$file"; fi
+  rm -f "$(netplan_marker "$name")"
+}
 valid_cidr() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]{1,2})$ ]] && (( 10#${BASH_REMATCH[2]} >= 8 && 10#${BASH_REMATCH[2]} <= 32 )); }
 valid_gateway() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 valid_dev() { [[ "$1" == "-" || "$1" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]]; }
@@ -88,6 +105,53 @@ case "$action" in
     read -r -a parts <<< "$line"
     if [[ "${parts[0]}" != "$dest" ]]; then fail "ruta snapshot no coincide"; fi
     ip -4 route replace "${parts[@]}" >/dev/null 2>&1 || fail "ip route restore fallo"
+    ;;
+  netplan-state)
+    name="${2:-}"; valid_netplan_name "$name" || fail "nombre netplan no valido"
+    if ! netplan_available; then echo "0|0|0|"; exit 0; fi
+    file="$(netplan_file "$name")"; marker="$(netplan_marker "$name")"
+    pending=0; [[ -f "$marker" ]] && pending=1
+    if [[ -f "$file" ]]; then echo "1|1|${pending}|$(base64 -w 0 < "$file")"; else echo "1|0|${pending}|"; fi
+    ;;
+  netplan-set)
+    name="${2:-}"; encoded="${3:-}"; delay="${4:-}"
+    valid_netplan_name "$name" || fail "nombre netplan no valido"
+    [[ "$delay" =~ ^[0-9]{1,3}$ ]] && (( delay >= 30 && delay <= 900 )) || fail "ventana de confirmacion no valida"
+    netplan_available || fail "netplan no disponible"
+    content="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
+    [[ -n "$content" && ${#content} -le 8000 && "$content" != *$'\r'* ]] || fail "YAML netplan invalido"
+    file="$(netplan_file "$name")"; backup="$(netplan_backup_file "$name")"; marker="$(netplan_marker "$name")"
+    rm -f "$backup"
+    if [[ -f "$file" ]]; then cp -p "$file" "$backup"; fi
+    tmp="$(mktemp)"; printf '%s' "$content" > "$tmp"; chmod 0600 "$tmp"; chown root:root "$tmp"
+    install -m 0600 -o root -g root "$tmp" "$file"; rm -f "$tmp"
+    if ! netplan generate >/dev/null 2>&1; then restore_netplan_file "$name"; fail "netplan generate rechazo la configuracion"; fi
+    unit="$(netplan_unit "$name")"
+    if ! /usr/bin/systemd-run --unit="$unit" --on-active="${delay}s" /usr/local/sbin/infraops-network-helper netplan-rollback "$name" >/dev/null 2>&1; then
+      restore_netplan_file "$name"; fail "no se pudo programar el rollback automatico"
+    fi
+    touch "$marker"
+    if ! netplan apply >/dev/null 2>&1; then
+      stop_netplan_timer "$name"; restore_netplan_file "$name"; netplan apply >/dev/null 2>&1 || true
+      fail "netplan apply fallo; configuración anterior restaurada"
+    fi
+    ;;
+  netplan-confirm)
+    name="${2:-}"; valid_netplan_name "$name" || fail "nombre netplan no valido"
+    netplan_available || fail "netplan no disponible"
+    marker="$(netplan_marker "$name")"
+    [[ -f "$marker" ]] || fail "no hay un cambio netplan pendiente de confirmar"
+    stop_netplan_timer "$name"
+    rm -f "$marker" "$(netplan_backup_file "$name")"
+    echo "confirmed"
+    ;;
+  netplan-rollback)
+    name="${2:-}"; valid_netplan_name "$name" || fail "nombre netplan no valido"
+    netplan_available || fail "netplan no disponible"
+    stop_netplan_timer "$name"
+    restore_netplan_file "$name"
+    netplan apply >/dev/null 2>&1 || fail "rollback netplan apply fallo"
+    echo "rolled_back"
     ;;
   *)
     fail "accion no valida"
