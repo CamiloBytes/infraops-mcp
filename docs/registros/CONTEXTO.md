@@ -22,7 +22,8 @@ Cerrar el bloque Systemd/kernel con gestión aprobada de trabajos cron en `/etc/
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 37 aprobadas, 0 fallidas.
-- Pendiente: instalar helper de cron y sudoers, desplegar y validar en vivo.
+- Helper `/usr/local/sbin/infraops-cron-helper` y sudoers instalados; `4b8d011` desplegado en `.130` (catálogo 89 operaciones).
+- Validado en vivo: preview rechazó comando con metacaracteres; se detectó y corrigió en `f140ce5` que el preflight dejaba pasar `root` (pendiente de despliegue). Primer intento (`db04290c-ee81-40f7-a26b-13399000c48a`) falló en `netplan`? no, en cron: `errorDetail: "expresion cron no valida"` por globbing del `*` en el helper; corregido en `71ffff6` y helper actualizado. Intento final: `linux.cron.job.set` `demo_rt2` (`7c4deedf-a9a4-499e-9d6d-ec58b4546445`, 2/2 aprobaciones) → `succeeded`, `verified=true`, `absent → present`; retiro (`370b328c-06dc-47e1-9d3b-e3ed1449a690`, 2/2 aprobaciones) → `succeeded`, `verified=true`, `present → absent`; preview final `before=absent` y 0 operaciones activas. Bloque Systemd/kernel completo.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: systemd y kernel avanzados
 
