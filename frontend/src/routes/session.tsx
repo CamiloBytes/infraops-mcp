@@ -4,6 +4,7 @@ import { safeReturnPath, type PublicUser } from "@infraops/contracts";
 import { useAuthProviders, useSession } from "../hooks";
 import { EmptyState } from "../molecules";
 import { Login } from "../pages/Login";
+import { RealtimeProvider } from "../providers/RealtimeProvider";
 import type { LoginValues } from "../validation";
 import { Button } from "../atoms";
 
@@ -30,7 +31,11 @@ export function RequireSession() {
   const { session, expire, logout, retry } = useOutletContext<SessionContext>();
   const { pathname, search, hash } = useLocation();
   if (session.status === "authenticated") {
-    return <Outlet context={{ user: session.user, expire, logout, retry } satisfies PanelSession} />;
+    return (
+      <RealtimeProvider user={session.user} onExpired={expire} onSessionRefresh={retry}>
+        <Outlet context={{ user: session.user, expire, logout, retry } satisfies PanelSession} />
+      </RealtimeProvider>
+    );
   }
   const returnTo = safeReturnPath(pathname + search + hash);
   return <Navigate replace to={{ pathname: "/login", search: createSearchParams({ returnTo }).toString() }} />;

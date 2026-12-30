@@ -21,7 +21,7 @@ const { operationMetadata, operationRequiredApprovals, operationWarnings } = awa
 const { runbookCatalog, runbookCatalogIntegrity, findRunbook } = await import("../dist/operations/runbooks.js");
 const { sendWebhookNotifications, validWebhookUrls } = await import("../dist/notifications.js");
 
-function createEngineHarness() {
+function createEngineHarness(realtime) {
   const requester = { id: randomUUID(), email: "req@engine.test", displayName: "Solicitante", role: "operator", provider: "local", allowedServerIds: null, permissionOverrides: {} };
   const approver1 = { id: randomUUID(), email: "app1@engine.test", displayName: "Aprobador Uno", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
   const approver2 = { id: randomUUID(), email: "app2@engine.test", displayName: "Aprobador Dos", role: "admin", provider: "local", allowedServerIds: null, permissionOverrides: {} };
@@ -117,7 +117,7 @@ function createEngineHarness() {
       return { scheduled: false, action: null, scheduledAt: null };
     },
   };
-  const service = new InfrastructureService(repository, { winrm: connector, ssh: connector }, createInMemoryOperationLedger(operations));
+  const service = new InfrastructureService(repository, { winrm: connector, ssh: connector }, createInMemoryOperationLedger(operations), realtime);
   return { requester, approver1, approver2, reader, server, operations, audits, repository, service, connector };
 }
 
@@ -231,6 +231,46 @@ test("aprobación múltiple: exige aprobadores distintos, audita progreso y refe
   assert.equal(typeof result.summary, "string");
   assert.deepEqual(result.changes, { before: "idle", requested: "restart", observed: "restart" });
   assert.ok(harness.audits.some((event) => event.eventType === "operation.succeeded" && event.targetId === requested.id));
+});
+
+test("tiempo real: publica el ciclo completo de una operación con servidor, solicitante y estados", async () => {
+  const { RealtimeHub } = await import("../dist/realtime/hub.js");
+  const realtime = new RealtimeHub();
+  const events = [];
+  realtime.subscribe(() => true, (event) => events.push(event));
+  const harness = createEngineHarness(realtime);
+  const requested = await harness.service.requestOperation(harness.requester, {
+    operationId: "windows.power.control",
+    serverId: harness.server.id,
+    params: { action: "restart", delaySeconds: 60 },
+    justification: "Validación de eventos de operación",
+    ticket: "INC-RT-1",
+  });
+  await harness.service.approveOperation(harness.approver1, requested.id);
+  await harness.service.approveOperation(harness.approver2, requested.id);
+  assert.equal(await harness.service.processNextQueuedOperation("engine-worker"), true);
+  const operationEvents = events.filter((event) => event.topic === "operations");
+  assert.deepEqual(operationEvents.map((event) => event.type), [
+    "operation.requested",
+    "operation.approval.recorded",
+    "operation.approved",
+    "operation.running",
+    "operation.succeeded",
+  ]);
+  for (const event of operationEvents) {
+    assert.equal(event.serverId, harness.server.id);
+    assert.equal(event.resourceId, requested.id);
+    assert.equal(event.requestedBy, harness.requester.id);
+    assert.equal(event.payload.requestedBy, harness.requester.id);
+    assert.equal(event.payload.operationType, "windows.power.control");
+  }
+  assert.equal(operationEvents[0].payload.status, "pending");
+  assert.equal(operationEvents[1].payload.approvalCount, 1);
+  assert.equal(operationEvents[2].payload.status, "queued");
+  assert.equal(operationEvents[3].payload.status, "running");
+  assert.equal(operationEvents[4].payload.status, "succeeded");
+  assert.equal(operationEvents[0].actorId, harness.requester.id);
+  assert.equal(operationEvents[1].actorId, harness.approver1.id);
 });
 
 test("bloqueo por recurso: evita solicitudes activas sobre el mismo recurso y libera al cancelar", async () => {

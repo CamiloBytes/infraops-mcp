@@ -16,6 +16,8 @@ import { graphqlUserContext } from "./graphql/context.js";
 import type { ConnectorRegistry, InfrastructureRepository } from "./interfaces/index.js";
 import type { OperationLedger } from "./operations/operation-ledger.js";
 import { createCloudProviders } from "./cloud/index.js";
+import { RealtimeHub } from "./realtime/hub.js";
+import { instrumentCloudRepository, instrumentRepository } from "./realtime/audit.js";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 // En desarrollo el frontend está en `<repo>/frontend/dist`; en el runtime instalado
@@ -36,21 +38,30 @@ async function checkPostgresReadiness() {
   await sessionPool.query("SELECT 1");
 }
 
-export function createApp({ repository, registry, sessionStore, cloudService, operationLedger, readinessCheck = checkPostgresReadiness }: {
+export function createApp({ repository, registry, sessionStore, cloudService, operationLedger, readinessCheck = checkPostgresReadiness, realtime }: {
   repository: InfrastructureRepository;
   registry: ConnectorRegistry;
   sessionStore: session.Store;
   cloudService?: CloudService;
   operationLedger?: OperationLedger;
   readinessCheck?: () => Promise<unknown>;
+  realtime?: RealtimeHub;
 }) {
   const app = express();
-  const authentication = new AuthenticationService(repository);
-  const infrastructure = new InfrastructureService(repository, registry, operationLedger);
+  const realtimeHub = realtime ?? new RealtimeHub();
+  const dataRepository = instrumentRepository(repository, realtimeHub);
+  const authentication = new AuthenticationService(dataRepository);
+  const infrastructure = new InfrastructureService(dataRepository, registry, operationLedger, realtimeHub);
   app.locals.infrastructure = infrastructure;
+  app.locals.realtime = realtimeHub;
   const providers = createCloudProviders();
   const connectionStore = new CloudConnectionService(new PrismaCloudConnectionRepository(), providers);
-  const cloud = cloudService ?? new CloudService(new PrismaCloudRepository(), repository, providers, connectionStore);
+  const cloud = cloudService ?? new CloudService(
+    instrumentCloudRepository(new PrismaCloudRepository(), realtimeHub),
+    dataRepository,
+    providers,
+    connectionStore,
+  );
   const graphQLSchema = createInfraGraphqlSchema(infrastructure, authentication, cloud);
   const yoga = createYoga({ schema: graphQLSchema, graphqlEndpoint: "/graphql", graphiql: false, context: () => ({ user: graphqlUserContext.getStore() }) });
 
@@ -74,16 +85,16 @@ export function createApp({ repository, registry, sessionStore, cloudService, op
 
   app.get("/healthz", (_request, response) => response.json({ status: "ok" }));
   const bindGraphqlUser: RequestHandler = (request, _response, next) => graphqlUserContext.run(request.user, next);
-  app.use("/graphql", rateLimit(240, 60_000), requireAuthentication(repository), bindGraphqlUser, yoga);
+  app.use("/graphql", rateLimit(240, 60_000), requireAuthentication(dataRepository), bindGraphqlUser, yoga);
 
   app.use(express.json({ limit: "64kb" }));
   app.use(express.urlencoded({ extended: false, limit: "16kb" }));
   const router = express.Router();
-  registerAuthController(router, repository, authentication);
-  registerAuditController(router, repository, infrastructure);
-  registerOperationsController(router, repository, infrastructure);
+  registerAuthController(router, dataRepository, authentication);
+  registerAuditController(router, dataRepository, infrastructure);
+  registerOperationsController(router, dataRepository, infrastructure);
   registerMcpController(router, authentication, infrastructure, cloud);
-  registerSettingsController(router, repository, authentication, infrastructure);
+  registerSettingsController(router, dataRepository, authentication, infrastructure);
   app.use(router);
   app.use(express.static(publicDirectory, { index: false, maxAge: config.env === "production" ? "1h" : 0 }));
   app.get(["/", "/login", "/servidores", "/servidores/:id", "/nube", "/aprobaciones", "/trabajos", "/usuarios", "/auditoria", "/configuracion", "/configuracion/:section", "/acceso-mcp"], noStore, (request, response, next) => {

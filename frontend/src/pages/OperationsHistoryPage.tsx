@@ -33,6 +33,7 @@ export function OperationsHistoryPage() {
     "/api/operations",
     feedback.onExpired,
     "No se pudo cargar el historial de trabajos.",
+    ["operations"],
   );
   const [statusFilter, setStatusFilter] = useState<OperationStatus | "all">("all");
 

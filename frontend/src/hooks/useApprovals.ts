@@ -10,7 +10,7 @@ const query = "query { actions { id serverId serverName serviceName action reque
 export function useApprovals(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
   const { confirm } = useFeedback();
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["operations", "actions", "file_changes"]);
   const result = useQuery<{ actions: ActionRequest[]; fileChanges: FileChangeRequest[]; operations: OperationRequest[] }>(query, enabled, revision, onExpired);
 
   async function request(serverId: string, serviceName: string, action: ServiceAction) {

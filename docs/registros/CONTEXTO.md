@@ -1,5 +1,35 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Plataforma / Tiempo real WebSocket en todo el panel
+
+### Objetivo
+
+Incorporar un canal WebSocket de tiempo real (`/api/events`) completo y seguro para que el panel se sincronice automáticamente sin recargar, con autenticación por sesión humana, filtrado por permisos y alcance, reproducción tras reconexión, heartbeat, control de tasa, indicador de estado y avisos locales de operaciones.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `contracts/src/index.ts`: `realtimeTopics`, `RealtimeEvent` y estado de conexión compartidos.
+- `backend/src/realtime/hub.ts` (nuevo), `visibility.ts`, `events.ts`, `audit.ts`: bus con secuencia/buffer/replay, autorización y visibilidad por tema/permiso/alcance/propiedad, publicación de operaciones/acciones/archivos e instrumentación de auditoría y cloud.
+- `backend/src/controllers/websocket-router.ts` (nuevo), `realtime-controller.ts` (nuevo), `terminal-controller.ts`, `index.ts`: enrutador único de upgrades, gateway `/api/events` y refactor compatible de la terminal.
+- `backend/src/app.ts`, `backend/src/start.ts`: hub compartido entre app y worker, repositorios instrumentados y gateways montados/cerrados ordenadamente.
+- `backend/src/operations/engine.ts`, `backend/src/services/infrastructure-service.ts`, `backend/src/services/file-changes.ts`: publicación de eventos y autorización de conexión de tiempo real.
+- `backend/test/realtime.test.mjs` (nuevo), `backend/test/operations-engine.test.mjs`.
+- `frontend/src/realtime.ts` (nuevo), `frontend/src/providers/realtime-context.ts`, `frontend/src/providers/RealtimeProvider.tsx`, `frontend/src/hooks/useRealtime.ts`.
+- `frontend/src/hooks/useRevision.ts`, `useQuery.ts`, `usePanelResource.ts`, `useApprovals.ts`, `useCloudApprovals.ts`, `useCloudInventory.ts`, `useInventory.ts`, `useMcpAccess.ts`, `useUserPolicies.ts`, `useFileRoots.ts`, `useServerDetails.ts`, `frontend/src/hooks/index.ts`.
+- `frontend/src/routes/session.tsx`, `frontend/src/routes/panel.tsx`, `frontend/src/templates/DashboardLayout.tsx`, `frontend/src/pages/OperationsHistoryPage.tsx`, `frontend/src/organisms/ServerHistory.tsx`, `frontend/src/organisms/WebPagePublisher.tsx`, `frontend/src/pages/OperationWindowsPage.tsx`, `CertificatesPage.tsx`, `PermissionsPage.tsx`, `RolePermissionsPage.tsx`.
+- `frontend/test/realtime.test.mjs` (nuevo).
+- `docs/guias/GUIA_TIEMPO_REAL.md` (nueva), `docs/planes/PLAN_TIEMPO_REAL_WEBSOCKET.md` (nuevo, ignorado por git), `docs/reglas/REGLAS_DESARROLLO.md`, `docs/guias/MANUAL_USUARIO.md`, `README.md`.
+
+### Resultado y validación
+
+- `pnpm build` (contracts, backend y frontend): correcto.
+- `pnpm lint`: correcto.
+- `pnpm test`: 183 pruebas totales, 178 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas nuevas: `backend/test/realtime.test.mjs` (auth/origen/query, temas permitidos, entrega filtrada por tema/permiso/alcance/propiedad, replay/resync, límites de mensajes/tasa/conexiones, expiración de sesión 4401, instrumentación de auditoría y cloud), `frontend/test/realtime.test.mjs` (endpoint ws/wss, backoff con jitter, parser de mensajes), más ciclo real de operaciones en `operations-engine.test.mjs`.
+- Características: indicador de estado en cabecera (`Tiempo real`/`Reconectando`/`Sin tiempo real`), refresco automático de aprobaciones, trabajos, servidores, cloud, usuarios, permisos, configuración, auditoría y detalle de servidor; notificaciones locales de operaciones; `useQuery`/`usePanelResource` conservan datos mientras revalidan; reconexión con `since` y `resync`; heartbeat y `4401`.
+- Pendiente: desplegar en `.130` y validar en vivo el handshake `/api/events` con sesión y la recepción de eventos de una operación en el navegador.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: energía controlada Linux y verificación de retorno
 
 ### Objetivo

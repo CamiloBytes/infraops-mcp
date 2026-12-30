@@ -7,6 +7,8 @@ import { can } from "./authorization-service.js";
 import type { ConnectorInvocation } from "./connector-invocation.js";
 import { AccessError, ConnectorError, MissingEntityError, ValidationError } from "./errors.js";
 import { normalizeRemotePath, resolveAllowedRemotePath } from "./remote-paths.js";
+import type { RealtimeHub } from "../realtime/hub.js";
+import { publishFileChangeEvent } from "../realtime/events.js";
 
 export interface FileChangeInput {
   path: string;
@@ -248,6 +250,7 @@ export class FileChanges {
   constructor(
     private readonly repository: InfrastructureRepository,
     private readonly connectorInvocation: ConnectorInvocation,
+    private readonly realtime?: RealtimeHub,
   ) {
     this.invocation = connectorInvocation;
   }
@@ -265,6 +268,7 @@ export class FileChanges {
       await this.repository.addAudit(user.id, "file.change.requested", "file-change", request.id, {
         operation, serverId, path: String(params.path ?? "").slice(0, 500),
       });
+      if (this.realtime) publishFileChangeEvent(this.realtime, "file_change.requested", request, user.id);
       return request;
     } catch (error) {
       const denied = error instanceof AccessError || error instanceof ValidationError || error instanceof MissingEntityError;
@@ -287,16 +291,22 @@ export class FileChanges {
     if (!decided) throw new MissingEntityError("La solicitud ya fue revisada");
     if (!approve) {
       await this.repository.addAudit(user.id, "file.change.rejected", "file-change", id, { operation: current.operation, serverId: current.serverId });
+      if (this.realtime) publishFileChangeEvent(this.realtime, "file_change.rejected", decided, user.id);
       return decided;
     }
     await this.repository.addAudit(user.id, "file.change.approved", "file-change", id, { operation: current.operation, serverId: current.serverId });
+    if (this.realtime) publishFileChangeEvent(this.realtime, "file_change.approved", decided, user.id);
     try {
       const result = await this.execute(user, decided, definition);
       const updated = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
-      return updated ?? { ...decided, status: "succeeded", finishedAt: new Date().toISOString(), result: result.summary };
+      const finished = updated ?? { ...decided, status: "succeeded", finishedAt: new Date().toISOString(), result: result.summary };
+      if (this.realtime) publishFileChangeEvent(this.realtime, "file_change.succeeded", finished, user.id);
+      return finished;
     } catch {
       const failed = await this.repository.getFileChange(id, { allowedServerIds: user.allowedServerIds });
-      return failed ?? { ...decided, status: "failed", finishedAt: new Date().toISOString(), result: "No se pudo completar la operación" };
+      const finished = failed ?? { ...decided, status: "failed", finishedAt: new Date().toISOString(), result: "No se pudo completar la operación" };
+      if (this.realtime) publishFileChangeEvent(this.realtime, "file_change.failed", finished, user.id);
+      return finished;
     }
   }
 

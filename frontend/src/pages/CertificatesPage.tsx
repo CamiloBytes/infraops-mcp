@@ -7,7 +7,7 @@ import { can } from "../permissions";
 import { Button, ButtonLink } from "../atoms";
 import { cx } from "../ui";
 import type { PublicUser } from "@infraops/contracts";
-import type { SessionFeedback } from "../hooks";
+import { useRealtimeInvalidation, type SessionFeedback } from "../hooks";
 
 const certificateFormSchema = z.object({
   cert: z.string().min(1, "El certificado es obligatorio."),
@@ -63,6 +63,7 @@ export function CertificatesPage({ user, feedback }: { user: PublicUser; feedbac
     if (!allowed) return;
     loadStatus().catch(() => undefined);
   }, [allowed, loadStatus]);
+  useRealtimeInvalidation(["settings"], () => { loadStatus().catch(() => undefined); }, allowed);
 
   if (!allowed) {
     return (

@@ -87,6 +87,10 @@ Para una cuenta SSH o WinRM, cambia primero la contraseña mediante la administr
 
 El menú y los botones dependen de tus permisos. Un enlace directo sigue sujeto a las mismas comprobaciones.
 
+### Tiempo real
+
+La cabecera del panel muestra un indicador **Tiempo real**. Cuando está conectado (punto verde), las aprobaciones, trabajos, servidores, instancias cloud, usuarios y configuración se actualizan solos cuando otra persona o el worker realizan cambios; las operaciones también generan avisos locales. Si la red cae, el panel muestra **Reconectando** y vuelve a sincronizar al recuperar la conexión. El indicador **Sin tiempo real** aparece si la sesión expiró; vuelve a iniciar sesión para reconectar.
+
 ## Registrar y consultar servidores
 
 ### Añadir un equipo

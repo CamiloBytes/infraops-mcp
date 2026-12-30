@@ -25,7 +25,7 @@ function registrationInput({ id: _id, tags, username, password, privateKey, pass
 export function useInventory(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
   const { confirm } = useFeedback();
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["servers"]);
   const result = useQuery<{ servers: PublicServer[] }>(query, enabled, revision, onExpired);
   const [form, setForm] = useState<ServerForm | null>(null);
   const [saving, setSaving] = useState(false);

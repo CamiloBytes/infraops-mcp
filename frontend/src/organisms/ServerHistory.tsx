@@ -11,6 +11,7 @@ export function ServerOperationsHistory({ serverId, onExpired }: { serverId: str
     "/api/operations",
     onExpired,
     "No se pudo cargar el historial de cambios del servidor.",
+    ["operations"],
   );
 
   async function reload() {

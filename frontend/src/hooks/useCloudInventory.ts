@@ -10,7 +10,7 @@ export const cloudInventoryQuery = `query { cloudInstances { ${cloudInstanceFiel
 
 export function useCloudInventory(canDiscover: boolean, feedback: SessionFeedback) {
   const { confirm } = useFeedback();
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["cloud"]);
   const result = useQuery<{ cloudInstances: CloudInstance[] }>(cloudInventoryQuery, true, revision, feedback.onExpired);
   const connections = useQuery<{ cloudConnections: CloudConnection[] }>(
     "query { cloudConnections { id name provider scopeId regions } }", canDiscover, revision, feedback.onExpired,

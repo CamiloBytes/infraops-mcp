@@ -8,21 +8,29 @@ import { validateCredentialEncryptionKey } from "./crypto.js";
 import { prisma, infrastructureRepository, sessionPool } from "./models/index.js";
 import { InfrastructureService, replaceRolePermissionOverrides } from "./services/index.js";
 import { connectors } from "./connectors/index.js";
-import { attachTerminalGateway } from "./controllers/index.js";
+import { attachUpgradeRouter, createRealtimeGateway, createTerminalGateway } from "./controllers/index.js";
 import { OperationWorker } from "./operations/worker.js";
 import { operationCatalogIntegrity, verifyOperationCatalogIntegrity } from "./operations/catalog.js";
+import { instrumentRepository } from "./realtime/audit.js";
+import type { RealtimeHub } from "./realtime/hub.js";
 
 export async function startServer(): Promise<void> {
   validateCredentialEncryptionKey();
   if (config.operationCatalogDigest) verifyOperationCatalogIntegrity(config.operationCatalogDigest);
   const server = config.isHttps ? https.createServer(readTlsMaterial(), app) : http.createServer(app);
-  const workerService = new InfrastructureService(infrastructureRepository, connectors);
+  const realtime = app.locals.realtime as RealtimeHub;
+  const workerService = new InfrastructureService(instrumentRepository(infrastructureRepository, realtime), connectors, undefined, realtime);
   const operationWorker = new OperationWorker(workerService, {
     workerId: `worker-${hostname()}-${process.pid}`.slice(0, 120),
     concurrency: config.operationWorkerConcurrency,
     pollIntervalMs: config.operationWorkerPollMs,
   });
-  const terminalGateway = attachTerminalGateway(server, new InfrastructureService(infrastructureRepository, connectors), defaultSessionStore);
+  const terminalGateway = createTerminalGateway(new InfrastructureService(infrastructureRepository, connectors), defaultSessionStore);
+  const realtimeGateway = createRealtimeGateway(realtime, new InfrastructureService(infrastructureRepository, connectors), defaultSessionStore);
+  const detachUpgrades = attachUpgradeRouter(server, {
+    "/api/terminal": terminalGateway.upgrade,
+    "/api/events": realtimeGateway.upgrade,
+  });
   sessionPool.on("error", () => console.error("PostgreSQL interrumpió una conexión inactiva del pool de sesiones."));
 
   async function closeDatabase() {
@@ -55,7 +63,9 @@ export async function startServer(): Promise<void> {
     if (stopping) return;
     stopping = true;
     console.info(`Cierre solicitado: ${signal}`);
+    detachUpgrades();
     terminalGateway.close();
+    realtimeGateway.close();
     const deadline = setTimeout(() => process.exit(1), 10_000).unref();
     server.close((error) => {
       if (error) process.exitCode = 1;

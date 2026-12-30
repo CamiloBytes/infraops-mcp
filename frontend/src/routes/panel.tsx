@@ -92,7 +92,7 @@ export function UsersRoute() {
   const { user, feedback, refreshSession } = usePanel();
   const users = useUserPolicies(true, user.id, refreshSession, feedback);
   const inventory = useInventory(can(user, "servers:read"), feedback);
-  const [scopeRevision, refreshScopes] = useRevision();
+  const [scopeRevision, refreshScopes] = useRevision(["cloud"]);
   const cloud = useQuery<{ cloudInstances: CloudInstance[] }>(cloudInventoryQuery, can(user, "cloud:read"), scopeRevision, feedback.onExpired);
   const { result } = inventory;
   return <QueryPage result={users.result} retry={users.refresh}>
@@ -110,7 +110,7 @@ export function UsersRoute() {
 
 export function AuditRoute() {
   const { feedback } = usePanel();
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["audit"]);
   const result = useQuery<{ audit: AuditEvent[] }>(auditQuery, true, revision, feedback.onExpired);
   return <QueryPage result={result} retry={refresh}>
     {({ audit }) => <AuditPage audit={audit} />}

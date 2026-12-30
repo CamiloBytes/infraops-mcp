@@ -5,4 +5,6 @@ export { createGraphqlResolvers, currentUser, guardResolver } from "./graphql-co
 export { registerMcpController } from "./mcp-controller.js";
 export { registerOperationsController } from "./operations-controller.js";
 export { registerSettingsController } from "./settings-controller.js";
-export { attachTerminalGateway } from "./terminal-controller.js";
+export { attachTerminalGateway, createTerminalGateway } from "./terminal-controller.js";
+export { attachRealtimeGateway, createRealtimeGateway, type RealtimeGatewayOptions } from "./realtime-controller.js";
+export { attachUpgradeRouter, rejectUpgrade, type UpgradeHandler } from "./websocket-router.js";

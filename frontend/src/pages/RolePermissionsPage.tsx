@@ -4,7 +4,7 @@ import { request, ApiError } from "../api";
 import { can } from "../permissions";
 import { BackButton, ButtonLink } from "../atoms";
 import { cx } from "../ui";
-import type { SessionFeedback } from "../hooks";
+import { useRealtimeInvalidation, type SessionFeedback } from "../hooks";
 
 const roleLabels: Record<Role, string> = {
   root: "Root",
@@ -46,6 +46,7 @@ export function RolePermissionsPage({ user, feedback }: { user: PublicUser; feed
     if (!allowed) return;
     load().catch(() => undefined);
   }, [allowed, load]);
+  useRealtimeInvalidation(["settings"], () => { load().catch(() => undefined); }, allowed);
 
   if (!allowed) {
     return (

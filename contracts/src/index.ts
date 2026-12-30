@@ -456,3 +456,33 @@ export function safeReturnPath(value: unknown): string {
   if (!/^\/(?:servidores(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|nube|aprobaciones|usuarios|auditoria|configuracion(?:\/(?:certificados|roles|permisos))?|acceso-mcp)?\/?$/i.test(path.pathname)) return "/";
   return path.pathname + path.search + path.hash;
 }
+
+/** Temas del canal de tiempo real (`/api/events`). El backend filtra cada evento también por permiso y alcance. */
+export const realtimeTopics = [
+  "operations",
+  "actions",
+  "file_changes",
+  "servers",
+  "cloud",
+  "users",
+  "settings",
+  "tokens",
+  "audit",
+] as const;
+
+export type RealtimeTopic = (typeof realtimeTopics)[number];
+
+/** Envoltorio público de un evento de tiempo real; nunca incluye credenciales, tokens ni secretos. */
+export interface RealtimeEvent<Payload = Record<string, unknown>> {
+  id: number;
+  topic: RealtimeTopic;
+  type: string;
+  occurredAt: string;
+  serverId: string | null;
+  resourceId: string | null;
+  actorId: string | null;
+  requestedBy: string | null;
+  payload: Payload;
+}
+
+export type RealtimeConnectionStatus = "connecting" | "connected" | "reconnecting" | "offline";

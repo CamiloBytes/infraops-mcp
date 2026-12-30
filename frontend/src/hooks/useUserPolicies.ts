@@ -16,7 +16,7 @@ export interface LocalUserCreateInput {
 
 export function useUserPolicies(enabled: boolean, currentUserId: string, onPolicyChange: () => void, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["users", "servers"]);
   const result = useQuery<{ users: PublicUser[] }>(query, enabled, revision, onExpired);
 
   async function save(event: FormEvent<HTMLFormElement>, user: PublicUser) {

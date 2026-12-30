@@ -85,6 +85,8 @@ import {
 import { WebPublishing } from "./web-publishing.js";
 import { buildWebDeployPlan } from "./web-deploy-planner.js";
 import { FileChanges, type FileChangeInput } from "./file-changes.js";
+import type { RealtimeHub } from "../realtime/hub.js";
+import { publishActionEvent } from "../realtime/events.js";
 import type { IisPublishTargetsInfo, WebPageResult, WebRootsInfo } from "@infraops/contracts";
 import {
   auditSearchSchema,
@@ -243,11 +245,12 @@ export class InfrastructureService {
     private readonly repository: InfrastructureRepository,
     private readonly connectors: ConnectorRegistry,
     operationLedger?: OperationLedger,
+    private readonly realtime?: RealtimeHub,
   ) {
-    this.operations = new OperationEngine(repository, connectors, operationLedger);
+    this.operations = new OperationEngine(repository, connectors, operationLedger, realtime);
     this.connectorInvocation = new ConnectorInvocation(this.repository, this.connectors);
     this.webPublishing = new WebPublishing(this.connectorInvocation);
-    this.fileChanges = new FileChanges(this.repository, this.connectorInvocation);
+    this.fileChanges = new FileChanges(this.repository, this.connectorInvocation, realtime);
   }
 
   private require(user: User, permission: string): void {
@@ -393,6 +396,12 @@ export class InfrastructureService {
       await this.repository.addAudit(user.id, "server.terminal.denied", "server", serverId, { reason: "permission" });
       return { allowed: false, status: 403 };
     }
+    return { allowed: true, user };
+  }
+
+  async authorizeRealtimeConnection(userId: string): Promise<{ allowed: true; user: User } | { allowed: false; status: 401 | 403 }> {
+    const user = await this.repository.getUserById(userId);
+    if (!user || (config.env === "production" && !config.installed && user.provider !== "oidc")) return { allowed: false, status: 401 };
     return { allowed: true, user };
   }
 
@@ -1195,6 +1204,7 @@ export class InfrastructureService {
     if (!parsedAction.success) throw new ValidationError(parsedAction.error.issues[0]?.message ?? "La acción no está permitida");
     const pending = await this.repository.createAction({ serverId, serviceName: parsedName.data, action: parsedAction.data, requestedBy: user });
     await this.repository.addAudit(user.id, auditEventType, "action", pending.id, { serverId, serviceName: parsedName.data, action: parsedAction.data });
+    if (this.realtime) publishActionEvent(this.realtime, auditEventType, pending, user.id);
     return pending;
   }
 
@@ -1208,6 +1218,7 @@ export class InfrastructureService {
     await this.executeApprovedAction(decided);
     const result = await this.repository.getAction(actionId, this.actionFilter(user));
     await this.repository.addAudit(user.id, "action.approved", "action", actionId, { status: result?.status ?? null });
+    if (this.realtime && result) publishActionEvent(this.realtime, "action.approved", result, user.id);
     return result;
   }
 
@@ -1231,6 +1242,7 @@ export class InfrastructureService {
     const rejected = await this.repository.decideAction(actionId, this.actionActor(user), "rejected");
     if (!rejected) throw new MissingEntityError("La solicitud ya fue revisada");
     await this.repository.addAudit(user.id, "action.rejected", "action", actionId);
+    if (this.realtime) publishActionEvent(this.realtime, "action.rejected", rejected, user.id);
     return rejected;
   }
 }

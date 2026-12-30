@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 
 import { SlidingIndicator } from "../atoms";
 import { labels } from "../format";
 import { useSlidingIndicator } from "../hooks/useSlidingIndicator";
+import { useRealtimeStatus } from "../hooks/useRealtime";
 import { slidingTransition } from "../motion";
 import type { NavigationItem } from "../pages/Dashboard";
 
@@ -40,6 +41,9 @@ function SidebarNav({ nav, scope, onNavigate }: { nav: NavigationItem[]; scope: 
 
 export function DashboardLayout({ user, nav, title, today, logout, children }: { user: PublicUser; nav: NavigationItem[]; title: string; today: string; logout: () => Promise<void>; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const realtimeStatus = useRealtimeStatus();
+  const realtimeLabel = realtimeStatus === "connected" ? "Tiempo real" : realtimeStatus === "reconnecting" ? "Reconectando" : realtimeStatus === "connecting" ? "Conectando" : "Sin tiempo real";
+  const realtimeDot = realtimeStatus === "connected" ? "bg-[#43a88b]" : realtimeStatus === "reconnecting" || realtimeStatus === "connecting" ? "bg-[#e7a05f]" : "bg-[#bd6557]";
   const { pathname } = useLocation();
   const contentControls = useAnimationControls();
   const reduceMotion = useReducedMotion();
@@ -140,7 +144,14 @@ export function DashboardLayout({ user, nav, title, today, logout, children }: {
             <span className="truncate text-muted">InfraOps</span><span className="text-[#c5d0cf]">/</span><strong className="truncate font-semibold text-ink">{title}</strong>
           </div>
           <div className="flex shrink-0 items-center gap-5">
-            <span className="hidden items-center gap-1.5 text-[11px] text-muted sm:flex"><span className="size-1.5 rounded-full bg-[#43a88b]" />Conexión segura</span>
+            <span
+              className="hidden items-center gap-1.5 text-[11px] text-muted sm:flex"
+              role="status"
+              title={realtimeStatus === "connected" ? "Canal de eventos en tiempo real conectado" : "Canal de eventos en tiempo real no conectado"}
+            >
+              <span className={`size-1.5 rounded-full ${realtimeDot} ${realtimeStatus === "connected" ? "animate-pulse" : ""}`} />
+              {realtimeLabel}
+            </span>
             <span className="hidden text-[11px] text-muted lg:inline">{today}</span>
           </div>
         </header>

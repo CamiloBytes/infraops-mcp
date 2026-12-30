@@ -26,6 +26,8 @@ import { AccessError, ConnectorError, MissingEntityError, ValidationError } from
 import { operationPreviewSchema, operationRequestSchema, operationWindowInputSchema } from "../validation/inputs.js";
 import { can, canAccessServer } from "../services/authorization-service.js";
 import { RepositoryOperationLedger, type OperationLedger } from "./operation-ledger.js";
+import type { RealtimeHub } from "../realtime/hub.js";
+import { publishOperationEvent } from "../realtime/events.js";
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -52,6 +54,7 @@ export class OperationEngine {
     private readonly repository: InfrastructureRepository,
     private readonly connectors: ConnectorRegistry,
     ledger?: OperationLedger,
+    private readonly realtime?: RealtimeHub,
   ) {
     this.ledger = ledger ?? new RepositoryOperationLedger(repository);
     this.operationQueue = new OperationQueue(
@@ -132,6 +135,9 @@ export class OperationEngine {
     operation: OperationRequest,
     extra: { actorId?: string; target?: string; approvalCount?: number; requiredApprovals?: number; status?: string },
   ): Promise<void> {
+    if (this.realtime) {
+      publishOperationEvent(this.realtime, event, operation, extra);
+    }
     const urls = validWebhookUrls(config.notificationWebhookUrls);
     if (!urls.length) return;
     let summary: string | null = null;
@@ -516,6 +522,9 @@ export class OperationEngine {
 
   async processNextQueuedOperation(workerId: string, now = new Date()): Promise<boolean> {
     return this.operationQueue.processNext(workerId, async (operation) => {
+      if (this.realtime) {
+        publishOperationEvent(this.realtime, "operation.running", { ...operation, status: "running" }, { status: "running" });
+      }
       const outcome = await this.executeClaimedOperation(operation);
       const willRetry = outcome.status === "failed" && outcome.retryable && operation.attempts < operation.maxAttempts;
       const event = outcome.status === "succeeded" ? "operation.succeeded" : willRetry ? "operation.retry.scheduled" : "operation.failed";

@@ -3,6 +3,7 @@ import type { ConnectionCheck, HealthSnapshot, PublicServer, PublicUser, Service
 import { ApiError, gql } from "../api";
 import { can } from "../permissions";
 import { useQuery } from "./useQuery";
+import { useRealtimeEvent } from "./useRealtime";
 
 const healthQuery = `query($id: ID!) { serverHealth(id: $id) { hostname os uptime cpuLoad memory disk } }`;
 const servicesQuery = `query($id: ID!) { services(serverId: $id) { name state description } }`;
@@ -34,6 +35,14 @@ export function useServerDetails(server: PublicServer, user: PublicUser, onExpir
   const services = useQuery<{ services: ServiceInfo[] }>(servicesQuery, canReadServices, servicesRevision, onExpired, server.id);
   const refreshHealth = useCallback(() => setHealthRevision((value) => value + 1), []);
   const refreshServices = useCallback(() => setServicesRevision((value) => value + 1), []);
+
+  useRealtimeEvent(["operations", "servers", "actions"], (event) => {
+    if (!event || event.serverId !== server.id) return;
+    if (event.topic === "servers" || event.type === "operation.succeeded" || event.type === "operation.failed" || event.topic === "actions") {
+      if (canReadHealth) refreshHealth();
+      if (canReadServices) refreshServices();
+    }
+  }, canReadHealth || canReadServices);
 
   const checkConnection = useCallback(async () => {
     controller.current?.abort();

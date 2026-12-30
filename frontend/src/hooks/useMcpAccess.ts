@@ -10,7 +10,7 @@ const query = "query { apiTokens { id label createdAt lastUsedAt } }";
 export function useMcpAccess(enabled: boolean, feedback: SessionFeedback) {
   const { onExpired, handleError, showToast } = feedback;
   const { prompt, confirm } = useFeedback();
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["tokens"]);
   const result = useQuery<{ apiTokens: ApiToken[] }>(query, enabled, revision, onExpired);
   const [token, setToken] = useState("");
   const creation = useRef<AbortController | null>(null);

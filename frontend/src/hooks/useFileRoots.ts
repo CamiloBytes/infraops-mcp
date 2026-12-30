@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "../api";
 import type { SessionFeedback } from "./useRevision";
+import { useRealtimeInvalidation } from "./useRealtime";
 
 export type FileRootServer = {
   id: string;
@@ -55,6 +56,8 @@ export function useFileRoots(enabled: boolean, feedback: SessionFeedback) {
     load(controller.signal).catch(() => undefined);
     return () => controller.abort();
   }, [enabled, load]);
+
+  useRealtimeInvalidation(["servers"], () => { load().catch(() => undefined); }, enabled);
 
   async function update(server: FileRootServer, roots: string[], successMessage: string): Promise<boolean> {
     if (inFlight.current.has(server.id)) return false;

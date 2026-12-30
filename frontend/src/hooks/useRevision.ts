@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import type { RealtimeTopic } from "@infraops/contracts";
+import { useRealtimeRevision } from "./useRealtime";
 
-export function useRevision() {
+export function useRevision(topics: readonly RealtimeTopic[] = []) {
   const [revision, setRevision] = useState(0);
-  return [revision, () => setRevision((value) => value + 1)] as const;
+  const liveRevision = useRealtimeRevision(topics);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  return [revision + liveRevision, refresh] as const;
 }
 
 export type SessionFeedback = {

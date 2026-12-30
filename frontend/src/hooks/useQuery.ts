@@ -20,7 +20,7 @@ export function useQuery<T>(
       return;
     }
     const controller = new AbortController();
-    setResult({ status: "loading" });
+    setResult((previous) => previous.status === "ready" ? previous : { status: "loading" });
     gql<T>(query, serverId ? { id: serverId } : {}, controller.signal).then((data) => {
       if (!controller.signal.aborted) setResult({ status: "ready", data });
     }).catch((error: unknown) => {

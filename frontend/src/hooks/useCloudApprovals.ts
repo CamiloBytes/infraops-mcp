@@ -9,7 +9,7 @@ const query = `query { cloudActions { id instanceId instanceName provider action
 
 export function useCloudApprovals(enabled: boolean, feedback: SessionFeedback) {
   const { confirm, prompt } = useFeedback();
-  const [revision, refresh] = useRevision();
+  const [revision, refresh] = useRevision(["cloud"]);
   const result = useQuery<{ cloudActions: CloudActionRequest[] }>(query, enabled, revision, feedback.onExpired);
 
   async function decide(request: CloudActionRequest, approve: boolean) {

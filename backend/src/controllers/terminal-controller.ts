@@ -9,6 +9,7 @@ import { config } from "../config.js";
 import { createSessionMiddleware } from "../middleware/index.js";
 import type { TerminalHandle } from "../interfaces/index.js";
 import type { InfrastructureService } from "../services/index.js";
+import { attachUpgradeRouter, rejectUpgrade, type UpgradeHandler } from "./websocket-router.js";
 
 const terminalMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input"), data: z.string().min(1).max(4096) }),
@@ -18,17 +19,10 @@ const MAX_IDLE_MS = 10 * 60_000;
 const MAX_SESSION_MS = 30 * 60_000;
 const MAX_BUFFERED_BYTES = 512 * 1024;
 
-function rejectUpgrade(socket: Duplex, status: number) {
-  if (socket.destroyed) return;
-  const reason = status === 401 ? "Unauthorized" : status === 403 ? "Forbidden" : status === 404 ? "Not Found" : "Bad Request";
-  socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-}
-
-export function attachTerminalGateway(
-  server: HttpServer | HttpsServer,
+export function createTerminalGateway(
   infrastructure: InfrastructureService,
   sessionStore: session.Store,
-) {
+): { upgrade: UpgradeHandler; close: () => void } {
   const parser = createSessionMiddleware(sessionStore);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024, perMessageDeflate: false });
   const activeByUser = new Map<string, number>();
@@ -107,15 +101,29 @@ export function attachTerminalGateway(
     }
   }
 
-  const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const onUpgrade: UpgradeHandler = (request, socket, head) => {
     upgrade(request, socket, head).catch(() => rejectUpgrade(socket, 403));
   };
-  server.on("upgrade", onUpgrade);
   return {
+    upgrade: onUpgrade,
     close: () => {
-      server.off("upgrade", onUpgrade);
       for (const websocket of sockets.clients) websocket.terminate();
       sockets.close();
+    },
+  };
+}
+
+export function attachTerminalGateway(
+  server: HttpServer | HttpsServer,
+  infrastructure: InfrastructureService,
+  sessionStore: session.Store,
+) {
+  const gateway = createTerminalGateway(infrastructure, sessionStore);
+  const detach = attachUpgradeRouter(server, { "/api/terminal": gateway.upgrade });
+  return {
+    close: () => {
+      detach();
+      gateway.close();
     },
   };
 }

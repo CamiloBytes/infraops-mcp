@@ -36,6 +36,7 @@ export function OperationWindowsPage({ user, feedback }: { user: PublicUser; fee
     allowed ? "/api/operations/windows" : null,
     feedback.onExpired,
     "No se pudieron cargar las ventanas de operación.",
+    ["settings"],
   );
   const windows = resource.data?.windows ?? [];
   const [saving, setSaving] = useState(false);

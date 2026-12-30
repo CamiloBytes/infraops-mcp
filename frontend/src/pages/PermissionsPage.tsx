@@ -4,7 +4,7 @@ import { request, ApiError } from "../api";
 import { can } from "../permissions";
 import { BackButton, ButtonLink, Badge } from "../atoms";
 import { cx } from "../ui";
-import type { SessionFeedback } from "../hooks";
+import { useRealtimeInvalidation, type SessionFeedback } from "../hooks";
 
 type PermissionOverrideRow = {
   userId: string;
@@ -60,6 +60,7 @@ export function PermissionsPage({ user, feedback }: { user: PublicUser; feedback
     if (!allowed) return;
     load().catch(() => undefined);
   }, [allowed, load]);
+  useRealtimeInvalidation(["settings", "users"], () => { load().catch(() => undefined); }, allowed);
 
   if (!allowed) {
     return (

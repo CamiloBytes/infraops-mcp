@@ -10,6 +10,8 @@ El [manual de usuario](docs/guias/MANUAL_USUARIO.md) explica el acceso, el cambi
 
 El detalle de un servidor Linux con SSH ofrece una terminal web a Root y Admin con permiso `servers:terminal` y alcance sobre el host. Primero se confirma **Comprobar conexión** y luego se abre **Terminal del servidor**. La conexión usa las credenciales SSH y la huella verificadas del inventario; la apertura y el cierre se auditan sin guardar lo escrito ni la salida. El canal WebSocket comparte el origen y la sesión del panel. En desarrollo, Vite reenvía `/api/terminal` al backend; en producción, el proxy HTTPS debe permitir el upgrade de WebSocket.
 
+El panel usa además el canal WebSocket `/api/events` para actualizarse en tiempo real (aprobaciones, trabajos, servidores, cloud, usuarios, configuración y auditoría) con sesión humana, reconexión automática y heartbeat. La cabecera muestra el indicador **Tiempo real**. Consulta la [guía de tiempo real](docs/guias/GUIA_TIEMPO_REAL.md) para el protocolo, los temas y la validación.
+
 ## Requisitos
 
 Los comandos de esta guía se ejecutan en Bash, desde la raíz del proyecto.

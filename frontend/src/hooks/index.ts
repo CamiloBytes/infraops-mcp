@@ -9,6 +9,7 @@ export { useMcpAccess } from "./useMcpAccess";
 export { usePanelResource, type PanelResource } from "./usePanelResource";
 export { useQuery } from "./useQuery";
 export { useReadiness, type ReadinessStatus } from "./useReadiness";
+export { useRealtimeEvent, useRealtimeInvalidation, useRealtimeRevision, useRealtimeStatus } from "./useRealtime";
 export { useRevision, type SessionFeedback } from "./useRevision";
 export { useSlidingIndicator, type SlidingIndicatorRect } from "./useSlidingIndicator";
 export { useServerDetails } from "./useServerDetails";

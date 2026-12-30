@@ -37,6 +37,7 @@ export function WebPagePublisher({ server, user, onExpired }: { server: PublicSe
     `/api/servers/${server.id}/web-roots`,
     onExpired,
     "No se pudieron cargar las carpetas permitidas.",
+    ["servers"],
   );
   const iisResource = usePanelResource<{ iisTargets: IisPublishTargetsInfo }>(
     server.os === "windows" ? `/api/servers/${server.id}/iis-publish-targets` : null,
