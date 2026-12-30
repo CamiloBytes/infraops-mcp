@@ -12,7 +12,7 @@ export const LINUX_APPS_INVENTORY_COMMAND = [
   "version=''; case \"$svc\" in php-fpm) version=\"$(php -v 2>/dev/null | head -n 1 | cut -c1-120 || true)\";; postgresql) version=\"$(psql --version 2>/dev/null | cut -c1-120 || true)\";; mysql|mariadb) version=\"$(mysql --version 2>/dev/null | cut -c1-120 || true)\";; redis-server) version=\"$(redis-server --version 2>/dev/null | cut -c1-120 || true)\";; esac",
   "echo \"APP=${svc}|${installed}|${active}|${unit}|${version}\"",
   "done",
-].join("; ");
+].join("\n");
 
 const names: LinuxAppServiceName[] = ["php-fpm", "postgresql", "mysql", "mariadb", "redis-server"];
 
