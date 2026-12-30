@@ -68,5 +68,23 @@ case "$action" in
     [[ -f "$file" ]] || fail "el backup no existe"
     rm -f "$file"
     ;;
+  verify)
+    name="${2:-}"; valid_name "$name" || fail "nombre de backup no valido"
+    file="$(backup_file "$name")"
+    [[ -f "$file" ]] || fail "el backup no existe"
+    entries="$(tar -tzf "$file" 2>/dev/null || true)"
+    [[ -n "$entries" ]] || fail "backup vacio o invalido"
+    if printf '%s\n' "$entries" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+      fail "backup contiene rutas no seguras"
+    fi
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    tar -xzf "$file" -C "$tmp" --no-same-owner --no-same-permissions >/dev/null 2>&1 || { rm -rf "$tmp"; fail "no se pudo restaurar el backup en entorno temporal"; }
+    count="$(printf '%s\n' "$entries" | wc -l | tr -d ' ')"
+    [[ -d "$tmp" ]] || { rm -rf "$tmp"; fail "restauracion temporal fallida"; }
+    rm -rf "$tmp"
+    trap - EXIT
+    echo "verified|${count}"
+    ;;
   *) fail "accion no valida" ;;
 esac

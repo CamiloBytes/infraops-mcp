@@ -1239,7 +1239,7 @@ export interface LinuxNetworkInventory {
   addresses: Array<{ interface: string; address: string; cidr: number }>;
   routes: string[];
   dns: { servers: string[]; search: string[] };
-  providers: { netplan: boolean; networkManager: boolean; networkd: boolean };
+  providers: { netplan: boolean; networkManager: boolean; networkd: boolean; ifupdown: boolean };
 }
 
 export interface LinuxNetworkDnsState {
@@ -1312,6 +1312,7 @@ export interface LinuxBackupConnector {
   getLinuxBackupState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
   createLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string, profile: "configs" | "web"): Promise<LinuxBackupState>;
   removeLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
+  verifyLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
 }
 
 export interface LinuxHardeningInventory {

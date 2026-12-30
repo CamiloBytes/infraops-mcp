@@ -14,6 +14,7 @@ export const LINUX_NETWORK_INVENTORY_COMMAND = [
   "for c in netplan nmcli; do command -v $c >/dev/null 2>&1 && echo HAVE:$c; done",
   "systemctl is-active --quiet NetworkManager 2>/dev/null && echo NM_ACTIVE=1 || true",
   "systemctl is-active --quiet systemd-networkd 2>/dev/null && echo ND_ACTIVE=1 || true",
+  "systemctl is-active --quiet networking 2>/dev/null && command -v ifup >/dev/null 2>&1 && echo IFUPDOWN_ACTIVE=1 || true",
 ].join("; ");
 
 function parseLink(line: string): LinuxNetworkInventory["links"][number] | null {
@@ -32,7 +33,7 @@ export function parseLinuxNetworkInventory(raw: string): LinuxNetworkInventory {
     addresses: [],
     routes: [],
     dns: { servers: [], search: [] },
-    providers: { netplan: false, networkManager: false, networkd: false },
+    providers: { netplan: false, networkManager: false, networkd: false, ifupdown: false },
   };
   let section = "";
   for (const line of raw.split(/\r?\n/)) {
@@ -60,6 +61,7 @@ export function parseLinuxNetworkInventory(raw: string): LinuxNetworkInventory {
       if (trimmed === "HAVE:netplan") inventory.providers.netplan = true;
       if (trimmed === "HAVE:nmcli" || trimmed === "NM_ACTIVE=1") inventory.providers.networkManager = true;
       if (trimmed === "ND_ACTIVE=1") inventory.providers.networkd = true;
+      if (trimmed === "IFUPDOWN_ACTIVE=1") inventory.providers.ifupdown = true;
     }
   }
   inventory.dns.servers = [...new Set(inventory.dns.servers)].slice(0, 10);

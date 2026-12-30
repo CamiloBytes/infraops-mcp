@@ -828,6 +828,12 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     return this.getLinuxBackupState(server, credentials, safe);
   }
 
+  async verifyLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState> {
+    const safe = this.validateBackupName(name);
+    await this.execute(server, credentials, `sudo -n ${LINUX_BACKUP_HELPER} verify ${safe}`, { timeoutMs: 60_000 });
+    return this.getLinuxBackupState(server, credentials, safe);
+  }
+
   private validateLinuxFirewallPortRule(rule: LinuxFirewallPortRule): LinuxFirewallPortRule {
     if (!rule || typeof rule !== "object") throw new Error("La regla de firewall no es válida");
     if (!Number.isInteger(rule.port) || rule.port < 1 || rule.port > 65535) {

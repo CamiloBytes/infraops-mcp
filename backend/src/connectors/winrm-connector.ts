@@ -1236,7 +1236,7 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
   }
 
   async getLinuxNetworkInventory(): Promise<LinuxNetworkInventory> {
-    return { supported: false, links: [], addresses: [], routes: [], dns: { servers: [], search: [] }, providers: { netplan: false, networkManager: false, networkd: false } };
+    return { supported: false, links: [], addresses: [], routes: [], dns: { servers: [], search: [] }, providers: { netplan: false, networkManager: false, networkd: false, ifupdown: false } };
   }
 
   async getLinuxStorageInventory(): Promise<LinuxStorageInventory> {

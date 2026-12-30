@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: verificación de restauración de backups y proveedor ifupdown
+
+### Objetivo
+
+Cerrar dos huecos del Subplan 03: verificar restauración de backups locales en un entorno temporal aislado y detectar el proveedor `ifupdown` en el inventario de red (Debian).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-backup-helper`: nueva acción `verify <nombre>` que valida rutas del tar, extrae en un directorio temporal aislado, cuenta entradas y limpia el temporal sin tocar el sistema.
+- `backend/src/operations/linux/backup.ts`: nueva operación `linux.backup.verify` (1 aprobación, sin rollback, `restoreVerified=true` al completar).
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/ssh-connector.ts`: método `verifyLinuxBackup`.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/linux-network.ts`, `backend/src/connectors/winrm-connector.ts`: proveedor `ifupdown` en `servers.linux_network_inventory` detectado solo si `networking` está activo y existe `ifup`.
+- `installer/helpers/infraops-security-helper`: mensaje de error más claro si un perfil AppArmor (por ejemplo un subperfil) no cambia de modo.
+- `backend/test/linux-network.test.mjs`, `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`: cobertura del nuevo proveedor, operación y catálogo de 95 operaciones.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/guias/MATRIZ_PARIDAD_LINUX_WINDOWS.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 42 aprobadas, 0 fallidas (catálogo 95 operaciones, `linux.backup.verify`, red ifupdown, runbooks y helpers versionados).
+- Pendiente de validar en vivo en Debian: actualizar helpers/backend, ejecutar `linux.backup.verify` con backup temporal, verificar `providers.ifupdown=true` y probar acceso/energía/web con los helpers nuevos.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: helpers root versionados y runbooks Linux
 
 ### Objetivo

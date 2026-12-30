@@ -1174,7 +1174,7 @@ function makeConnector() {
     },
     async getLinuxNetworkInventory() {
       calls.push(["getLinuxNetworkInventory"]);
-      return { supported: true, links: [{ name: "eth0", state: "UP", mac: "52:54:00:12:34:56", kind: "ethernet" }], addresses: [{ interface: "eth0", address: "192.168.243.130", cidr: 24 }], routes: ["default via 192.168.243.1 dev eth0"], dns: { servers: ["192.168.243.1"], search: [] }, providers: { netplan: true, networkManager: false, networkd: true } };
+      return { supported: true, links: [{ name: "eth0", state: "UP", mac: "52:54:00:12:34:56", kind: "ethernet" }], addresses: [{ interface: "eth0", address: "192.168.243.130", cidr: 24 }], routes: ["default via 192.168.243.1 dev eth0"], dns: { servers: ["192.168.243.1"], search: [] }, providers: { netplan: true, networkManager: false, networkd: true, ifupdown: false } };
     },
     async getLinuxNetworkDnsState() {
       calls.push(["getLinuxNetworkDnsState"]);
@@ -1252,6 +1252,11 @@ function makeConnector() {
     async removeLinuxBackup(_server, _credentials, name) {
       calls.push(["removeLinuxBackup", name]);
       backups.delete(name);
+      return this.getLinuxBackupState(_server, _credentials, name);
+    },
+    async verifyLinuxBackup(_server, _credentials, name) {
+      calls.push(["verifyLinuxBackup", name]);
+      if (!backups.has(name)) throw new Error("El backup no existe");
       return this.getLinuxBackupState(_server, _credentials, name);
     },
     async getLinuxLogInventory() {
@@ -1464,7 +1469,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 94);
+    assert.equal(catalog.json.operations.length, 95);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -3977,6 +3982,12 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const duplicateBackup = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.backup.create", serverId: linuxServer.id, params: { name: "configs_demo", profile: "configs" } } });
     assert.equal(duplicateBackup.status, 400);
     assert.match(duplicateBackup.json.error, /Ya existe un backup/);
+    const backupVerify = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.backup.verify", serverId: linuxServer.id, params: { name: "configs_demo" } } });
+    assert.equal(backupVerify.status, 201);
+    const backupVerified = await approveSingleAndDrain(backupVerify.json.operation.id);
+    assert.equal(backupVerified.status, "succeeded");
+    assert.equal(JSON.parse(backupVerified.result).restoreVerified, true);
+    assert.ok(connector.calls.some((call) => call[0] === "verifyLinuxBackup" && call[1] === "configs_demo"));
     const backupRemove = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.backup.remove", serverId: linuxServer.id, params: { name: "configs_demo" } } });
     assert.equal(backupRemove.status, 201);
     const backupRemoved = await approveSingleAndDrain(backupRemove.json.operation.id);

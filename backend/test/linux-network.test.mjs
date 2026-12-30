@@ -16,9 +16,10 @@ test("linux network: Debian con ifupdown no marca systemd-networkd solo por exis
     "search localdomain",
     "==PROVIDER==",
     "HAVE:networkctl",
+    "IFUPDOWN_ACTIVE=1",
   ].join("\n"));
   assert.equal(inventory.supported, true);
-  assert.deepEqual(inventory.providers, { netplan: false, networkManager: false, networkd: false });
+  assert.deepEqual(inventory.providers, { netplan: false, networkManager: false, networkd: false, ifupdown: true });
   assert.deepEqual(inventory.dns, { servers: ["192.168.243.2"], search: ["localdomain"] });
 });
 
@@ -33,7 +34,7 @@ test("linux network: systemd-networkd activo y proveedores netplan/NetworkManage
     "NM_ACTIVE=1",
     "ND_ACTIVE=1",
   ].join("\n"));
-  assert.deepEqual(inventory.providers, { netplan: true, networkManager: true, networkd: true });
+  assert.deepEqual(inventory.providers, { netplan: true, networkManager: true, networkd: true, ifupdown: false });
   assert.equal(inventory.links[0]?.name, "eth0");
   assert.equal(inventory.links[0]?.kind, "ethernet");
 });

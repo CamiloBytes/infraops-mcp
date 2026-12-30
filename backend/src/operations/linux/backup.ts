@@ -68,4 +68,33 @@ export const linuxBackupOperations = [
     },
     resultExtras: (state) => ({ backupState: state.value }),
   }),
+  defineOperation({
+    id: "linux.backup.verify",
+    version: 1,
+    title: "Verificar restauración de backup local Linux",
+    description: "Comprueba que un backup de /var/backups/infraops se puede listar y extraer en un directorio temporal aislado; rechaza rutas absolutas o con .. y no sobrescribe archivos del sistema. Requiere aprobación de otra persona.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_reversible", requiresApproval: true, supportsDryRun: true, timeoutMs: 60_000, maxAttempts: 1, supportsRollback: false,
+    schema: backupRemoveSchema,
+    summarize: (params: BackupRemoveParams) => `Verificar restauración del backup local ${params.name}`,
+    connectorCapability: "linux.backup",
+    examples: [{ name: "configs_20261230" }],
+    warnings: [
+      "La verificación extrae el contenido en un directorio temporal y lo elimina; no restaura sobre las rutas originales.",
+      "Revisa manualmente el contenido antes de ejecutar una restauración real en producción.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxBackupState(server, credentials, String(params.name));
+      return { value: state.present ? "present" : "absent", target: `backup:${state.name}`, snapshot: { available: state.available, present: state.present, sizeBytes: state.sizeBytes, sha256: state.sha256 } };
+    },
+    requestedValue: () => "present",
+    validateState(state) {
+      const s = state.snapshot as { available?: boolean } | undefined;
+      if (s?.available !== true) failPrecondition("El helper de backups no está disponible en el servidor");
+      if (state.value !== "present") failPrecondition("El backup no existe");
+    },
+    async apply({ connector, server, credentials, params }) {
+      await connector.verifyLinuxBackup(server, credentials, String(params.name));
+    },
+    resultExtras: (state) => ({ backupState: state.value, restoreVerified: true }),
+  }),
 ];

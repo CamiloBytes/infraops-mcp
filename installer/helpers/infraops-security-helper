@@ -203,13 +203,13 @@ case "$action" in
     [[ -n "$line" ]] || fail "el perfil AppArmor no existe"
     if [[ "$target" == "enforce" ]]; then
       command -v aa-enforce >/dev/null 2>&1 || fail "aa-enforce no esta disponible"
-      aa-enforce "$profile" >/dev/null 2>&1 || fail "aa-enforce fallo"
+      out="$(aa-enforce "$profile" 2>&1)" || fail "aa-enforce fallo: ${out:0:200}"
     else
       command -v aa-complain >/dev/null 2>&1 || fail "aa-complain no esta disponible"
-      aa-complain "$profile" >/dev/null 2>&1 || fail "aa-complain fallo"
+      out="$(aa-complain "$profile" 2>&1)" || fail "aa-complain fallo: ${out:0:200}"
     fi
     line="$(profile_state_line "$profile" || true)"
-    [[ "${line##*|}" == "$target" ]] || fail "no se pudo verificar el modo del perfil AppArmor"
+    [[ "${line##*|}" == "$target" ]] || fail "no se pudo cambiar el perfil AppArmor a ${target} (si es un subperfil, usa el perfil principal)"
     echo "1|1|${target}"
     ;;
 
