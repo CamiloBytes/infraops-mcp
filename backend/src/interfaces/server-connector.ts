@@ -1237,10 +1237,20 @@ export interface LinuxNetworkDnsState {
   content: string | null;
 }
 
+export interface LinuxNetworkRouteState {
+  available: boolean;
+  present: boolean;
+  content: string | null;
+}
+
 export interface LinuxNetworkConnector {
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
   getLinuxNetworkDnsState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkDnsState>;
   setLinuxNetworkDns(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxNetworkDnsState>;
+  getLinuxNetworkRouteState(server: ServerRecord, credentials: ServerCredentials, destination: string): Promise<LinuxNetworkRouteState>;
+  setLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string, gateway: string, device: string | null): Promise<LinuxNetworkRouteState>;
+  removeLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string): Promise<LinuxNetworkRouteState>;
+  restoreLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string, content: string): Promise<LinuxNetworkRouteState>;
 }
 
 export interface LinuxSystemInventory {

@@ -37,6 +37,7 @@ import type {
   LinuxNetworkConnector,
   LinuxNetworkDnsState,
   LinuxNetworkInventory,
+  LinuxNetworkRouteState,
   LinuxNfsExportState,
   LinuxPowerAction,
   LinuxPowerConnector,
@@ -135,6 +136,7 @@ import {
   LINUX_NETWORK_INVENTORY_COMMAND,
   parseLinuxNetworkDnsState,
   parseLinuxNetworkInventory,
+  parseLinuxNetworkRouteState,
 } from "./linux-network.js";
 import {
   applyProcessQuery,
@@ -1528,6 +1530,47 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} dns-set ${shellQuote(encoded)}`, { timeoutMs: 30_000 });
     }
     return this.getLinuxNetworkDnsState(server, credentials);
+  }
+
+  private validateLinuxRouteDestination(value: string): string {
+    const match = /^(\d{1,3}\.){3}\d{1,3}\/(\d{1,2})$/.exec(value);
+    if (!match) throw new Error("El destino debe ser un CIDR IPv4 válido");
+    const prefix = Number(match[2]);
+    if (!Number.isInteger(prefix) || prefix < 8 || prefix > 32) throw new Error("El prefijo del destino debe estar entre /8 y /32 (no se permite ruta por defecto)");
+    return value;
+  }
+
+  private validateLinuxRouteGateway(value: string): string {
+    if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(value)) throw new Error("El gateway debe ser una IPv4 válida");
+    return value;
+  }
+
+  async getLinuxNetworkRouteState(server: ServerRecord, credentials: ServerCredentials, destination: string): Promise<LinuxNetworkRouteState> {
+    const safeDest = this.validateLinuxRouteDestination(destination);
+    return parseLinuxNetworkRouteState(await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} route-state ${safeDest} 2>/dev/null || true`));
+  }
+
+  async setLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string, gateway: string, device: string | null): Promise<LinuxNetworkRouteState> {
+    const safeDest = this.validateLinuxRouteDestination(destination);
+    const safeGw = this.validateLinuxRouteGateway(gateway);
+    const safeDev = device === null ? "-" : device;
+    if (!/^(?:-|[A-Za-z0-9_.:-]{1,15})$/.test(safeDev)) throw new Error("La interfaz no es válida");
+    await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} route-set ${safeDest} ${safeGw} ${safeDev}`, { timeoutMs: 30_000 });
+    return this.getLinuxNetworkRouteState(server, credentials, safeDest);
+  }
+
+  async removeLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string): Promise<LinuxNetworkRouteState> {
+    const safeDest = this.validateLinuxRouteDestination(destination);
+    await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} route-remove ${safeDest}`, { timeoutMs: 30_000 });
+    return this.getLinuxNetworkRouteState(server, credentials, safeDest);
+  }
+
+  async restoreLinuxNetworkRoute(server: ServerRecord, credentials: ServerCredentials, destination: string, content: string): Promise<LinuxNetworkRouteState> {
+    const safeDest = this.validateLinuxRouteDestination(destination);
+    if (typeof content !== "string" || content.length === 0 || content.length > 500 || /[\r\n\u0000]/.test(content)) throw new Error("La ruta snapshot no es válida");
+    const encoded = Buffer.from(content, "utf8").toString("base64");
+    await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} route-restore ${safeDest} ${shellQuote(encoded)}`, { timeoutMs: 30_000 });
+    return this.getLinuxNetworkRouteState(server, credentials, safeDest);
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {

@@ -188,7 +188,7 @@ function makeConnector() {
     booleans: new Map([["httpd_can_network_connect", false]]),
     apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
-  const linuxNetworkState = { dnsAvailable: true, dnsContent: null };
+  const linuxNetworkState = { dnsAvailable: true, dnsContent: null, routes: new Map() };
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -1178,6 +1178,26 @@ function makeConnector() {
       linuxNetworkState.dnsContent = content;
       return this.getLinuxNetworkDnsState(_server, _credentials);
     },
+    async getLinuxNetworkRouteState(_server, _credentials, destination) {
+      calls.push(["getLinuxNetworkRouteState", destination]);
+      const content = linuxNetworkState.routes.get(destination) ?? null;
+      return { available: true, present: content !== null, content };
+    },
+    async setLinuxNetworkRoute(_server, _credentials, destination, gateway, device) {
+      calls.push(["setLinuxNetworkRoute", destination, gateway, device]);
+      linuxNetworkState.routes.set(destination, `${destination} via ${gateway}${device ? ` dev ${device}` : ""}`);
+      return this.getLinuxNetworkRouteState(_server, _credentials, destination);
+    },
+    async removeLinuxNetworkRoute(_server, _credentials, destination) {
+      calls.push(["removeLinuxNetworkRoute", destination]);
+      linuxNetworkState.routes.delete(destination);
+      return this.getLinuxNetworkRouteState(_server, _credentials, destination);
+    },
+    async restoreLinuxNetworkRoute(_server, _credentials, destination, content) {
+      calls.push(["restoreLinuxNetworkRoute", destination, content]);
+      linuxNetworkState.routes.set(destination, content);
+      return this.getLinuxNetworkRouteState(_server, _credentials, destination);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1323,7 +1343,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 83);
+    assert.equal(catalog.json.operations.length, 84);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1382,6 +1402,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.fs.expand" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.lvm.snapshot.create" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.dns.set" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.network.route.set" && entry.supportsRollback === true));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3741,6 +3762,20 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const dnsCleared = await approveCriticalAndDrain(dnsClearRequest.json.operation.id);
     assert.equal(dnsCleared.status, "succeeded");
     assert.equal(JSON.parse(dnsCleared.result).dnsState, "default");
+
+    const routeRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.route.set", serverId: linuxServer.id, params: { destination: "10.20.0.0/16", enabled: true, gateway: "192.168.243.1", device: "eth0" } } });
+    assert.equal(routeRequest.status, 201);
+    const routeApplied = await approveCriticalAndDrain(routeRequest.json.operation.id);
+    assert.equal(routeApplied.status, "succeeded");
+    assert.equal(JSON.parse(routeApplied.result).routeState, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "setLinuxNetworkRoute" && call[1] === "10.20.0.0/16" && call[2] === "192.168.243.1" && call[3] === "eth0"));
+    const defaultRoute = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.route.set", serverId: linuxServer.id, params: { destination: "0.0.0.0/0", enabled: true, gateway: "192.168.243.1" } } });
+    assert.equal(defaultRoute.status, 400);
+    const routeRemoveRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.network.route.set", serverId: linuxServer.id, params: { destination: "10.20.0.0/16", enabled: false } } });
+    assert.equal(routeRemoveRequest.status, 201);
+    const routeRemoved = await approveCriticalAndDrain(routeRemoveRequest.json.operation.id);
+    assert.equal(routeRemoved.status, "succeeded");
+    assert.equal(JSON.parse(routeRemoved.result).routeState, "absent");
   } finally {
     server.close();
     await once(server, "close");

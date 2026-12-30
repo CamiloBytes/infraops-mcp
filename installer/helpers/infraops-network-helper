@@ -13,6 +13,10 @@ reload_resolved() {
   resolvectl flush-caches >/dev/null 2>&1 || true
 }
 
+valid_cidr() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]{1,2})$ ]] && (( 10#${BASH_REMATCH[2]} >= 8 && 10#${BASH_REMATCH[2]} <= 32 )); }
+valid_gateway() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
+valid_dev() { [[ "$1" == "-" || "$1" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]]; }
+
 case "$action" in
   dns-state)
     if ! dns_available; then echo "0|0|"; exit 0; fi
@@ -50,6 +54,40 @@ case "$action" in
       fail "no se pudo recargar systemd-resolved"
     fi
     [[ -n "$backup" ]] && rm -f "$backup"
+    ;;
+  route-state)
+    dest="${2:-}"
+    valid_cidr "$dest" || fail "CIDR no valido"
+    command -v ip >/dev/null 2>&1 || { echo "0|0|"; exit 0; }
+    line="$(ip -4 route show exact "$dest" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$line" ]]; then echo "1|1|$(printf '%s' "$line" | base64 -w 0)"; else echo "1|0|"; fi
+    ;;
+  route-set)
+    dest="${2:-}"; gw="${3:-}"; dev="${4:--}"
+    valid_cidr "$dest" || fail "CIDR no valido"
+    valid_gateway "$gw" || fail "gateway no valido"
+    valid_dev "$dev" || fail "interfaz no valida"
+    command -v ip >/dev/null 2>&1 || fail "ip no disponible"
+    if [[ "$dev" == "-" ]]; then ip -4 route replace "$dest" via "$gw" >/dev/null 2>&1 || fail "ip route fallo"; else ip -4 route replace "$dest" via "$gw" dev "$dev" >/dev/null 2>&1 || fail "ip route fallo"; fi
+    line="$(ip -4 route show exact "$dest" 2>/dev/null | head -n 1 || true)"
+    [[ -n "$line" ]] || fail "no se pudo verificar la ruta"
+    ;;
+  route-remove)
+    dest="${2:-}"
+    valid_cidr "$dest" || fail "CIDR no valido"
+    command -v ip >/dev/null 2>&1 || fail "ip no disponible"
+    if [[ -n "$(ip -4 route show exact "$dest" 2>/dev/null || true)" ]]; then ip -4 route del "$dest" >/dev/null 2>&1 || fail "ip route del fallo"; fi
+    [[ -z "$(ip -4 route show exact "$dest" 2>/dev/null || true)" ]] || fail "la ruta sigue existiendo"
+    ;;
+  route-restore)
+    dest="${2:-}"; encoded="${3:-}"
+    valid_cidr "$dest" || fail "CIDR no valido"
+    command -v ip >/dev/null 2>&1 || fail "ip no disponible"
+    line="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
+    [[ "$line" =~ ^[0-9./]+[[:space:]]+via[[:space:]]+[0-9.]+([[:space:]]+dev[[:space:]]+[A-Za-z0-9_.:-]+)?$ ]] || fail "ruta snapshot invalida"
+    read -r -a parts <<< "$line"
+    if [[ "${parts[0]}" != "$dest" ]]; then fail "ruta snapshot no coincide"; fi
+    ip -4 route replace "${parts[@]}" >/dev/null 2>&1 || fail "ip route restore fallo"
     ;;
   *)
     fail "accion no valida"
