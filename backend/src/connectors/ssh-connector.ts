@@ -315,6 +315,7 @@ function sshError(error: Error, keyboardInteractiveRequired: boolean): Error {
 
 type SshExecuteOptions = { timeoutMs?: number };
 type SshExecutor = (server: ServerRecord, credentials: ServerCredentials, command: string, options?: SshExecuteOptions) => Promise<string>;
+const SSH_REMOTE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 function runSsh(server: ServerRecord, credentials: ServerCredentials, command: string, options?: SshExecuteOptions): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -325,7 +326,8 @@ function runSsh(server: ServerRecord, credentials: ServerCredentials, command: s
       reject(new Error("La conexión SSH excedió el tiempo límite"));
     }, options?.timeoutMs ?? 15_000);
     client.on("ready", () => {
-      client.exec(command, { pty: false }, (error, stream) => {
+      const remoteCommand = `export PATH=${SSH_REMOTE_PATH}\${PATH:+:$PATH}; ${command}`;
+      client.exec(remoteCommand, { pty: false }, (error, stream) => {
         if (error) {
           clearTimeout(timer); client.end(); reject(error); return;
         }

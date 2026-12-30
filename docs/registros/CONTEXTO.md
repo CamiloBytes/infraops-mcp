@@ -1,5 +1,24 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: PATH remoto con sbin en SSH
+
+### Objetivo
+
+Corregir la detección de servicios web y herramientas de administración en hosts donde el SSH no interactivo no incluye `/usr/sbin` en `PATH` (detectado en Debian 13: `nginx`/`apache2` instalados aparecían como no instalados).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/ssh-connector.ts`: `runSsh` antepone `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` antes de ejecutar cada comando remoto.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 36 aprobadas, 0 fallidas.
+- Pendiente de desplegar en `.130` y revalidar `servers.linux_web_inventory` en Debian (nginx/apache2 deben aparecer instalados).
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: verificación de restauración de backups y proveedor ifupdown
 
 ### Objetivo
