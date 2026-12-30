@@ -25,7 +25,8 @@ Implementar almacenamiento local Linux: inventario de montajes/fstab/LVM, creaci
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - `pnpm test` completo: 188 pruebas totales, 183 aprobadas, 0 fallidas y 5 omitidas.
-- Pendiente: bootstrap de `/usr/local/sbin/infraops-storage-helper` y sudoers, desplegar y validar en vivo inventario de almacenamiento y preflight negativo de LVM/fstab/mkfs/expansión sin tocar discos del servidor.
+- Helper `/usr/local/sbin/infraops-storage-helper` y sudoers instalados; `8132ffc` desplegado en `.130` (catálogo 82 operaciones).
+- Validado en vivo: `servers.linux_storage_inventory` devolvió `supported=true`, 30 montajes, 3 entradas `fstab`, LVM disponible con 1 PV, 1 VG y 1 LV (raíz `/dev/mapper/ubuntu--vg-ubuntu--lv`, ext4); preflight negativos correctos: `linux.lvm.lv.create` y `linux.lvm.snapshot.create` con VG inexistente rechazados (“LVM no está disponible o el VG no existe”), `linux.fs.mkfs` dispositivo inexistente rechazado (“El dispositivo de bloque no existe”), `linux.fs.expand` punto no montado rechazado, `linux.fstab.entry.set` punto de montaje prohibido rechazado. No se ejecutaron operaciones destructivas sobre los discos/LVM reales de `.130`.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: archivos y permisos Linux (bloque 2.5)
 
