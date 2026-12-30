@@ -1,5 +1,30 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-29 — Fase 3 / Subplan 03: preparación automática de motores web por MCP
+
+### Objetivo
+
+Permitir que la IA prepare Apache/HAProxy/Caddy (puerto, sitio por defecto, validación y reinicio) sin que el usuario ejecute comandos manuales, mediante una operación MCP controlada y un helper root-owned.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `prepareLinuxWebService` en `LinuxWebConnector`.
+- `backend/src/connectors/ssh-connector.ts`: ejecuta `sudo -n /usr/local/sbin/infraops-web-engine prepare <motor> <puerto>` con timeout 120 s y verifica servicio activo/config OK.
+- `backend/src/operations/linux/web.ts`: nueva operación `linux.web.service.prepare` (crítica, 2 aprobaciones, sin rollback; nginx solo puerto 80).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 61 a 62 operaciones.
+- `backend/src/services/web-deploy-planner.ts`: añade paso `prepare_engine` para Apache.
+- `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/web-deploy-plan.test.mjs`: flujo HTTP de preparación, rechazo de nginx en puerto distinto y receta actualizada.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 170 pruebas totales, 165 aprobadas, 0 fallidas y 5 omitidas.
+- Pruebas dirigidas: 36 aprobadas, 0 fallidas.
+- Pendiente instalar `/usr/local/sbin/infraops-web-engine`, añadir su línea de `sudoers`, desplegar y validar Apache/HAProxy/Caddy en vivo; la instalación de paquetes se hace con `linux.package.install` desde MCP.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: creación automática de vhosts web (ampliación bloque 3E)
 
 ### Objetivo

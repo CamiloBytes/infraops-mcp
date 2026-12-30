@@ -13,6 +13,11 @@ const siteNameSchema = z.string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/, "Usa un nombre de sitio sin rutas ni caracteres especiales.")
   .refine((value) => !value.includes(".."), "El nombre del sitio no es válido.");
 
+const webPrepareSchema = z.object({
+  service: z.enum(["nginx", "apache2", "haproxy", "caddy"], { message: "El servicio debe ser nginx, apache2, haproxy o caddy." }),
+  port: z.number().int("El puerto debe ser un entero.").min(1, "El puerto debe estar entre 1 y 65535.").max(65535, "El puerto debe estar entre 1 y 65535."),
+}).strict();
+
 const webSiteSchema = z.object({
   webServer: z.enum(["nginx", "apache2"], { message: "El servidor de sitios debe ser nginx o apache2." }),
   siteName: siteNameSchema,
@@ -28,6 +33,56 @@ function webServiceStatus(state: { installed: boolean; active: boolean; configTe
 }
 
 export const linuxWebOperations = [
+  defineOperation({
+    id: "linux.web.service.prepare",
+    version: 1,
+    title: "Preparar servicio web Linux en un puerto",
+    description: "Configura automáticamente Apache, HAProxy o Caddy en el puerto indicado (nginx solo admite 80 en esta operación), valida la configuración y reinicia el servicio mediante el helper root controlado. Requiere aprobación crítica.",
+    os: "linux",
+    connector: "ssh",
+    permission: "actions:request",
+    approvalPermission: "actions:approve",
+    risk: "change_critical",
+    requiresApproval: true,
+    supportsDryRun: true,
+    timeoutMs: 180_000,
+    maxAttempts: 1,
+    supportsRollback: false,
+    schema: webPrepareSchema,
+    summarize: (params: { service: string; port: number }) => `Preparar ${params.service} escuchando en el puerto ${params.port}`,
+    connectorCapability: "linux.web",
+    examples: [{ service: "apache2", port: 8080 }],
+    warnings: [
+      "Configura el puerto del servicio web y reinicia el proceso; puede interrumpir conexiones activas.",
+      "Apache deshabilita el sitio 000-default para evitar conflictos de puerto.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxWebServiceState(server, credentials, params.service as "nginx" | "apache2" | "haproxy" | "caddy");
+      return {
+        value: !state.installed ? "not_installed" : state.active && state.configTestOk === true ? "ready" : "not_ready",
+        target: `web_service_config:${state.service}:${params.port}`,
+        snapshot: { installed: state.installed, active: state.active, configTestOk: state.configTestOk, configTestMessage: state.configTestMessage, version: state.version },
+      };
+    },
+    requestedValue: () => "ready",
+    validateState(state, { params }) {
+      const service = String(params.service);
+      if (state.value === "not_installed") failPrecondition(`El servicio web ${service} no está instalado; instala primero el paquete con linux.package.install`);
+      if (service === "nginx" && Number(params.port) !== 80) {
+        failPrecondition("nginx se prepara en el puerto 80; para otros puertos usa linux.web.site.create con un vhost específico");
+      }
+    },
+    async apply({ connector, server, credentials, params }) {
+      await connector.prepareLinuxWebService(server, credentials, params.service as "nginx" | "apache2" | "haproxy" | "caddy", Number(params.port));
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { configTestOk?: boolean | null; version?: string | null } | undefined;
+      return {
+        ...(snapshot?.configTestOk !== undefined ? { configTestOk: snapshot.configTestOk } : {}),
+        ...(snapshot?.version ? { version: snapshot.version } : {}),
+      };
+    },
+  }),
   defineOperation({
     id: "linux.web.service.reload",
     version: 1,

@@ -1339,6 +1339,7 @@ export interface LinuxWebConnector {
   setLinuxWebSiteEnabled(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string, enabled: boolean): Promise<LinuxWebSiteState>;
   createLinuxWebSite(server: ServerRecord, credentials: ServerCredentials, input: LinuxWebSiteCreateInput): Promise<LinuxWebSiteState>;
   removeLinuxWebSite(server: ServerRecord, credentials: ServerCredentials, webServer: LinuxWebSiteServer, siteName: string): Promise<LinuxWebSiteState>;
+  prepareLinuxWebService(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName, port: number): Promise<LinuxWebServiceState>;
 }
 
 export interface ServerAdminConnector {

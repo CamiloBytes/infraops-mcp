@@ -1062,6 +1062,19 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
   }
 
+  async prepareLinuxWebService(server: ServerRecord, credentials: ServerCredentials, service: LinuxWebServiceName, port: number): Promise<LinuxWebServiceState> {
+    const safeService = this.validateLinuxWebService(service);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("El puerto del servicio web no es válido");
+    const current = await this.getLinuxWebServiceState(server, credentials, safeService);
+    if (!current.installed) throw new Error(`El servicio web ${safeService} no está instalado; instala primero el paquete con linux.package.install`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-web-engine prepare ${safeService} ${port}`, { timeoutMs: 120_000 });
+    const ready = await this.getLinuxWebServiceState(server, credentials, safeService);
+    if (!ready.active || ready.configTestOk !== true) {
+      throw new Error(`El servicio web ${safeService} no quedó activo o su configuración no es válida: ${ready.configTestMessage ?? "sin detalle"}`);
+    }
+    return ready;
+  }
+
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {
     const services: LinuxWebServiceState[] = [];
     for (const service of ["nginx", "apache2", "httpd", "haproxy", "caddy"] as const) {

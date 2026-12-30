@@ -108,6 +108,10 @@ test("web deploy plan: apache2 explícito usa plantilla .conf y VirtualHost", ()
   const result = plan({ params: { webServer: "apache2", port: 8080, siteName: "mi-sitio" } });
   assert.equal(result.engine, "apache2");
   assert.equal(result.steps.find((step) => step.id === "install_engine").params.packageName, "apache2");
+  const prepare = result.steps.find((step) => step.id === "prepare_engine");
+  assert.equal(prepare.operationId, "linux.web.service.prepare");
+  assert.deepEqual(prepare.params, { service: "apache2", port: 8080 });
+  assert.equal(prepare.requiredApprovals, 2);
   const create = result.steps.find((step) => step.id === "create_site");
   assert.equal(create.operationId, "linux.web.site.create");
   assert.equal(create.filePath, "/etc/apache2/sites-available/mi-sitio.conf");

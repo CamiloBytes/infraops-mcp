@@ -939,6 +939,13 @@ function makeConnector() {
       linuxWebSites.delete(`${webServer}:${siteName}`);
       return this.getLinuxWebSiteState(_server, _credentials, webServer, siteName);
     },
+    async prepareLinuxWebService(_server, _credentials, service, port) {
+      calls.push(["prepareLinuxWebService", service, port]);
+      linuxWebInstalled = true;
+      linuxWebActive = true;
+      linuxWebConfigTestOk = true;
+      return this.getLinuxWebServiceState(_server, _credentials, service);
+    },
   };
 }
 
@@ -1025,7 +1032,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 61);
+    assert.equal(catalog.json.operations.length, 62);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1064,6 +1071,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.set_enabled" && entry.connector === "ssh"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.create" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.site.delete" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.web.service.prepare" && entry.risk === "change_critical"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -2986,6 +2994,22 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.equal(failedWebReload.status, "failed");
     assert.equal(JSON.parse(failedWebReload.result).rollback, "succeeded");
     assert.ok(connector.calls.some((call) => call[0] === "applyLinuxWebServiceAction" && call[1] === "nginx" && call[2] === "restart"));
+
+    const prepareWebRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.service.prepare", serverId: linuxServer.id, params: { service: "apache2", port: 8080 } },
+    });
+    assert.equal(prepareWebRequest.status, 201);
+    assert.equal(JSON.parse(prepareWebRequest.json.operation.planJson).requiredApprovals, 2);
+    const preparedWeb = await approveCriticalAndDrain(prepareWebRequest.json.operation.id);
+    assert.equal(preparedWeb.status, "succeeded");
+    assert.ok(connector.calls.some((call) => call[0] === "prepareLinuxWebService" && call[1] === "apache2" && call[2] === 8080));
+    const invalidNginxPrepare = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.web.service.prepare", serverId: linuxServer.id, params: { service: "nginx", port: 8081 } },
+    });
+    assert.equal(invalidNginxPrepare.status, 400);
+    assert.match(invalidNginxPrepare.json.error, /puerto 80/);
 
     const siteDisableRequest = await request("/api/operations", {
       method: "POST", cookie: admin1Cookie,

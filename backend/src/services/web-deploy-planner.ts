@@ -184,6 +184,19 @@ export function buildWebDeployPlan(input: BuildWebDeployPlanInput): WebDeployPla
     });
   }
 
+  if (engine === "apache2") {
+    addStep({
+      id: "prepare_engine",
+      title: `Preparar Apache en el puerto ${params.port}`,
+      status: "needed",
+      tool: "operations.request",
+      operationId: "linux.web.service.prepare",
+      params: { service: "apache2", port: params.port },
+      requiredApprovals: 2,
+      reason: `Configura Apache para escuchar en ${params.port}, deshabilita el sitio por defecto y reinicia el servicio de forma controlada.`,
+    });
+  }
+
   addStep({
     id: "publish_content",
     title: "Publicar contenido en la carpeta del sitio",
