@@ -44,6 +44,7 @@ import type {
   LinuxJournaldRetentionState,
   LinuxLogInventory,
   LinuxLogsConnector,
+  LinuxTlsInventory,
   LinuxKernelConnector,
   LinuxKernelModuleState,
   LinuxFsState,
@@ -148,6 +149,10 @@ import {
   parseLinuxMkfsState,
   parseLinuxStorageInventory,
 } from "./linux-storage.js";
+import {
+  LINUX_TLS_LISTENERS_COMMAND,
+  parseLinuxTlsListeners,
+} from "./linux-tls.js";
 import {
   LINUX_APPS_HELPER,
   LINUX_APPS_INVENTORY_COMMAND,
@@ -741,6 +746,12 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory> {
     return parseLinuxAppsInventory(await this.execute(server, credentials, LINUX_APPS_INVENTORY_COMMAND));
+  }
+
+  async getLinuxTlsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxTlsInventory> {
+    const certificates = await this.listCertificates(server, credentials);
+    const raw = await this.execute(server, credentials, LINUX_TLS_LISTENERS_COMMAND);
+    return { supported: true, certificates, listeners: parseLinuxTlsListeners(raw) };
   }
 
   async reloadLinuxAppService(server: ServerRecord, credentials: ServerCredentials, service: LinuxAppServiceName, action: "reload" | "restart"): Promise<LinuxAppServiceState> {

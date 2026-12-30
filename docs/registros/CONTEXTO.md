@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: inventario TLS Linux
+
+### Objetivo
+
+Ampliar la cobertura web con inventario TLS de certificados y listeners activos en 443/8443/9443.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: tipos `LinuxTlsListener`/`LinuxTlsInventory`; `getLinuxTlsInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-tls.ts` (nuevo): comando y parser de listeners TLS.
+- `backend/src/connectors/ssh-connector.ts`: combina `listCertificates` con listeners TLS.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false`.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_tls_inventory`.
+- `backend/test/linux-tls.test.mjs` (nuevo), `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 9 aprobadas, 0 fallidas.
+- Pendiente: desplegar y validar `servers.linux_tls_inventory` en `.130`; gestión de vhosts TLS (carga/renovación de certificados/claves) pendiente.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: multi-distro y CI
 
 ### Objetivo

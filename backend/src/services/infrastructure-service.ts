@@ -23,6 +23,7 @@ import {
   type LinuxLogInventory,
   type LinuxNetworkInventory,
   type LinuxStorageInventory,
+  type LinuxTlsInventory,
   type LinuxSystemInventory,
   type LinuxWebInventory,
   type ListeningPort,
@@ -724,6 +725,10 @@ export class InfrastructureService {
 
   async linuxAppsInventory(user: User, serverId: string): Promise<LinuxAppsInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.apps_inventory", {}, (connector, server, credentials) => connector.getLinuxAppsInventory(server, credentials));
+  }
+
+  async linuxTlsInventory(user: User, serverId: string): Promise<LinuxTlsInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.tls_inventory", {}, (connector, server, credentials) => connector.getLinuxTlsInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

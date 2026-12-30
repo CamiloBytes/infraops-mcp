@@ -859,6 +859,7 @@ export interface ServerInventoryConnector {
   getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory>;
   getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory>;
   getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory>;
+  getLinuxTlsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxTlsInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1349,6 +1350,18 @@ export interface LinuxAppsInventory {
 export interface LinuxAppsConnector {
   getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory>;
   reloadLinuxAppService(server: ServerRecord, credentials: ServerCredentials, service: LinuxAppServiceName, action: "reload" | "restart"): Promise<LinuxAppServiceState>;
+}
+
+export interface LinuxTlsListener {
+  address: string | null;
+  port: number;
+  process: string | null;
+}
+
+export interface LinuxTlsInventory {
+  supported: boolean;
+  certificates: CertificateInfo[];
+  listeners: LinuxTlsListener[];
 }
 
 export interface LinuxSystemInventory {

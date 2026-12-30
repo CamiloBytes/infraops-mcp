@@ -68,6 +68,7 @@ import type {
   LinuxHardeningInventory,
   LinuxLogInventory,
   LinuxNetworkInventory,
+  LinuxTlsInventory,
   LinuxSshConfigInventory,
   LinuxStorageInventory,
   LinuxSystemInventory,
@@ -1202,6 +1203,10 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async getLinuxSharesInventory(): Promise<LinuxSharesInventory> {
     return { supported: false, samba: { available: false, active: false, shares: [] }, nfs: { available: false, exports: [] } };
+  }
+
+  async getLinuxTlsInventory(): Promise<LinuxTlsInventory> {
+    return { supported: false, certificates: [], listeners: [] };
   }
 
   async getLinuxAppsInventory(): Promise<LinuxAppsInventory> {
