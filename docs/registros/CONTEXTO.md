@@ -25,7 +25,9 @@ Añadir inventario de `journald`/`rsyslog`/archivos de log y retención configur
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 45 aprobadas, 0 fallidas.
-- Pendiente: instalar helper de logs y sudoers, desplegar (incluye `f140ce5` y `71ffff6`) y validar en vivo inventario y retención.
+- Helper `/usr/local/sbin/infraops-log-helper` y sudoers instalados; `006f199` desplegado con fixes de cron `f140ce5`/`71ffff6` (catálogo 90 operaciones).
+- Validado en vivo: `servers.linux_log_inventory` → journald/rsyslog activos, uso 56M, 8 archivos permitidos (6 existentes); preflight de cron con `root` ahora rechazado correctamente.
+- Retención journald: dos intentos fallidos seguros (`0a53fce5-...`, `b195a54e-...`) por bugs del helper (`valid_content` y newline final), corregidos en `ec55bbe` y `fc8618b`; intento final `linux.logs.journald.retention.set` `200M` (`b264366d-82a9-49e2-...` id completo `b264366d-82a9-44e1-9b8b-5bfc61d88dd6`, 1/1 aprobación) → `succeeded`, `verified=true`; inventario confirma `systemMaxUse="200M"`; retiro `maxUse:null` (`aca26f4b-b44f-41e0-9e50-85aa90e6ddf7`, 1/1) → `succeeded`, `verified=true`, `journaldRetentionState=default`; inventario final `systemMaxUse=null`, 0 operaciones activas.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: cron jobs Linux
 
