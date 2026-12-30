@@ -17,6 +17,7 @@ import {
   type LinuxSecurityInventory,
   type LinuxSharesInventory,
   type LinuxSshConfigInventory,
+  type LinuxAppsInventory,
   type LinuxBackupInventory,
   type LinuxHardeningInventory,
   type LinuxLogInventory,
@@ -719,6 +720,10 @@ export class InfrastructureService {
 
   async linuxHardeningInventory(user: User, serverId: string): Promise<LinuxHardeningInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.hardening_inventory", {}, (connector, server, credentials) => connector.getLinuxHardeningInventory(server, credentials));
+  }
+
+  async linuxAppsInventory(user: User, serverId: string): Promise<LinuxAppsInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.apps_inventory", {}, (connector, server, credentials) => connector.getLinuxAppsInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

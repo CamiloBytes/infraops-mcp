@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: servicios web de aplicación Linux
+
+### Objetivo
+
+Ampliar la cobertura web con inventario y recarga controlada de `php-fpm`, `postgresql`, `mysql`/`mariadb` y `redis-server`.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.apps`, tipos `LinuxAppServiceName`, `LinuxAppServiceState`, `LinuxAppsInventory`, `LinuxAppsConnector`; `getLinuxAppsInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-apps.ts` (nuevo): comando y parsers de inventario.
+- `backend/src/connectors/ssh-connector.ts`: inventario y recarga mediante `/usr/local/sbin/infraops-app-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false`.
+- `installer/helpers/infraops-app-helper` (nuevo): `reload|restart` con validación de unidad activa y `php-fpm -t`.
+- `backend/src/operations/linux/apps.ts` (nuevo): `linux.app_service.reload` (reversible, 1 aprobación, rollback `restart`).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 92 a 93 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_app_services_inventory`.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 45 aprobadas, 0 fallidas.
+- Pendiente: instalar helper/sudoers, desplegar y validar inventario y preflight negativo/positivo en `.130`.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: hardening y matriz de paridad
 
 ### Objetivo

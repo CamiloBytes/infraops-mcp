@@ -63,6 +63,7 @@ import type {
   LinuxQuotaInventory,
   LinuxSecurityInventory,
   LinuxSharesInventory,
+  LinuxAppsInventory,
   LinuxBackupInventory,
   LinuxHardeningInventory,
   LinuxLogInventory,
@@ -1201,6 +1202,10 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async getLinuxSharesInventory(): Promise<LinuxSharesInventory> {
     return { supported: false, samba: { available: false, active: false, shares: [] }, nfs: { available: false, exports: [] } };
+  }
+
+  async getLinuxAppsInventory(): Promise<LinuxAppsInventory> {
+    return { supported: false, services: ["php-fpm", "postgresql", "mysql", "mariadb", "redis-server"].map((service) => ({ service: service as "php-fpm", installed: false, unit: null, active: false, version: null })) };
   }
 
   async getLinuxHardeningInventory(): Promise<LinuxHardeningInventory> {

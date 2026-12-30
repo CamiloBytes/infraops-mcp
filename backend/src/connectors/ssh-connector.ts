@@ -31,6 +31,10 @@ import type {
   LinuxFileAclState,
   LinuxFilesConnector,
   LinuxFstabState,
+  LinuxAppServiceName,
+  LinuxAppServiceState,
+  LinuxAppsConnector,
+  LinuxAppsInventory,
   LinuxBackupConnector,
   LinuxBackupInventory,
   LinuxBackupState,
@@ -144,6 +148,12 @@ import {
   parseLinuxMkfsState,
   parseLinuxStorageInventory,
 } from "./linux-storage.js";
+import {
+  LINUX_APPS_HELPER,
+  LINUX_APPS_INVENTORY_COMMAND,
+  parseLinuxAppServiceState,
+  parseLinuxAppsInventory,
+} from "./linux-apps.js";
 import {
   LINUX_HARDENING_INVENTORY_COMMAND,
   parseLinuxHardeningInventory,
@@ -483,8 +493,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector, LinuxBackupConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector, LinuxBackupConnector, LinuxAppsConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup", "linux.apps"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -727,6 +737,20 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory> {
     return parseLinuxHardeningInventory(await this.execute(server, credentials, LINUX_HARDENING_INVENTORY_COMMAND));
+  }
+
+  async getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory> {
+    return parseLinuxAppsInventory(await this.execute(server, credentials, LINUX_APPS_INVENTORY_COMMAND));
+  }
+
+  async reloadLinuxAppService(server: ServerRecord, credentials: ServerCredentials, service: LinuxAppServiceName, action: "reload" | "restart"): Promise<LinuxAppServiceState> {
+    const inventory = await this.getLinuxAppsInventory(server, credentials);
+    const state = inventory.services.find((item) => item.service === service);
+    if (!state?.installed || !state.unit) throw new Error("El servicio de aplicación no está instalado");
+    if (!/^[A-Za-z0-9_.@:-]{1,120}\.(service)$/.test(state.unit)) throw new Error("Unidad systemd no válida");
+    await this.execute(server, credentials, `sudo -n ${LINUX_APPS_HELPER} ${action} ${state.unit}`, { timeoutMs: 60_000 });
+    const fresh = await this.execute(server, credentials, LINUX_APPS_INVENTORY_COMMAND);
+    return parseLinuxAppServiceState(fresh, service);
   }
 
   async getLinuxBackupState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState> {

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+unit="${2:-}"
+fail() { echo "$1" >&2; exit 1; }
+[[ "$action" == "reload" || "$action" == "restart" ]] || fail "accion no valida"
+[[ "$unit" =~ ^(php[0-9.]+-fpm|postgresql|mysql|mariadb|redis-server)\.service$ ]] || fail "unidad no permitida"
+/usr/bin/systemctl cat "$unit" >/dev/null 2>&1 || fail "la unidad no existe"
+if ! /usr/bin/systemctl is-active --quiet "$unit"; then fail "la unidad no esta activa"; fi
+if [[ "$unit" == php*-fpm.service ]]; then
+  php_bin="/usr/sbin/${unit%.service}"
+  if [[ -x "$php_bin" ]]; then "$php_bin" -t >/dev/null 2>&1 || fail "configuracion php-fpm invalida"; fi
+fi
+if [[ "$action" == "reload" ]] && /usr/bin/systemctl reload "$unit" >/dev/null 2>&1; then
+  :
+else
+  /usr/bin/systemctl restart "$unit" >/dev/null 2>&1 || fail "no se pudo recargar/reiniciar $unit"
+fi
+/usr/bin/systemctl is-active --quiet "$unit" || fail "la unidad no quedo activa"

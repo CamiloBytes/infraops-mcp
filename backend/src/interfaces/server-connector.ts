@@ -343,6 +343,7 @@ export const connectorCapabilityIds = [
   "linux.cron",
   "linux.logs",
   "linux.backup",
+  "linux.apps",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -857,6 +858,7 @@ export interface ServerInventoryConnector {
   getLinuxLogInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxLogInventory>;
   getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory>;
   getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory>;
+  getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1327,6 +1329,26 @@ export interface LinuxHardeningInventory {
   loginDefs: { umask: string | null; passMaxDays: string | null; passMinDays: string | null; passWarnAge: string | null; encryptMethod: string | null };
   fileModes: Array<{ path: string; mode: string; owner: string; group: string }>;
   securityServices: { fail2ban: boolean; auditd: boolean; apparmor: boolean; selinux: boolean; ufw: boolean };
+}
+
+export type LinuxAppServiceName = "php-fpm" | "postgresql" | "mysql" | "mariadb" | "redis-server";
+
+export interface LinuxAppServiceState {
+  service: LinuxAppServiceName;
+  installed: boolean;
+  unit: string | null;
+  active: boolean;
+  version: string | null;
+}
+
+export interface LinuxAppsInventory {
+  supported: boolean;
+  services: LinuxAppServiceState[];
+}
+
+export interface LinuxAppsConnector {
+  getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory>;
+  reloadLinuxAppService(server: ServerRecord, credentials: ServerCredentials, service: LinuxAppServiceName, action: "reload" | "restart"): Promise<LinuxAppServiceState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1807,6 +1829,7 @@ export interface ConnectorCapabilityMap {
   "linux.cron": LinuxCronConnector;
   "linux.logs": LinuxLogsConnector;
   "linux.backup": LinuxBackupConnector;
+  "linux.apps": LinuxAppsConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

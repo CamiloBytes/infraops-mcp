@@ -594,6 +594,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxHardeningInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_app_services_inventory",
+    description: "Inventario de servicios de aplicación Linux: php-fpm, postgresql, mysql/mariadb y redis-server con instalación, unidad systemd, estado activo y versión. En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de servicios de aplicación Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxAppsInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.web_deploy_plan",
     description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
     permission: "servers:inventory:read",

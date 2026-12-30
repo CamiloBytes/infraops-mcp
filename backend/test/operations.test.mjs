@@ -194,6 +194,7 @@ function makeConnector() {
   const cronJobs = new Map();
   let journaldRetention = null;
   const backups = new Map();
+  let appServiceActive = true;
   const linuxStorageState = {
     lv: new Map(), snapshots: new Map(), fstab: new Map(),
     mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
@@ -276,7 +277,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup", "linux.apps",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1203,6 +1204,22 @@ function makeConnector() {
       linuxNetworkState.routes.set(destination, content);
       return this.getLinuxNetworkRouteState(_server, _credentials, destination);
     },
+    async getLinuxAppsInventory() {
+      calls.push(["getLinuxAppsInventory"]);
+      return { supported: true, services: [
+        { service: "php-fpm", installed: false, unit: null, active: false, version: null },
+        { service: "postgresql", installed: true, unit: "postgresql.service", active: appServiceActive, version: "psql 16" },
+        { service: "mysql", installed: false, unit: null, active: false, version: null },
+        { service: "mariadb", installed: false, unit: null, active: false, version: null },
+        { service: "redis-server", installed: false, unit: null, active: false, version: null },
+      ] };
+    },
+    async reloadLinuxAppService(_server, _credentials, service, action) {
+      calls.push(["reloadLinuxAppService", service, action]);
+      appServiceActive = true;
+      const inv = await this.getLinuxAppsInventory();
+      return inv.services.find((item) => item.service === service);
+    },
     async getLinuxBackupInventory() {
       calls.push(["getLinuxBackupInventory"]);
       return { supported: true, available: true, directory: "/var/backups/infraops", backups: [...backups.entries()].map(([name, value]) => ({ name, path: `/var/backups/infraops/${name}.tar.gz`, sizeBytes: value.size, modifiedAt: "2026-12-30 00:00:00", sha256: "a".repeat(64), valid: true })) };
@@ -1432,7 +1449,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 92);
+    assert.equal(catalog.json.operations.length, 93);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1500,6 +1517,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.logs.journald.retention.set" && entry.risk === "change_reversible"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.backup.create" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.backup.remove" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.app_service.reload" && entry.supportsRollback === true));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3948,6 +3966,16 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const backupRemoved = await approveSingleAndDrain(backupRemove.json.operation.id);
     assert.equal(backupRemoved.status, "succeeded");
     assert.equal(JSON.parse(backupRemoved.result).backupState, "absent");
+
+    const appReload = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.app_service.reload", serverId: linuxServer.id, params: { service: "postgresql" } } });
+    assert.equal(appReload.status, 201);
+    const appReloaded = await approveSingleAndDrain(appReload.json.operation.id);
+    assert.equal(appReloaded.status, "succeeded");
+    assert.equal(JSON.parse(appReloaded.result).appServiceActive, true);
+    assert.ok(connector.calls.some((call) => call[0] === "reloadLinuxAppService" && call[1] === "postgresql" && call[2] === "reload"));
+    const missingApp = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.app_service.reload", serverId: linuxServer.id, params: { service: "php-fpm" } } });
+    assert.equal(missingApp.status, 400);
+    assert.match(missingApp.json.error, /no está instalado/);
   } finally {
     server.close();
     await once(server, "close");
