@@ -25,7 +25,10 @@ Iniciar el bloque de red Linux con inventario de interfaces/rutas/DNS/proveedore
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas tras añadir `linux.network.route.set`: 33 aprobadas, 0 fallidas; `pnpm lint` correcto.
-- Pendiente de bootstrap/despliegue/validación en vivo; pendientes de completar en Red Linux: netplan/NetworkManager/ifcfg, bonding/VLAN/bridge con salvaguarda anti-corte.
+- Helper `/usr/local/sbin/infraops-network-helper` y sudoers instalados; `fefde04` desplegado en `.130` (catálogo 84 operaciones).
+- Validado en vivo: `servers.linux_network_inventory` → `supported=true`, interfaces `lo` (loopback) y `ens33` (ethernet, UP), 2 direcciones IPv4, 3 rutas, DNS `127.0.0.53`, proveedores netplan/networkd activos y NetworkManager ausente; preflight DNS `default → configured`; `linux.network.route.set` rechazó `0.0.0.0/0` por política.
+- `linux.network.route.set` agregar `10.20.0.0/16` vía `192.168.243.2` por `ens33` (`527e7575-81f4-461b-9264-517fd332882f`, 2/2 aprobaciones) → `succeeded`, `verified=true`, inventario confirmó `10.20.0.0/16 via 192.168.243.2 dev ens33`; retiro (`9145ff7a-04c7-4060-aca2-57b6735d3df2`, 2/2 aprobaciones) → `succeeded`, `verified=true`; inventario final sin la ruta y 0 operaciones activas. DNS no se modificó (solo preflight).
+- Pendiente de completar en Red Linux: netplan/NetworkManager/ifcfg y bonding/VLAN/bridge con salvaguarda anti-corte.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: almacenamiento local Linux
 
