@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+BOOLEANS=(
+  httpd_can_network_connect
+  httpd_can_network_relay
+  httpd_read_user_content
+  httpd_enable_homedirs
+  httpd_use_nfs
+  httpd_use_cifs
+  ssh_sysadm_login
+  ftpd_full_access
+  samba_export_all_ro
+  samba_export_all_rw
+  nfs_export_all_ro
+  nfs_export_all_rw
+  use_nfs_home_dirs
+  use_samba_home_dirs
+)
+PROFILES_FILE=/sys/kernel/security/apparmor/profiles
+
+is_allowed_boolean() {
+  local candidate="$1" item
+  for item in "${BOOLEANS[@]}"; do
+    [[ "$item" == "$candidate" ]] && return 0
+  done
+  return 1
+}
+
+selinux_mode() {
+  if ! command -v getenforce >/dev/null 2>&1; then return 0; fi
+  local raw
+  raw="$(getenforce 2>/dev/null | head -n 1 | tr '[:upper:]' '[:lower:]' || true)"
+  case "$raw" in
+    enforcing|permissive|disabled) printf '%s' "$raw" ;;
+  esac
+}
+
+selinux_available() {
+  [[ -n "$(selinux_mode)" ]]
+}
+
+apparmor_available() {
+  [[ -r "$PROFILES_FILE" ]] || command -v aa-status >/dev/null 2>&1 || [[ -r /sys/module/apparmor/parameters/enabled ]]
+}
+
+apparmor_enabled() {
+  if [[ -r /sys/module/apparmor/parameters/enabled ]] && [[ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || true)" == "Y" ]]; then
+    return 0
+  fi
+  if command -v aa-status >/dev/null 2>&1 && aa-status --enabled >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+apparmor_manageable() {
+  command -v aa-enforce >/dev/null 2>&1 && command -v aa-complain >/dev/null 2>&1
+}
+
+profile_state_line() {
+  local target="$1" line name mode
+  [[ -r "$PROFILES_FILE" ]] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      *" ("*")")
+        name="${line% (*}"
+        mode="${line##* (}"
+        mode="${mode%)}"
+        if [[ "$name" == "$target" ]]; then
+          printf '%s|%s\n' "$name" "$mode"
+          return 0
+        fi
+        ;;
+    esac
+  done < "$PROFILES_FILE"
+}
+
+case "$action" in
+  inventory)
+    if selinux_available; then
+      echo "SELINUX_AVAILABLE=1"
+      echo "SELINUX_MODE=$(selinux_mode)"
+      policy=""
+      if command -v sestatus >/dev/null 2>&1; then
+        policy="$(sestatus 2>/dev/null | awk -F': *' '/Loaded policy name/{print $2; exit}' | tr -cd 'A-Za-z0-9_.-' || true)"
+      fi
+      [[ -n "$policy" ]] && echo "SELINUX_POLICY=$policy"
+      for name in "${BOOLEANS[@]}"; do
+        if command -v getsebool >/dev/null 2>&1; then
+          out="$(getsebool "$name" 2>/dev/null || true)"
+          value="${out##* }"
+          if [[ "$value" == "on" || "$value" == "off" ]]; then
+            echo "SELINUX_BOOLEAN=${name}=${value}"
+          fi
+        fi
+      done
+    else
+      echo "SELINUX_AVAILABLE=0"
+    fi
+    if apparmor_available; then
+      echo "APPARMOR_AVAILABLE=1"
+      if apparmor_enabled; then echo "APPARMOR_ENABLED=1"; else echo "APPARMOR_ENABLED=0"; fi
+      if apparmor_manageable; then echo "APPARMOR_MANAGEABLE=1"; else echo "APPARMOR_MANAGEABLE=0"; fi
+      if [[ -r "$PROFILES_FILE" ]]; then
+        while IFS= read -r line; do
+          case "$line" in
+            *" ("*")")
+              name="${line% (*}"
+              mode="${line##* (}"
+              mode="${mode%)}"
+              if [[ "$mode" == "enforce" || "$mode" == "complain" ]]; then
+                echo "APPARMOR_PROFILE=${name}=${mode}"
+              fi
+              ;;
+          esac
+        done < "$PROFILES_FILE"
+      fi
+    else
+      echo "APPARMOR_AVAILABLE=0"
+      echo "APPARMOR_ENABLED=0"
+      echo "APPARMOR_MANAGEABLE=0"
+    fi
+    ;;
+
+  selinux-mode-state)
+    if selinux_available; then echo "1|$(selinux_mode)"; else echo "0|"; fi
+    ;;
+
+  selinux-mode-set)
+    target="${2:-}"
+    [[ "$target" == "enforcing" || "$target" == "permissive" ]] || fail "modo SELinux no valido"
+    mode="$(selinux_mode)"
+    [[ "$mode" == "enforcing" || "$mode" == "permissive" ]] || fail "SELinux no esta habilitado"
+    command -v setenforce >/dev/null 2>&1 || fail "setenforce no disponible"
+    if [[ "$target" == "enforcing" ]]; then
+      setenforce 1
+    else
+      setenforce 0
+    fi
+    [[ "$(selinux_mode)" == "$target" ]] || fail "no se pudo verificar el modo SELinux"
+    echo "1|$(selinux_mode)"
+    ;;
+
+  selinux-boolean-state)
+    name="${2:-}"
+    is_allowed_boolean "$name" || fail "booleano SELinux no permitido"
+    if ! selinux_available || ! command -v getsebool >/dev/null 2>&1; then
+      echo "0|0|"
+      exit 0
+    fi
+    out="$(getsebool "$name" 2>/dev/null || true)"
+    value="${out##* }"
+    if [[ "$value" == "on" || "$value" == "off" ]]; then
+      echo "1|1|${value}"
+    else
+      echo "1|0|"
+    fi
+    ;;
+
+  selinux-boolean-set)
+    name="${2:-}"
+    value="${3:-}"
+    is_allowed_boolean "$name" || fail "booleano SELinux no permitido"
+    [[ "$value" == "on" || "$value" == "off" ]] || fail "valor de booleano no valido"
+    mode="$(selinux_mode)"
+    [[ "$mode" == "enforcing" || "$mode" == "permissive" ]] || fail "SELinux no esta habilitado"
+    command -v getsebool >/dev/null 2>&1 || fail "getsebool no disponible"
+    command -v setsebool >/dev/null 2>&1 || fail "setsebool no disponible"
+    current="$(getsebool "$name" 2>/dev/null || true)"
+    current_value="${current##* }"
+    [[ "$current_value" == "on" || "$current_value" == "off" ]] || fail "el booleano SELinux no existe"
+    setsebool -P "$name" "$value"
+    after="$(getsebool "$name" 2>/dev/null || true)"
+    [[ "${after##* }" == "$value" ]] || fail "no se pudo verificar el booleano SELinux"
+    echo "1|1|${value}"
+    ;;
+
+  apparmor-profile-state)
+    profile="${2:-}"
+    [[ "$profile" =~ ^[A-Za-z0-9_./:@+-]{1,200}$ ]] || fail "perfil AppArmor no valido"
+    if ! apparmor_available; then echo "0|0||0"; exit 0; fi
+    manageable=0
+    if apparmor_manageable; then manageable=1; fi
+    line="$(profile_state_line "$profile" || true)"
+    if [[ -n "$line" ]]; then
+      mode="${line##*|}"
+      echo "1|1|${mode}|${manageable}"
+    else
+      echo "1|0||${manageable}"
+    fi
+    ;;
+
+  apparmor-profile-set)
+    profile="${2:-}"
+    target="${3:-}"
+    [[ "$profile" =~ ^[A-Za-z0-9_./:@+-]{1,200}$ ]] || fail "perfil AppArmor no valido"
+    [[ "$target" == "enforce" || "$target" == "complain" ]] || fail "modo AppArmor no valido"
+    apparmor_available || fail "AppArmor no esta disponible"
+    line="$(profile_state_line "$profile" || true)"
+    [[ -n "$line" ]] || fail "el perfil AppArmor no existe"
+    if [[ "$target" == "enforce" ]]; then
+      command -v aa-enforce >/dev/null 2>&1 || fail "aa-enforce no esta disponible"
+      aa-enforce "$profile" >/dev/null 2>&1 || fail "aa-enforce fallo"
+    else
+      command -v aa-complain >/dev/null 2>&1 || fail "aa-complain no esta disponible"
+      aa-complain "$profile" >/dev/null 2>&1 || fail "aa-complain fallo"
+    fi
+    line="$(profile_state_line "$profile" || true)"
+    [[ "${line##*|}" == "$target" ]] || fail "no se pudo verificar el modo del perfil AppArmor"
+    echo "1|1|${target}"
+    ;;
+
+  *)
+    fail "accion no valida"
+    ;;
+esac
