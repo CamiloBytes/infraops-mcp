@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+DIR=/var/backups/infraops
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]]; }
+backup_available() { command -v tar >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1; }
+backup_file() { echo "${DIR}/${1}.tar.gz"; }
+backup_state_emit() {
+  local name="$1" file size sha
+  file="$(backup_file "$name")"
+  if [[ -f "$file" ]]; then
+    size="$(stat -c '%s' "$file" 2>/dev/null || echo 0)"
+    sha="$(sha256sum "$file" 2>/dev/null | awk '{print $1}')"
+    echo "1|1|${size}|${sha}"
+  else
+    echo "1|0||"
+  fi
+}
+
+case "$action" in
+  inventory)
+    if ! backup_available; then echo "BACKUP_AVAILABLE=0"; exit 0; fi
+    echo "BACKUP_AVAILABLE=1"
+    if [[ -d "$DIR" ]]; then
+      find "$DIR" -maxdepth 1 -type f -name '*.tar.gz' -printf '%f\n' 2>/dev/null | sort | head -n 50 | while IFS= read -r base; do
+        [[ "$base" == *.tar.gz ]] || continue
+        name="${base%.tar.gz}"
+        valid_name "$name" || continue
+        file="${DIR}/${base}"
+        size="$(stat -c '%s' "$file" 2>/dev/null || echo 0)"
+        mtime="$(stat -c '%y' "$file" 2>/dev/null | cut -c1-19 || true)"
+        sha="$(sha256sum "$file" 2>/dev/null | awk '{print $1}' || true)"
+        valid=0; tar -tzf "$file" >/dev/null 2>&1 && valid=1
+        echo "BACKUP=${name}|${size}|${mtime}|${sha}|${valid}"
+      done
+    fi
+    ;;
+  state)
+    name="${2:-}"; valid_name "$name" || fail "nombre de backup no valido"
+    backup_available || { echo "0|0||"; exit 0; }
+    backup_state_emit "$name"
+    ;;
+  create)
+    name="${2:-}"; profile="${3:-}"
+    valid_name "$name" || fail "nombre de backup no valido"
+    backup_available || fail "tar/sha256sum no disponibles"
+    case "$profile" in configs|web) ;; *) fail "perfil de backup no valido" ;; esac
+    mkdir -p "$DIR"; chmod 0700 "$DIR"
+    file="$(backup_file "$name")"
+    [[ -e "$file" ]] && fail "el backup ya existe"
+    tmp="$(mktemp)"; rm -f "$tmp"
+    if [[ "$profile" == "configs" ]]; then paths=(/etc/nginx /etc/ssh /etc/systemd/system /etc/rsyslog.conf); else paths=(/var/www); fi
+    existing=()
+    for p in "${paths[@]}"; do [[ -e "$p" ]] && existing+=("$p"); done
+    (( ${#existing[@]} >= 1 )) || fail "no existen rutas para el perfil indicado"
+    tar -czf "$tmp" --ignore-failed-read "${existing[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; fail "tar fallo"; }
+    chmod 0600 "$tmp"; chown root:root "$tmp"
+    mv -f "$tmp" "$file"
+    tar -tzf "$file" >/dev/null 2>&1 || { rm -f "$file"; fail "no se pudo verificar el backup"; }
+    ;;
+  remove)
+    name="${2:-}"; valid_name "$name" || fail "nombre de backup no valido"
+    file="$(backup_file "$name")"
+    [[ -f "$file" ]] || fail "el backup no existe"
+    rm -f "$file"
+    ;;
+  *) fail "accion no valida" ;;
+esac

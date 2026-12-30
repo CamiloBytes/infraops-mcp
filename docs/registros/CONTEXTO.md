@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: backups locales y scripts Linux
+
+### Objetivo
+
+Implementar backups locales Linux por perfiles fijos con verificación de integridad y retiro aprobado; los scripts firmados se apoyan en los runbooks versionados existentes.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.backup`, tipos `LinuxBackupInventory`/`LinuxBackupState`/`LinuxBackupConnector`; `getLinuxBackupInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-backup.ts` (nuevo): parsers de inventario y estado.
+- `backend/src/connectors/ssh-connector.ts`: operaciones de backup vía `/usr/local/sbin/infraops-backup-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false` de inventario de backups.
+- `installer/helpers/infraops-backup-helper` (nuevo): `inventory|state|create|remove`.
+- `backend/src/operations/linux/backup.ts` (nuevo): `linux.backup.create` (reversible, 1 aprobación) y `linux.backup.remove` (1 aprobación, sin rollback).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 90 a 92 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_backup_inventory`.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 45 aprobadas, 0 fallidas.
+- Pendiente: instalar helper de backup y sudoers, desplegar y validar en vivo inventario, creación y retiro.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: logs y diagnóstico Linux
 
 ### Objetivo

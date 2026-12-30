@@ -31,6 +31,9 @@ import type {
   LinuxFileAclState,
   LinuxFilesConnector,
   LinuxFstabState,
+  LinuxBackupConnector,
+  LinuxBackupInventory,
+  LinuxBackupState,
   LinuxCronConnector,
   LinuxCronJobState,
   LinuxJournaldRetentionState,
@@ -140,6 +143,12 @@ import {
   parseLinuxMkfsState,
   parseLinuxStorageInventory,
 } from "./linux-storage.js";
+import {
+  LINUX_BACKUP_HELPER,
+  LINUX_BACKUP_INVENTORY_COMMAND,
+  parseLinuxBackupInventory,
+  parseLinuxBackupState,
+} from "./linux-backup.js";
 import {
   LINUX_LOG_HELPER,
   LINUX_LOG_INVENTORY_COMMAND,
@@ -469,8 +478,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector, LinuxBackupConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -700,6 +709,33 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       await this.execute(server, credentials, `sudo -n ${LINUX_LOG_HELPER} set ${shellQuote(encoded)}`, { timeoutMs: 30_000 });
     }
     return this.getLinuxJournaldRetentionState(server, credentials);
+  }
+
+  private validateBackupName(name: string): string {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(name)) throw new Error("El nombre de backup no es válido");
+    return name;
+  }
+
+  async getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory> {
+    return parseLinuxBackupInventory(await this.execute(server, credentials, LINUX_BACKUP_INVENTORY_COMMAND));
+  }
+
+  async getLinuxBackupState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState> {
+    const safe = this.validateBackupName(name);
+    return parseLinuxBackupState(await this.execute(server, credentials, `sudo -n ${LINUX_BACKUP_HELPER} state ${safe} 2>/dev/null || true`), safe);
+  }
+
+  async createLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string, profile: "configs" | "web"): Promise<LinuxBackupState> {
+    const safe = this.validateBackupName(name);
+    if (profile !== "configs" && profile !== "web") throw new Error("El perfil de backup no es válido");
+    await this.execute(server, credentials, `sudo -n ${LINUX_BACKUP_HELPER} create ${safe} ${profile}`, { timeoutMs: 180_000 });
+    return this.getLinuxBackupState(server, credentials, safe);
+  }
+
+  async removeLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState> {
+    const safe = this.validateBackupName(name);
+    await this.execute(server, credentials, `sudo -n ${LINUX_BACKUP_HELPER} remove ${safe}`, { timeoutMs: 30_000 });
+    return this.getLinuxBackupState(server, credentials, safe);
   }
 
   private validateLinuxFirewallPortRule(rule: LinuxFirewallPortRule): LinuxFirewallPortRule {

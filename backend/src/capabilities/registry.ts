@@ -578,6 +578,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxLogInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_backup_inventory",
+    description: "Inventario de backups locales Linux en /var/backups/infraops: disponibilidad de tar/sha256sum y lista de backups con tamaño, fecha, SHA-256 y verificación de integridad tar. En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de backups Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxBackupInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.web_deploy_plan",
     description: "Genera una receta paso a paso para desplegar un sitio web en Linux/SSH: recomienda nginx, Apache, Caddy o HAProxy según lo instalado, indica si instalar el paquete, publicar el contenido, habilitar el sitio, recargar con validación, abrir firewall y verificar, con las operaciones MCP exactas y la plantilla de configuración cuando hace falta un vhost.",
     permission: "servers:inventory:read",

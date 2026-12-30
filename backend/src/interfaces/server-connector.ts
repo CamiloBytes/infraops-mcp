@@ -342,6 +342,7 @@ export const connectorCapabilityIds = [
   "linux.kernel",
   "linux.cron",
   "linux.logs",
+  "linux.backup",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -854,6 +855,7 @@ export interface ServerInventoryConnector {
   getLinuxStorageInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxStorageInventory>;
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
   getLinuxLogInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxLogInventory>;
+  getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1283,6 +1285,28 @@ export interface LinuxJournaldRetentionState {
 export interface LinuxLogsConnector {
   getLinuxJournaldRetentionState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxJournaldRetentionState>;
   setLinuxJournaldRetention(server: ServerRecord, credentials: ServerCredentials, content: string | null): Promise<LinuxJournaldRetentionState>;
+}
+
+export interface LinuxBackupInventory {
+  supported: boolean;
+  available: boolean;
+  directory: string;
+  backups: Array<{ name: string; path: string; sizeBytes: number | null; modifiedAt: string | null; sha256: string | null; valid: boolean }>;
+}
+
+export interface LinuxBackupState {
+  available: boolean;
+  name: string;
+  present: boolean;
+  sizeBytes: number | null;
+  sha256: string | null;
+}
+
+export interface LinuxBackupConnector {
+  getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory>;
+  getLinuxBackupState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
+  createLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string, profile: "configs" | "web"): Promise<LinuxBackupState>;
+  removeLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1762,6 +1786,7 @@ export interface ConnectorCapabilityMap {
   "linux.kernel": LinuxKernelConnector;
   "linux.cron": LinuxCronConnector;
   "linux.logs": LinuxLogsConnector;
+  "linux.backup": LinuxBackupConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

@@ -40,6 +40,7 @@ test("conectores: declaran capabilities explícitas y cubren todas las operacion
   assert.ok(ssh.capabilities.includes("linux.kernel"));
   assert.ok(ssh.capabilities.includes("linux.cron"));
   assert.ok(ssh.capabilities.includes("linux.logs"));
+  assert.ok(ssh.capabilities.includes("linux.backup"));
   assert.ok(ssh.capabilities.every((capability) => connectorCapabilityIds.includes(capability)));
   assert.ok(winrm.capabilities.includes("windows.service"));
   assert.ok(winrm.capabilities.includes("windows.firewall"));
