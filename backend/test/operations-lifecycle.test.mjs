@@ -11,7 +11,7 @@ const {
 const { connectorCapabilityIds } = await import("../dist/interfaces/server-connector.js");
 
 test("catálogo controlado: cada operación expone un lifecycle uniforme y completo", () => {
-  assert.equal(operationCatalog.length, 65);
+  assert.equal(operationCatalog.length, 67);
   const ids = operationCatalog.map((operation) => operation.id);
   assert.equal(new Set(ids).size, ids.length);
 

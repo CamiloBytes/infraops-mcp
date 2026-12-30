@@ -677,7 +677,7 @@ export const capabilities: readonly RegisteredCapability[] = [
   }),
   defineCapability({
     name: "servers.reboot_verification",
-    description: "Verifica si un servidor Windows reinició después de una fecha ISO dada comparando el último arranque (lastBootAt) con since; devuelve supported=false en conectores sin detalles Windows.",
+    description: "Verifica si un servidor Windows o Linux reinició después de una fecha ISO dada comparando el último arranque (lastBootAt) con since; devuelve supported=false en conectores sin detalles del sistema.",
     permission: "servers:inventory:read",
     inputSchema: { serverId: serverIdSchema, since: z.string().trim().min(1).max(64).optional() },
     errorMessage: "No se pudo verificar el reinicio del servidor",

@@ -398,3 +398,21 @@ test("verificación de retorno tras reinicio: compara lastBootAt con since y res
   assert.equal(response.supported, false);
   assert.equal(response.rebooted, null);
 });
+
+test("verificación de retorno tras reinicio Linux usa bootTime del inventario", async () => {
+  const harness = createEngineHarness();
+  harness.server.os = "linux";
+  harness.server.connector = "ssh";
+  harness.connector.getLinuxSystemInventory = async () => ({
+    supported: true,
+    system: { bootTime: "2026-12-29T18:00:00Z" },
+  });
+  const before = await harness.service.verifyReboot(harness.approver1, harness.server.id, { since: "2026-12-29T17:00:00.000Z" });
+  assert.equal(before.supported, true);
+  assert.equal(before.rebooted, true);
+  assert.equal(before.lastBootAt, "2026-12-29T18:00:00Z");
+  const after = await harness.service.verifyReboot(harness.approver1, harness.server.id, { since: "2026-12-29T19:00:00.000Z" });
+  assert.equal(after.rebooted, false);
+  const noSince = await harness.service.verifyReboot(harness.approver1, harness.server.id, {});
+  assert.equal(noSince.rebooted, null);
+});

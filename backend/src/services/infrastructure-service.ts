@@ -1097,15 +1097,24 @@ export class InfrastructureService {
       { since },
       async (connector, server, credentials) => {
         const checkedAt = new Date().toISOString();
-        const details = await connector.getWindowsDetails(server, credentials);
-        const lastBootAt = details.supported ? (details.os?.lastBootAt ?? null) : null;
+        let supported = false;
+        let lastBootAt: string | null = null;
+        if (server.os === "linux") {
+          const inventory = await connector.getLinuxSystemInventory(server, credentials);
+          supported = inventory.supported;
+          lastBootAt = inventory.supported ? inventory.system.bootTime : null;
+        } else {
+          const details = await connector.getWindowsDetails(server, credentials);
+          supported = details.supported;
+          lastBootAt = details.supported ? (details.os?.lastBootAt ?? null) : null;
+        }
         let rebooted: boolean | null = null;
-        if (details.supported && since && lastBootAt) {
+        if (supported && since && lastBootAt) {
           const bootTime = Date.parse(lastBootAt);
           const sinceTime = Date.parse(since);
           if (!Number.isNaN(bootTime) && !Number.isNaN(sinceTime)) rebooted = bootTime > sinceTime;
         }
-        return { supported: details.supported, rebooted, lastBootAt, since, checkedAt };
+        return { supported, rebooted, lastBootAt, since, checkedAt };
       },
     );
   }

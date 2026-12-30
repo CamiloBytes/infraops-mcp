@@ -334,6 +334,7 @@ export const connectorCapabilityIds = [
   "linux.package",
   "linux.access",
   "linux.web",
+  "linux.power",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -1012,6 +1013,20 @@ export interface LinuxSudoersTemplateState {
   isSystem: boolean;
 }
 
+export type LinuxPowerAction = "restart" | "shutdown";
+
+export interface LinuxPowerState {
+  scheduled: boolean;
+  action: LinuxPowerAction | null;
+  scheduledAt: string | null;
+}
+
+export interface LinuxPowerConnector {
+  getLinuxPowerState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState>;
+  scheduleLinuxPower(server: ServerRecord, credentials: ServerCredentials, action: LinuxPowerAction, delaySeconds: number): Promise<LinuxPowerState>;
+  cancelLinuxPower(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState>;
+}
+
 export interface LinuxSystemInventory {
   supported: boolean;
   system: {
@@ -1449,6 +1464,7 @@ export interface ConnectorCapabilityMap {
   "linux.package": LinuxPackageConnector;
   "linux.access": LinuxAccessConnector;
   "linux.web": LinuxWebConnector;
+  "linux.power": LinuxPowerConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

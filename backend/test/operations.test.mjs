@@ -181,6 +181,8 @@ function makeConnector() {
   ]);
   const linuxAuthorizedKeys = new Map();
   const linuxSudoersTemplates = new Set();
+  let linuxPowerState = { scheduled: false, action: null, scheduledAt: null };
+  let failNextLinuxPowerSchedule = false;
   const sshDefaultValues = {
     permitrootlogin: "prohibit-password",
     passwordauthentication: "yes",
@@ -249,7 +251,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -281,6 +283,8 @@ function makeConnector() {
     setLinuxWebActive(value) { linuxWebActive = value; },
     setLinuxWebInstalled(value) { linuxWebInstalled = value; },
     failNextLinuxWebAction(value) { failNextLinuxWebAction = value; },
+    setLinuxPowerState(value) { linuxPowerState = { ...value }; },
+    failNextLinuxPowerSchedule(value) { failNextLinuxPowerSchedule = value; },
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
     failNextFirewallUpdate(value) { failNextFirewallUpdate = value; },
@@ -924,6 +928,24 @@ function makeConnector() {
       if (present) linuxSudoersTemplates.add(key); else linuxSudoersTemplates.delete(key);
       return this.getLinuxSudoersTemplateState(_server, _credentials, template, groupName);
     },
+    async getLinuxPowerState() {
+      calls.push(["getLinuxPowerState"]);
+      return { ...linuxPowerState };
+    },
+    async scheduleLinuxPower(_server, _credentials, action, delaySeconds) {
+      calls.push(["scheduleLinuxPower", action, delaySeconds]);
+      if (failNextLinuxPowerSchedule) {
+        failNextLinuxPowerSchedule = false;
+        throw new Error("fallo de energía de prueba");
+      }
+      linuxPowerState = { scheduled: true, action, scheduledAt: new Date(Date.now() + delaySeconds * 1000).toISOString() };
+      return { ...linuxPowerState };
+    },
+    async cancelLinuxPower() {
+      calls.push(["cancelLinuxPower"]);
+      linuxPowerState = { scheduled: false, action: null, scheduledAt: null };
+      return { ...linuxPowerState };
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1069,7 +1091,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 65);
+    assert.equal(catalog.json.operations.length, 67);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1112,6 +1134,8 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.ssh.authorized_key.add" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.ssh.authorized_key.remove" && entry.os === "linux"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.sudoers.template.set" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.power.schedule" && entry.risk === "change_critical" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.power.cancel" && entry.os === "linux"));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3192,6 +3216,50 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(missingSiteDelete.status, 400);
     assert.match(missingSiteDelete.json.error, /no existe en sites-available/);
+
+    connector.setLinuxPowerState({ scheduled: false, action: null, scheduledAt: null });
+    const linuxPowerScheduleRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.power.schedule", serverId: linuxServer.id, params: { action: "restart", delaySeconds: 300 } },
+    });
+    assert.equal(linuxPowerScheduleRequest.status, 201);
+    assert.equal(JSON.parse(linuxPowerScheduleRequest.json.operation.planJson).requiredApprovals, 2);
+    const linuxPowerScheduled = await approveCriticalAndDrain(linuxPowerScheduleRequest.json.operation.id);
+    assert.equal(linuxPowerScheduled.status, "succeeded");
+    const linuxPowerScheduledResult = JSON.parse(linuxPowerScheduled.result);
+    assert.equal(linuxPowerScheduledResult.powerAction, "restart");
+    assert.ok(linuxPowerScheduledResult.scheduledFor);
+    assert.ok(connector.calls.some((call) => call[0] === "scheduleLinuxPower" && call[1] === "restart" && call[2] === 300));
+    const linuxDuplicatePowerSchedule = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.power.schedule", serverId: linuxServer.id, params: { action: "shutdown", delaySeconds: 60 } },
+    });
+    assert.equal(linuxDuplicatePowerSchedule.status, 400);
+    assert.match(linuxDuplicatePowerSchedule.json.error, /Ya existe una acción de energía programada/);
+    const linuxPowerCancelRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.power.cancel", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(linuxPowerCancelRequest.status, 201);
+    const linuxPowerCancelled = await approveSingleAndDrain(linuxPowerCancelRequest.json.operation.id);
+    assert.equal(linuxPowerCancelled.status, "succeeded");
+    assert.equal(JSON.parse(linuxPowerCancelled.result).observed, "idle");
+    assert.ok(connector.calls.some((call) => call[0] === "cancelLinuxPower"));
+    const linuxMissingPowerCancel = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.power.cancel", serverId: linuxServer.id, params: {} },
+    });
+    assert.equal(linuxMissingPowerCancel.status, 400);
+    assert.match(linuxMissingPowerCancel.json.error, /No hay ninguna acción de energía programada/);
+    connector.failNextLinuxPowerSchedule(true);
+    const linuxFailingPowerRequest = await request("/api/operations", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.power.schedule", serverId: linuxServer.id, params: { action: "shutdown", delaySeconds: 120 } },
+    });
+    assert.equal(linuxFailingPowerRequest.status, 201);
+    const linuxFailedPower = await approveCriticalAndDrain(linuxFailingPowerRequest.json.operation.id);
+    assert.equal(linuxFailedPower.status, "failed");
+    assert.equal(JSON.parse(linuxFailedPower.result).rollback, "succeeded");
   } finally {
     server.close();
     await once(server, "close");
@@ -4458,4 +4526,29 @@ test("SSH: authorized_keys y plantillas sudoers usan el helper root con llave en
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-access-helper sudoers-template apply service_status equipo_demo"));
   await assert.rejects(() => connector.getLinuxAuthorizedKeyState(serverRecord, credentials, "operador_demo", "ssh-ed25519 bad\nkey"), /llave pública/);
   await assert.rejects(() => connector.getLinuxSudoersTemplateState(serverRecord, credentials, "all_access", "equipo_demo"), /plantilla/);
+});
+
+test("SSH: energía Linux usa helper root con acción, aviso y cancelación", async () => {
+  const commands = [];
+  let scheduled = false;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command === "sudo -n /usr/local/sbin/infraops-power-helper state 2>/dev/null || true") {
+      return scheduled ? "scheduled|restart|2026-12-29T20:00:00Z\n" : "none\n";
+    }
+    if (command === "sudo -n /usr/local/sbin/infraops-power-helper schedule restart 3600") { scheduled = true; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-power-helper cancel") { scheduled = false; return ""; }
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+  assert.deepEqual(await connector.getLinuxPowerState(serverRecord, credentials), { scheduled: false, action: null, scheduledAt: null });
+  const applied = await connector.scheduleLinuxPower(serverRecord, credentials, "restart", 3600);
+  assert.deepEqual(applied, { scheduled: true, action: "restart", scheduledAt: "2026-12-29T20:00:00Z" });
+  const cancelled = await connector.cancelLinuxPower(serverRecord, credentials);
+  assert.equal(cancelled.scheduled, false);
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-power-helper schedule restart 3600"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-power-helper cancel"));
+  await assert.rejects(() => connector.scheduleLinuxPower(serverRecord, credentials, "restart", 5), /30 y 3600/);
+  await assert.rejects(() => connector.scheduleLinuxPower(serverRecord, credentials, "reboot", 60), /no es válida/);
 });

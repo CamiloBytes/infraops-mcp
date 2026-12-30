@@ -6,7 +6,7 @@ export const LINUX_SYSTEM_INVENTORY_COMMAND = [
   "printf '%s\\n' '==KERNEL=='; uname -sr",
   "printf '%s\\n' '==ARCH=='; uname -m",
   "printf '%s\\n' '==VIRT=='; systemd-detect-virt 2>/dev/null || true",
-  "printf '%s\\n' '==BOOT=='; uptime -s 2>/dev/null || true",
+  "printf '%s\\n' '==BOOT=='; date -u -d \"$(uptime -s 2>/dev/null)\" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || uptime -s 2>/dev/null || true",
   "printf '%s\\n' '==UPTIME=='; uptime -p 2>/dev/null || uptime",
   "printf '%s\\n' '==TZ=='; timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true",
   "printf '%s\\n' '==LOCALE=='; locale 2>/dev/null | awk -F= '/^LANG=/{print $2; exit}'",

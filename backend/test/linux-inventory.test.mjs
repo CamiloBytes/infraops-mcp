@@ -18,7 +18,7 @@ const fixture = [
   "==KERNEL==", "Linux 7.0.0-56-generic",
   "==ARCH==", "x86_64",
   "==VIRT==", "kvm",
-  "==BOOT==", "2026-12-29 18:00:00",
+  "==BOOT==", "2026-12-29T18:00:00Z",
   "==UPTIME==", "up 3 hours",
   "==TZ==", "America/Bogota",
   "==LOCALE==", "es_CO.UTF-8",
@@ -59,6 +59,7 @@ test("linux inventory: parsea sistema, recursos, systemd, almacenamiento, red, s
   assert.equal(inventory.system.osVersion, "26.04");
   assert.equal(inventory.system.osPretty, "Ubuntu 26.04 LTS");
   assert.equal(inventory.system.virtualization, "kvm");
+  assert.equal(inventory.system.bootTime, "2026-12-29T18:00:00Z");
   assert.deepEqual(inventory.system.packageManagers, ["apt-get"]);
   assert.deepEqual(inventory.resources, {
     cpuModel: "AMD EPYC", cpuCount: 2, loadAverage: "0.25 0.20 0.10",

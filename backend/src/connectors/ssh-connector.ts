@@ -25,6 +25,9 @@ import type {
   LinuxPackageConnector,
   LinuxPackageManager,
   LinuxPackageState,
+  LinuxPowerAction,
+  LinuxPowerConnector,
+  LinuxPowerState,
   LinuxSecurityUpdatesState,
   LinuxSshConfigInventory,
   LinuxSshDirectiveState,
@@ -397,8 +400,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -1150,6 +1153,27 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxSystemInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSystemInventory> {
     return parseLinuxSystemInventory(await this.execute(server, credentials, LINUX_SYSTEM_INVENTORY_COMMAND));
+  }
+
+  async getLinuxPowerState(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState> {
+    const raw = await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-power-helper state 2>/dev/null || true");
+    const [kind, action, scheduledAt] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["none"];
+    if (kind !== "scheduled" || (action !== "restart" && action !== "shutdown") || !scheduledAt) {
+      return { scheduled: false, action: null, scheduledAt: null };
+    }
+    return { scheduled: true, action, scheduledAt: Number.isFinite(Date.parse(scheduledAt)) ? scheduledAt : null };
+  }
+
+  async scheduleLinuxPower(server: ServerRecord, credentials: ServerCredentials, action: LinuxPowerAction, delaySeconds: number): Promise<LinuxPowerState> {
+    if (action !== "restart" && action !== "shutdown") throw new Error("La acción de energía no es válida");
+    if (!Number.isInteger(delaySeconds) || delaySeconds < 30 || delaySeconds > 3600) throw new Error("El aviso de energía debe estar entre 30 y 3600 segundos");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-power-helper schedule ${action} ${delaySeconds}`, { timeoutMs: 30_000 });
+    return this.getLinuxPowerState(server, credentials);
+  }
+
+  async cancelLinuxPower(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPowerState> {
+    await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-power-helper cancel", { timeoutMs: 30_000 });
+    return this.getLinuxPowerState(server, credentials);
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {
