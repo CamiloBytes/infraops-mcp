@@ -30,6 +30,10 @@ import type {
   LinuxFileAclEntry,
   LinuxFileAclState,
   LinuxFilesConnector,
+  LinuxFstabState,
+  LinuxFsState,
+  LinuxLvmLvState,
+  LinuxMkfsState,
   LinuxNfsExportState,
   LinuxPowerAction,
   LinuxPowerConnector,
@@ -46,6 +50,8 @@ import type {
   LinuxSelinuxModeState,
   LinuxSshConfigInventory,
   LinuxSshDirectiveState,
+  LinuxStorageConnector,
+  LinuxStorageInventory,
   LinuxSudoersTemplateState,
   LinuxSystemInventory,
   LinuxUserState,
@@ -112,6 +118,15 @@ import {
   parseLinuxSambaShareState,
   parseLinuxSharesInventory,
 } from "./linux-fs.js";
+import {
+  LINUX_STORAGE_HELPER,
+  LINUX_STORAGE_INVENTORY_COMMAND,
+  parseLinuxFstabState,
+  parseLinuxFsState,
+  parseLinuxLvmState,
+  parseLinuxMkfsState,
+  parseLinuxStorageInventory,
+} from "./linux-storage.js";
 import {
   applyProcessQuery,
   normalizeLogQuery,
@@ -427,8 +442,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -1386,6 +1401,105 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       await this.execute(server, credentials, `sudo -n ${LINUX_FS_HELPER} samba-remove ${safeName}`, { timeoutMs: 30_000 });
     }
     return this.getLinuxSambaShareState(server, credentials, safeName);
+  }
+
+  private validateStorageName(value: string, label: string): string {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_.+-]{1,127}$/.test(value)) throw new Error(`El nombre de ${label} no es válido`);
+    return value;
+  }
+
+  private validateStoragePath(value: string, label: string): string {
+    if (typeof value !== "string" || !/^\/[A-Za-z0-9_./@+-]{0,255}$/.test(value) || value.includes("..") || value.split("/").some((segment) => segment === "." || segment === "..")) throw new Error(`${label} no es válido`);
+    return value;
+  }
+
+  private validateStorageDevice(value: string): string {
+    if (typeof value !== "string" || !/^\/dev\/[A-Za-z0-9/_.-]{1,200}$/.test(value) || value.includes("..")) throw new Error("El dispositivo no es válido");
+    return value;
+  }
+
+  async getLinuxStorageInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxStorageInventory> {
+    return parseLinuxStorageInventory(await this.execute(server, credentials, LINUX_STORAGE_INVENTORY_COMMAND));
+  }
+
+  async getLinuxLvmLvState(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string): Promise<LinuxLvmLvState> {
+    const safeVg = this.validateStorageName(vg, "VG"); const safeLv = this.validateStorageName(lv, "LV");
+    return parseLinuxLvmState(await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} lvm-lv-state ${safeVg} ${safeLv} 2>/dev/null || true`));
+  }
+
+  async createLinuxLvmLv(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string, sizeMb: number): Promise<LinuxLvmLvState> {
+    const safeVg = this.validateStorageName(vg, "VG"); const safeLv = this.validateStorageName(lv, "LV");
+    if (!Number.isInteger(sizeMb) || sizeMb < 1 || sizeMb > 1_048_576) throw new Error("El tamaño del LV no es válido");
+    await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} lvm-lv-create ${safeVg} ${safeLv} ${sizeMb}`, { timeoutMs: 60_000 });
+    return this.getLinuxLvmLvState(server, credentials, safeVg, safeLv);
+  }
+
+  async removeLinuxLvmLv(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string): Promise<LinuxLvmLvState> {
+    const safeVg = this.validateStorageName(vg, "VG"); const safeLv = this.validateStorageName(lv, "LV");
+    await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} lvm-lv-remove ${safeVg} ${safeLv}`, { timeoutMs: 60_000 });
+    return this.getLinuxLvmLvState(server, credentials, safeVg, safeLv);
+  }
+
+  async getLinuxLvmSnapshotState(server: ServerRecord, credentials: ServerCredentials, vg: string, snapshot: string): Promise<LinuxLvmLvState> {
+    const safeVg = this.validateStorageName(vg, "VG"); const safeSnap = this.validateStorageName(snapshot, "snapshot");
+    return parseLinuxLvmState(await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} lvm-snapshot-state ${safeVg} ${safeSnap} 2>/dev/null || true`));
+  }
+
+  async createLinuxLvmSnapshot(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string, snapshot: string, sizeMb: number): Promise<LinuxLvmLvState> {
+    const safeVg = this.validateStorageName(vg, "VG"); const safeLv = this.validateStorageName(lv, "LV"); const safeSnap = this.validateStorageName(snapshot, "snapshot");
+    if (!Number.isInteger(sizeMb) || sizeMb < 1 || sizeMb > 1_048_576) throw new Error("El tamaño del snapshot no es válido");
+    await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} lvm-snapshot-create ${safeVg} ${safeLv} ${safeSnap} ${sizeMb}`, { timeoutMs: 60_000 });
+    return this.getLinuxLvmSnapshotState(server, credentials, safeVg, safeSnap);
+  }
+
+  async removeLinuxLvmSnapshot(server: ServerRecord, credentials: ServerCredentials, vg: string, snapshot: string): Promise<LinuxLvmLvState> {
+    const safeVg = this.validateStorageName(vg, "VG"); const safeSnap = this.validateStorageName(snapshot, "snapshot");
+    await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} lvm-snapshot-remove ${safeVg} ${safeSnap}`, { timeoutMs: 60_000 });
+    return this.getLinuxLvmSnapshotState(server, credentials, safeVg, safeSnap);
+  }
+
+  async getLinuxFstabState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxFstabState> {
+    const safeName = this.validateLinuxFsName(name, "entrada fstab");
+    return parseLinuxFstabState(await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} fstab-state ${safeName} 2>/dev/null || true`));
+  }
+
+  async setLinuxFstab(server: ServerRecord, credentials: ServerCredentials, name: string, input: { device: string; mountpoint: string; fstype: string; options: string } | null): Promise<LinuxFstabState> {
+    const safeName = this.validateLinuxFsName(name, "entrada fstab");
+    if (input === null) {
+      await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} fstab-remove ${safeName}`, { timeoutMs: 60_000 });
+    } else {
+      const device = this.validateStorageDevice(input.device);
+      const mountpoint = this.validateStoragePath(input.mountpoint, "El punto de montaje");
+      if (input.fstype !== "ext4" && input.fstype !== "xfs") throw new Error("El tipo de filesystem no está permitido");
+      if (!/^(?:defaults|noatime|nodiratime|relatime|ro|rw|nosuid|nodev|noexec|noauto|x-systemd\.automount)(?:,(?:defaults|noatime|nodiratime|relatime|ro|rw|nosuid|nodev|noexec|noauto|x-systemd\.automount))*$/.test(input.options)) throw new Error("Las opciones de montaje no están permitidas");
+      await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} fstab-set ${safeName} ${shellQuote(device)} ${shellQuote(mountpoint)} ${input.fstype} ${shellQuote(input.options)}`, { timeoutMs: 60_000 });
+    }
+    return this.getLinuxFstabState(server, credentials, safeName);
+  }
+
+  async getLinuxMkfsState(server: ServerRecord, credentials: ServerCredentials, device: string): Promise<LinuxMkfsState> {
+    const safeDevice = this.validateStorageDevice(device);
+    return parseLinuxMkfsState(await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} mkfs-state ${shellQuote(safeDevice)} 2>/dev/null || true`));
+  }
+
+  async runLinuxMkfs(server: ServerRecord, credentials: ServerCredentials, device: string, fstype: string, label: string | null): Promise<LinuxMkfsState> {
+    const safeDevice = this.validateStorageDevice(device);
+    if (fstype !== "ext4" && fstype !== "xfs") throw new Error("El tipo de filesystem no está permitido");
+    if (label !== null && !/^[A-Za-z0-9_-]{1,16}$/.test(label)) throw new Error("La etiqueta no es válida");
+    const labelArg = label ? ` ${label}` : "";
+    await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} mkfs-run ${shellQuote(safeDevice)} ${fstype}${labelArg}`, { timeoutMs: 120_000 });
+    return this.getLinuxMkfsState(server, credentials, safeDevice);
+  }
+
+  async getLinuxFsState(server: ServerRecord, credentials: ServerCredentials, mountpoint: string): Promise<LinuxFsState> {
+    const safeMp = this.validateStoragePath(mountpoint, "El punto de montaje");
+    return parseLinuxFsState(await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} fs-state ${shellQuote(safeMp)} 2>/dev/null || true`));
+  }
+
+  async expandLinuxFilesystem(server: ServerRecord, credentials: ServerCredentials, mountpoint: string): Promise<LinuxFsState> {
+    const safeMp = this.validateStoragePath(mountpoint, "El punto de montaje");
+    await this.execute(server, credentials, `sudo -n ${LINUX_STORAGE_HELPER} fs-expand ${shellQuote(safeMp)}`, { timeoutMs: 120_000 });
+    return this.getLinuxFsState(server, credentials, safeMp);
   }
 
   async getLinuxWebInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxWebInventory> {

@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+valid_name() { [[ "$1" =~ ^[A-Za-z0-9_.+-]{1,127}$ ]]; }
+valid_mountpoint() { [[ "$1" =~ ^/(mnt|media|srv|opt|var/www)(/[A-Za-z0-9_.-]+)+$ ]] || fail "punto de montaje no permitido"; }
+valid_fstype() { case "$1" in ext4|xfs) return 0 ;; *) return 1 ;; esac; }
+valid_options() {
+  local IFS=',' item
+  read -r -a parts <<< "$1"
+  (( ${#parts[@]} >= 1 )) || return 1
+  for item in "${parts[@]}"; do
+    case "$item" in defaults|noatime|nodiratime|relatime|ro|rw|nosuid|nodev|noexec|noauto|x-systemd.automount) ;; *) return 1 ;; esac
+  done
+}
+lvm_available() { command -v lvs >/dev/null 2>&1 && command -v vgs >/dev/null 2>&1 && command -v lvcreate >/dev/null 2>&1 && command -v lvremove >/dev/null 2>&1; }
+fs_tools() { command -v findmnt >/dev/null 2>&1 && command -v mount >/dev/null 2>&1; }
+lv_exists() { lvs --noheadings -o lv_name "$1" 2>/dev/null | awk -v lv="$2" '$1 == lv { found = 1 } END { exit !found }'; }
+vg_exists() { vgs --noheadings -o vg_name "$1" 2>/dev/null | awk -v vg="$1" '$1 == vg { found = 1 } END { exit !found }'; }
+vg_free_bytes() { vgs --noheadings --units b --nosuffix -o vg_free "$1" 2>/dev/null | awk 'NR==1 { gsub(/[[:space:]]/,"",$1); print $1 }'; }
+lv_size_bytes() { lvs --noheadings --units b --nosuffix -o lv_size "$1/$2" 2>/dev/null | awk 'NR==1 { gsub(/[[:space:]]/,"",$1); print $1 }'; }
+fstab_block() {
+  awk -v start="# BEGIN INFRAOPS $1" -v end="# END INFRAOPS $1" '
+    $0 == start { inside = 1; next }
+    $0 == end { inside = 0; next }
+    inside && $1 !~ /^#/ && NF >= 4 { print $0; exit }
+  ' /etc/fstab 2>/dev/null || true
+}
+service_mounted() { mountpoint -q "$1" 2>/dev/null; }
+
+case "$action" in
+  inventory)
+    while IFS= read -r line; do
+      read -r -a f <<< "$line"
+      [[ "${#f[@]}" -ge 4 ]] && echo "MOUNT=${f[0]}|${f[1]}|${f[2]}|${f[3]}"
+    done < <(findmnt -rn -o SOURCE,TARGET,FSTYPE,OPTIONS 2>/dev/null | head -n 100 || true)
+    if [[ -r /etc/fstab ]]; then
+      awk '!/^[[:space:]]*#/ && NF >= 4 { print "FSTAB=" $1 "|" $2 "|" $3 "|" $4 }' /etc/fstab 2>/dev/null | head -n 100 || true
+    fi
+    if lvm_available; then
+      echo "LVM_AVAILABLE=1"
+      pvs --noheadings --units b --nosuffix -o pv_name,vg_name,pv_size,pv_free 2>/dev/null | awk 'NF >= 2 { print "PV=" $1 "|" $2 "|" $3 "|" $4 }' | head -n 100 || true
+      vgs --noheadings --units b --nosuffix -o vg_name,vg_size,vg_free,pv_count 2>/dev/null | awk 'NF >= 4 { print "VG=" $1 "|" $2 "|" $3 "|" $4 }' | head -n 50 || true
+      lvs --noheadings --units b --nosuffix -o lv_name,vg_name,lv_size,lv_attr 2>/dev/null | awk 'NF >= 4 { print "LV=" $1 "|" $2 "|" $3 "|" $4 }' | head -n 100 || true
+    else
+      echo "LVM_AVAILABLE=0"
+    fi
+    ;;
+
+  lvm-lv-state)
+    vg="${2:-}"; lv="${3:-}"
+    valid_name "$vg" || fail "nombre de VG no valido"
+    valid_name "$lv" || fail "nombre de LV no valido"
+    lvm_available || { echo "0|0|"; exit 0; }
+    vg_exists "$vg" || { echo "0|0|"; exit 0; }
+    if lv_exists "$vg" "$lv"; then echo "1|1|$(lv_size_bytes "$vg" "$lv")"; else echo "1|0|"; fi
+    ;;
+
+  lvm-lv-create)
+    vg="${2:-}"; lv="${3:-}"; size_mb="${4:-}"
+    valid_name "$vg" || fail "nombre de VG no valido"
+    valid_name "$lv" || fail "nombre de LV no valido"
+    [[ "$size_mb" =~ ^[0-9]{1,7}$ ]] && (( size_mb >= 1 && size_mb <= 1048576 )) || fail "tamano de LV no valido"
+    lvm_available || fail "LVM no disponible"
+    vg_exists "$vg" || fail "el VG no existe"
+    lv_exists "$vg" "$lv" && fail "el LV ya existe"
+    free="$(vg_free_bytes "$vg")"
+    need=$(( size_mb * 1024 * 1024 ))
+    [[ "$free" =~ ^[0-9]+$ ]] && (( free >= need )) || fail "espacio libre insuficiente en el VG"
+    lvcreate -y -L "${size_mb}M" -n "$lv" "$vg" >/dev/null || fail "lvcreate fallo"
+    lv_exists "$vg" "$lv" || fail "no se pudo verificar el LV"
+    ;;
+
+  lvm-lv-remove)
+    vg="${2:-}"; lv="${3:-}"
+    valid_name "$vg" || fail "nombre de VG no valido"
+    valid_name "$lv" || fail "nombre de LV no valido"
+    lvm_available || fail "LVM no disponible"
+    lv_exists "$vg" "$lv" || fail "el LV no existe"
+    lvremove -y "$vg/$lv" >/dev/null || fail "lvremove fallo"
+    lv_exists "$vg" "$lv" && fail "el LV sigue existiendo"
+    ;;
+
+  lvm-snapshot-state)
+    vg="${2:-}"; snap="${3:-}"
+    valid_name "$vg" || fail "nombre de VG no valido"
+    valid_name "$snap" || fail "nombre de snapshot no valido"
+    lvm_available || { echo "0|0|"; exit 0; }
+    vg_exists "$vg" || { echo "0|0|"; exit 0; }
+    if lv_exists "$vg" "$snap"; then echo "1|1|$(lv_size_bytes "$vg" "$snap")"; else echo "1|0|"; fi
+    ;;
+
+  lvm-snapshot-create)
+    vg="${2:-}"; lv="${3:-}"; snap="${4:-}"; size_mb="${5:-}"
+    valid_name "$vg" || fail "nombre de VG no valido"
+    valid_name "$lv" || fail "nombre de LV no valido"
+    valid_name "$snap" || fail "nombre de snapshot no valido"
+    [[ "$size_mb" =~ ^[0-9]{1,7}$ ]] && (( size_mb >= 1 && size_mb <= 1048576 )) || fail "tamano de snapshot no valido"
+    lvm_available || fail "LVM no disponible"
+    lv_exists "$vg" "$lv" || fail "el LV origen no existe"
+    lv_exists "$vg" "$snap" && fail "el snapshot ya existe"
+    free="$(vg_free_bytes "$vg")"; need=$(( size_mb * 1024 * 1024 ))
+    [[ "$free" =~ ^[0-9]+$ ]] && (( free >= need )) || fail "espacio libre insuficiente en el VG"
+    lvcreate -y -s -L "${size_mb}M" -n "$snap" "$vg/$lv" >/dev/null || fail "lvcreate snapshot fallo"
+    lv_exists "$vg" "$snap" || fail "no se pudo verificar el snapshot"
+    ;;
+
+  lvm-snapshot-remove)
+    vg="${2:-}"; snap="${3:-}"
+    valid_name "$vg" || fail "nombre de VG no valido"
+    valid_name "$snap" || fail "nombre de snapshot no valido"
+    lvm_available || fail "LVM no disponible"
+    lv_exists "$vg" "$snap" || fail "el snapshot no existe"
+    lvremove -y "$vg/$snap" >/dev/null || fail "lvremove fallo"
+    lv_exists "$vg" "$snap" && fail "el snapshot sigue existiendo"
+    ;;
+
+  fstab-state)
+    name="${2:-}"; valid_name "$name" || fail "nombre de entrada no valido"
+    if ! fs_tools; then echo "0|0|0||||"; exit 0; fi
+    line="$(fstab_block "$name")"
+    if [[ -n "$line" ]]; then
+      read -r -a f <<< "$line"
+      mp="${f[1]:-}"
+      mounted=0; [[ -n "$mp" ]] && service_mounted "$mp" && mounted=1
+      echo "1|1|${mounted}|${f[0]:-}|${f[1]:-}|${f[2]:-}|${f[3]:-}"
+    else
+      echo "1|0|0||||"
+    fi
+    ;;
+
+  fstab-set)
+    name="${2:-}"; device="${3:-}"; mountpoint="${4:-}"; fstype="${5:-}"; options="${6:-}"
+    valid_name "$name" || fail "nombre de entrada no valido"
+    fs_tools || fail "herramientas de montaje no disponibles"
+    [[ "$device" =~ ^/dev/[A-Za-z0-9/_.-]{1,200}$ && -b "$device" ]] || fail "el dispositivo no existe o no es un bloque"
+    valid_mountpoint "$mountpoint" || fail "punto de montaje no valido"
+    valid_fstype "$fstype" || fail "tipo de filesystem no permitido"
+    valid_options "$options" || fail "opciones de montaje no permitidas"
+    [[ -f /etc/fstab ]] || fail "fstab no existe"
+    if service_mounted "$mountpoint"; then fail "el punto de montaje ya esta montado"; fi
+    backup="$(mktemp)"; cp -p /etc/fstab "$backup"
+    restore_fstab() { cp -p "$backup" /etc/fstab; rm -f "$backup"; }
+    tmp="$(mktemp)"
+    awk -v start="# BEGIN INFRAOPS $name" -v end="# END INFRAOPS $name" '
+      $0 == start { skip = 1; next }
+      $0 == end { skip = 0; next }
+      !skip { print }
+    ' /etc/fstab > "$tmp"
+    {
+      echo "# BEGIN INFRAOPS $name"
+      echo "$device $mountpoint $fstype $options 0 2"
+      echo "# END INFRAOPS $name"
+    } >> "$tmp"
+    install -m 0644 -o root -g root "$tmp" /etc/fstab; rm -f "$tmp"
+    if command -v findmnt >/dev/null 2>&1 && ! findmnt --verify --tab-file /etc/fstab >/dev/null 2>&1; then restore_fstab; fail "findmnt rechazo fstab"; fi
+    mkdir -p "$mountpoint"
+    if ! mount "$mountpoint" >/dev/null 2>&1; then restore_fstab; fail "mount fallo"; fi
+    if ! service_mounted "$mountpoint"; then restore_fstab; fail "no se pudo verificar el montaje"; fi
+    rm -f "$backup"
+    ;;
+
+  fstab-remove)
+    name="${2:-}"; valid_name "$name" || fail "nombre de entrada no valido"
+    fs_tools || fail "herramientas de montaje no disponibles"
+    line="$(fstab_block "$name")"
+    mp=""; if [[ -n "$line" ]]; then read -r -a f <<< "$line"; mp="${f[1]:-}"; fi
+    if [[ -n "$mp" ]] && service_mounted "$mp"; then
+      umount "$mp" >/dev/null 2>&1 || fail "no se pudo desmontar (ocupado)"
+    fi
+    tmp="$(mktemp)"
+    awk -v start="# BEGIN INFRAOPS $name" -v end="# END INFRAOPS $name" '
+      $0 == start { skip = 1; next }
+      $0 == end { skip = 0; next }
+      !skip { print }
+    ' /etc/fstab > "$tmp"
+    install -m 0644 -o root -g root "$tmp" /etc/fstab; rm -f "$tmp"
+    ;;
+
+  mkfs-state)
+    device="${2:-}"
+    [[ "$device" =~ ^/dev/[A-Za-z0-9/_.-]{1,200}$ ]] || fail "dispositivo no valido"
+    command -v blkid >/dev/null 2>&1 || { echo "0|0|0|"; exit 0; }
+    if [[ ! -b "$device" ]]; then echo "1|0|0|"; exit 0; fi
+    mounted=0
+    if command -v findmnt >/dev/null 2>&1 && [[ -n "$(findmnt -rn -S "$device" 2>/dev/null || true)" ]]; then mounted=1; fi
+    fstype="$(blkid -o value -s TYPE "$device" 2>/dev/null | head -n 1 || true)"
+    echo "1|1|${mounted}|${fstype}"
+    ;;
+
+  mkfs-run)
+    device="${2:-}"; fstype="${3:-}"; label="${4:-}"
+    [[ "$device" =~ ^/dev/[A-Za-z0-9/_.-]{1,200}$ && -b "$device" ]] || fail "el dispositivo no existe o no es un bloque"
+    valid_fstype "$fstype" || fail "tipo de filesystem no permitido"
+    if [[ -n "$label" ]]; then [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || fail "etiqueta no valida"; fi
+    if command -v findmnt >/dev/null 2>&1 && [[ -n "$(findmnt -rn -S "$device" 2>/dev/null || true)" ]]; then fail "el dispositivo esta montado"; fi
+    command -v mkfs >/dev/null 2>&1 || fail "mkfs no disponible"
+    if [[ -n "$label" ]]; then mkfs -t "$fstype" -L "$label" "$device" >/dev/null 2>&1 || fail "mkfs fallo"; else mkfs -t "$fstype" "$device" >/dev/null 2>&1 || fail "mkfs fallo"; fi
+    actual="$(blkid -o value -s TYPE "$device" 2>/dev/null | head -n 1 || true)"
+    [[ "$actual" == "$fstype" ]] || fail "no se pudo verificar el filesystem creado"
+    ;;
+
+  fs-state)
+    mp="${2:-}"
+    [[ "$mp" =~ ^/[A-Za-z0-9_./@+-]{0,255}$ && "$mp" != *".."* ]] || fail "punto de montaje no valido"
+    fs_tools || { echo "0|0|0|||||"; exit 0; }
+    if ! service_mounted "$mp"; then echo "1|0|0|||||"; exit 0; fi
+    fstype="$(findmnt -no FSTYPE --target "$mp" 2>/dev/null | head -n 1 || true)"
+    device="$(findmnt -no SOURCE --target "$mp" 2>/dev/null | head -n 1 || true)"
+    dev_size=0; fs_size=0
+    if command -v blockdev >/dev/null 2>&1 && [[ -b "$device" ]]; then dev_size="$(blockdev --getsize64 "$device" 2>/dev/null || echo 0)"; fi
+    fs_size="$(df -B1 --output=size "$mp" 2>/dev/null | tail -n 1 | tr -d '[:space:]' || echo 0)"
+    [[ "$dev_size" =~ ^[0-9]+$ ]] || dev_size=0
+    [[ "$fs_size" =~ ^[0-9]+$ ]] || fs_size=0
+    echo "1|1|1|${fstype}|${device}|${dev_size}|${fs_size}"
+    ;;
+
+  fs-expand)
+    mp="${2:-}"
+    [[ "$mp" =~ ^/[A-Za-z0-9_./@+-]{0,255}$ && "$mp" != *".."* ]] || fail "punto de montaje no valido"
+    service_mounted "$mp" || fail "el punto de montaje no esta montado"
+    fstype="$(findmnt -no FSTYPE --target "$mp" 2>/dev/null | head -n 1 || true)"
+    device="$(findmnt -no SOURCE --target "$mp" 2>/dev/null | head -n 1 || true)"
+    case "$fstype" in
+      ext4) command -v resize2fs >/dev/null 2>&1 || fail "resize2fs no disponible"; resize2fs "$device" >/dev/null 2>&1 || fail "resize2fs fallo" ;;
+      xfs) command -v xfs_growfs >/dev/null 2>&1 || fail "xfs_growfs no disponible"; xfs_growfs "$mp" >/dev/null 2>&1 || fail "xfs_growfs fallo" ;;
+      btrfs) command -v btrfs >/dev/null 2>&1 || fail "btrfs no disponible"; btrfs filesystem resize max "$mp" >/dev/null 2>&1 || fail "btrfs resize fallo" ;;
+      *) fail "filesystem no soportado para expansion" ;;
+    esac
+    ;;
+
+  *)
+    fail "accion no valida"
+    ;;
+esac

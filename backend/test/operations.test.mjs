@@ -188,6 +188,11 @@ function makeConnector() {
     booleans: new Map([["httpd_can_network_connect", false]]),
     apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
+  const linuxStorageState = {
+    lv: new Map(), snapshots: new Map(), fstab: new Map(),
+    mkfs: new Map([["/dev/sdb1", { fstype: "ext4", mounted: false }]]),
+    fs: new Map([["/srv/demo", { mounted: true, fstype: "ext4", device: "/dev/sdb1", deviceBytes: 2000000000, fsBytes: 1000000000 }]]),
+  };
   const linuxFsState = {
     acl: new Map([["/var/www/html/demo.txt", [{ type: "user", name: "www-data", permissions: "r--" }]]]),
     aclSnapshots: new Map(),
@@ -265,7 +270,7 @@ function makeConnector() {
   return {
     capabilities: [
       "windows.service", "windows.firewall", "windows.scheduled_task", "windows.iis",
-      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files",
+      "windows.identity", "windows.process", "windows.update", "windows.power", "windows.registry", "windows.storage", "windows.certificate", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage",
     ],
     calls,
     failNextPowerSchedule(value) { failNextPowerSchedule = value; },
@@ -1093,6 +1098,72 @@ function makeConnector() {
       else linuxFsState.samba.delete(name);
       return this.getLinuxSambaShareState(_server, _credentials, name);
     },
+    async getLinuxStorageInventory() {
+      calls.push(["getLinuxStorageInventory"]);
+      return { supported: true, mounts: [], fstab: [], lvm: { available: true, pvs: [], vgs: [{ name: "vg_demo", sizeBytes: 1000000000, freeBytes: 500000000, pvCount: 1 }], lvs: [] } };
+    },
+    async getLinuxLvmLvState(_server, _credentials, vg, lv) {
+      calls.push(["getLinuxLvmLvState", vg, lv]);
+      const size = linuxStorageState.lv.get(`${vg}/${lv}`);
+      return { available: true, present: size !== undefined, sizeBytes: size ?? null };
+    },
+    async createLinuxLvmLv(_server, _credentials, vg, lv, sizeMb) {
+      calls.push(["createLinuxLvmLv", vg, lv, sizeMb]);
+      linuxStorageState.lv.set(`${vg}/${lv}`, sizeMb * 1024 * 1024);
+      return this.getLinuxLvmLvState(_server, _credentials, vg, lv);
+    },
+    async removeLinuxLvmLv(_server, _credentials, vg, lv) {
+      calls.push(["removeLinuxLvmLv", vg, lv]);
+      linuxStorageState.lv.delete(`${vg}/${lv}`);
+      return this.getLinuxLvmLvState(_server, _credentials, vg, lv);
+    },
+    async getLinuxLvmSnapshotState(_server, _credentials, vg, snap) {
+      calls.push(["getLinuxLvmSnapshotState", vg, snap]);
+      const size = linuxStorageState.snapshots.get(`${vg}/${snap}`);
+      return { available: true, present: size !== undefined, sizeBytes: size ?? null };
+    },
+    async createLinuxLvmSnapshot(_server, _credentials, vg, _lv, snap, sizeMb) {
+      calls.push(["createLinuxLvmSnapshot", vg, snap, sizeMb]);
+      linuxStorageState.snapshots.set(`${vg}/${snap}`, sizeMb * 1024 * 1024);
+      return this.getLinuxLvmSnapshotState(_server, _credentials, vg, snap);
+    },
+    async removeLinuxLvmSnapshot(_server, _credentials, vg, snap) {
+      calls.push(["removeLinuxLvmSnapshot", vg, snap]);
+      linuxStorageState.snapshots.delete(`${vg}/${snap}`);
+      return this.getLinuxLvmSnapshotState(_server, _credentials, vg, snap);
+    },
+    async getLinuxFstabState(_server, _credentials, name) {
+      calls.push(["getLinuxFstabState", name]);
+      const entry = linuxStorageState.fstab.get(name);
+      return entry ? { available: true, present: true, mounted: Boolean(entry.mounted), device: entry.device, mountpoint: entry.mountpoint, fstype: entry.fstype, options: entry.options } : { available: true, present: false, mounted: false, device: null, mountpoint: null, fstype: null, options: null };
+    },
+    async setLinuxFstab(_server, _credentials, name, input) {
+      calls.push(["setLinuxFstab", name, input]);
+      if (input === null) linuxStorageState.fstab.delete(name);
+      else linuxStorageState.fstab.set(name, { ...input, mounted: true });
+      return this.getLinuxFstabState(_server, _credentials, name);
+    },
+    async getLinuxMkfsState(_server, _credentials, device) {
+      calls.push(["getLinuxMkfsState", device]);
+      const entry = linuxStorageState.mkfs.get(device);
+      return entry ? { available: true, exists: true, mounted: entry.mounted, fstype: entry.fstype } : { available: true, exists: false, mounted: false, fstype: null };
+    },
+    async runLinuxMkfs(_server, _credentials, device, fstype) {
+      calls.push(["runLinuxMkfs", device, fstype]);
+      linuxStorageState.mkfs.set(device, { fstype, mounted: false });
+      return this.getLinuxMkfsState(_server, _credentials, device);
+    },
+    async getLinuxFsState(_server, _credentials, mountpoint) {
+      calls.push(["getLinuxFsState", mountpoint]);
+      const entry = linuxStorageState.fs.get(mountpoint);
+      return entry ? { available: true, exists: true, ...entry } : { available: true, exists: false, mounted: false, fstype: null, device: null, deviceBytes: null, fsBytes: null };
+    },
+    async expandLinuxFilesystem(_server, _credentials, mountpoint) {
+      calls.push(["expandLinuxFilesystem", mountpoint]);
+      const entry = linuxStorageState.fs.get(mountpoint);
+      if (entry) entry.fsBytes = entry.deviceBytes;
+      return this.getLinuxFsState(_server, _credentials, mountpoint);
+    },
     async setLinuxSshDropIn(_server, _credentials, directive, content) {
       calls.push(["setLinuxSshDropIn", directive, content]);
       if (content === null) {
@@ -1238,7 +1309,7 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
 
     const catalog = await request("/api/operations/catalog", { cookie: admin1Cookie });
     assert.equal(catalog.status, 200);
-    assert.equal(catalog.json.operations.length, 75);
+    assert.equal(catalog.json.operations.length, 82);
     assert.ok(catalog.json.operations.every((entry) => entry.requiresApproval && entry.supportsDryRun && entry.allowed === true && entry.timeoutMs > 0 && entry.maxAttempts >= 1 && typeof entry.supportsRollback === "boolean" && entry.paramsSchema?.type === "object"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.scheduled_task.run" && entry.supportsRollback === false && entry.maxAttempts === 1));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "windows.firewall.rule.delete" && entry.supportsRollback === true));
@@ -1291,6 +1362,11 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.quota.set" && entry.risk === "change_critical"));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.nfs.export.set" && entry.supportsRollback === true));
     assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.samba.share.set" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.lvm.lv.create" && entry.supportsRollback === true));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.fs.mkfs" && entry.supportsRollback === false));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.fstab.entry.set" && entry.risk === "change_critical"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.fs.expand" && entry.os === "linux"));
+    assert.ok(catalog.json.operations.some((entry) => entry.id === "linux.lvm.snapshot.create" && entry.supportsRollback === true));
     assert.equal(catalog.json.integrity.algorithm, "sha256");
     assert.match(catalog.json.integrity.digest, /^[0-9a-f]{64}$/);
     assert.ok(catalog.json.operations.every((entry) => Array.isArray(entry.warnings) && entry.warnings.length > 0 && Array.isArray(entry.examples) && entry.examples.length > 0 && entry.requiredApprovals >= 1 && entry.maxOutputBytes >= 512 && typeof entry.idempotent === "boolean"));
@@ -3584,6 +3660,54 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     const sambaDisabled = await approveCriticalAndDrain(sambaDisableRequest.json.operation.id);
     assert.equal(sambaDisabled.status, "succeeded");
     assert.equal(JSON.parse(sambaDisabled.result).sambaShareState, "absent");
+
+    const lvRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.lvm.lv.create", serverId: linuxServer.id, params: { vgName: "vg_demo", lvName: "lv_demo", sizeMb: 512 } } });
+    assert.equal(lvRequest.status, 201);
+    const lvCreated = await approveCriticalAndDrain(lvRequest.json.operation.id);
+    assert.equal(lvCreated.status, "succeeded");
+    assert.equal(JSON.parse(lvCreated.result).lvmLvState, "present");
+    assert.ok(connector.calls.some((call) => call[0] === "createLinuxLvmLv" && call[1] === "vg_demo" && call[2] === "lv_demo" && call[3] === 512));
+    const duplicateLv = await request("/api/operations/preview", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.lvm.lv.create", serverId: linuxServer.id, params: { vgName: "vg_demo", lvName: "lv_demo", sizeMb: 512 } } });
+    assert.equal(duplicateLv.status, 400);
+
+    const snapshotRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.lvm.snapshot.create", serverId: linuxServer.id, params: { vgName: "vg_demo", lvName: "lv_demo", snapshotName: "snap_demo", sizeMb: 128 } } });
+    assert.equal(snapshotRequest.status, 201);
+    const snapshotCreated = await approveCriticalAndDrain(snapshotRequest.json.operation.id);
+    assert.equal(snapshotCreated.status, "succeeded");
+    assert.equal(JSON.parse(snapshotCreated.result).lvmSnapshotState, "present");
+    const snapshotRemoveRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.lvm.snapshot.remove", serverId: linuxServer.id, params: { vgName: "vg_demo", snapshotName: "snap_demo" } } });
+    assert.equal(snapshotRemoveRequest.status, 201);
+    const snapshotRemoved = await approveCriticalAndDrain(snapshotRemoveRequest.json.operation.id);
+    assert.equal(snapshotRemoved.status, "succeeded");
+    const lvRemoveRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.lvm.lv.remove", serverId: linuxServer.id, params: { vgName: "vg_demo", lvName: "lv_demo" } } });
+    assert.equal(lvRemoveRequest.status, 201);
+    const lvRemoved = await approveCriticalAndDrain(lvRemoveRequest.json.operation.id);
+    assert.equal(lvRemoved.status, "succeeded");
+
+    const fstabRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.fstab.entry.set", serverId: linuxServer.id, params: { name: "datos", enabled: true, device: "/dev/sdb1", mountpoint: "/srv/datos", fstype: "ext4", options: "defaults,noatime" } } });
+    assert.equal(fstabRequest.status, 201);
+    const fstabApplied = await approveCriticalAndDrain(fstabRequest.json.operation.id);
+    assert.equal(fstabApplied.status, "succeeded");
+    assert.equal(JSON.parse(fstabApplied.result).fstabState, "present");
+    const fstabDisable = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.fstab.entry.set", serverId: linuxServer.id, params: { name: "datos", enabled: false } } });
+    assert.equal(fstabDisable.status, 201);
+    const fstabRemoved = await approveCriticalAndDrain(fstabDisable.json.operation.id);
+    assert.equal(fstabRemoved.status, "succeeded");
+    assert.equal(JSON.parse(fstabRemoved.result).fstabState, "absent");
+
+    const mkfsRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.fs.mkfs", serverId: linuxServer.id, params: { device: "/dev/sdb1", fstype: "xfs", label: "datos" } } });
+    assert.equal(mkfsRequest.status, 201);
+    const mkfsApplied = await approveCriticalAndDrain(mkfsRequest.json.operation.id);
+    assert.equal(mkfsApplied.status, "succeeded");
+    assert.equal(JSON.parse(mkfsApplied.result).filesystemType, "xfs");
+    assert.ok(connector.calls.some((call) => call[0] === "runLinuxMkfs" && call[1] === "/dev/sdb1" && call[2] === "xfs"));
+
+    const expandRequest = await request("/api/operations", { method: "POST", cookie: admin1Cookie, body: { operationId: "linux.fs.expand", serverId: linuxServer.id, params: { mountpoint: "/srv/demo" } } });
+    assert.equal(expandRequest.status, 201);
+    const expanded = await approveCriticalAndDrain(expandRequest.json.operation.id);
+    assert.equal(expanded.status, "succeeded");
+    assert.equal(JSON.parse(expanded.result).filesystemState, "expanded");
+    assert.ok(connector.calls.some((call) => call[0] === "expandLinuxFilesystem" && call[1] === "/srv/demo"));
   } finally {
     server.close();
     await once(server, "close");

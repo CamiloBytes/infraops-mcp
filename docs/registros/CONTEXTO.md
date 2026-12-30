@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: almacenamiento local Linux
+
+### Objetivo
+
+Implementar almacenamiento local Linux: inventario de montajes/fstab/LVM, creación y eliminación de LV y snapshots LVM, entrada fstab con montaje/desmontaje, `mkfs` crítico y expansión online de filesystem.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.storage`, tipos `LinuxStorageInventory`, `LinuxLvmLvState`, `LinuxFstabState`, `LinuxMkfsState`, `LinuxFsState`, `LinuxStorageConnector`; `getLinuxStorageInventory` en `ServerInventoryConnector`.
+- `backend/src/connectors/linux-storage.ts` (nuevo): comando de inventario y parsers puros.
+- `backend/src/connectors/ssh-connector.ts`: implementación de `linux.storage` mediante `/usr/local/sbin/infraops-storage-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported:false` de inventario de almacenamiento.
+- `installer/helpers/infraops-storage-helper` (nuevo): helper root versionado (`inventory`, `lvm-lv-*`, `lvm-snapshot-*`, `fstab-*`, `mkfs-*`, `fs-*`).
+- `backend/src/operations/linux/storage.ts` (nuevo): `linux.lvm.lv.create`, `linux.lvm.lv.remove`, `linux.lvm.snapshot.create`, `linux.lvm.snapshot.remove`, `linux.fstab.entry.set`, `linux.fs.mkfs`, `linux.fs.expand`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 75 a 82 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `servers.linux_storage_inventory`.
+- `backend/test/linux-storage.test.mjs` (nuevo), `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`, `backend/test/capabilities.test.mjs`, `backend/test/mcp-diagnostics.test.mjs`, `backend/test/connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`, `docs/planes/PLAN_SUB_03_LINUX_Y_SERVICIOS_SERVIDOR.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` completo: 188 pruebas totales, 183 aprobadas, 0 fallidas y 5 omitidas.
+- Pendiente: bootstrap de `/usr/local/sbin/infraops-storage-helper` y sudoers, desplegar y validar en vivo inventario de almacenamiento y preflight negativo de LVM/fstab/mkfs/expansión sin tocar discos del servidor.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: archivos y permisos Linux (bloque 2.5)
 
 ### Objetivo

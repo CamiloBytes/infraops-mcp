@@ -17,6 +17,7 @@ import {
   type LinuxSecurityInventory,
   type LinuxSharesInventory,
   type LinuxSshConfigInventory,
+  type LinuxStorageInventory,
   type LinuxSystemInventory,
   type LinuxWebInventory,
   type ListeningPort,
@@ -694,6 +695,10 @@ export class InfrastructureService {
 
   async linuxSharesInventory(user: User, serverId: string): Promise<LinuxSharesInventory> {
     return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.shares_inventory", {}, (connector, server, credentials) => connector.getLinuxSharesInventory(server, credentials));
+  }
+
+  async linuxStorageInventory(user: User, serverId: string): Promise<LinuxStorageInventory> {
+    return this.connectorInvocation.invoke(user, serverId, connectorInvocationPresets.inventory, "linux.storage_inventory", {}, (connector, server, credentials) => connector.getLinuxStorageInventory(server, credentials));
   }
 
   async webDeployPlan(user: User, serverId: string, input: unknown) {

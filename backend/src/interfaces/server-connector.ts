@@ -337,6 +337,7 @@ export const connectorCapabilityIds = [
   "linux.power",
   "linux.security",
   "linux.files",
+  "linux.storage",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -846,6 +847,7 @@ export interface ServerInventoryConnector {
   getLinuxSecurityInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityInventory>;
   getLinuxQuotaInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxQuotaInventory>;
   getLinuxSharesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSharesInventory>;
+  getLinuxStorageInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxStorageInventory>;
 }
 
 export interface FirewallRuleUpdateRequest {
@@ -1155,6 +1157,67 @@ export interface LinuxFilesConnector {
   setLinuxNfsExport(server: ServerRecord, credentials: ServerCredentials, name: string, content: string | null): Promise<LinuxNfsExportState>;
   getLinuxSambaShareState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxSambaShareState>;
   setLinuxSambaShare(server: ServerRecord, credentials: ServerCredentials, name: string, root: string, path: string, readOnly: boolean, present: boolean): Promise<LinuxSambaShareState>;
+}
+
+export interface LinuxStorageInventory {
+  supported: boolean;
+  mounts: Array<{ device: string; mountpoint: string; fstype: string; options: string }>;
+  fstab: Array<{ spec: string; file: string; vfstype: string; options: string }>;
+  lvm: {
+    available: boolean;
+    pvs: Array<{ name: string; vg: string | null; sizeBytes: number | null; freeBytes: number | null }>;
+    vgs: Array<{ name: string; sizeBytes: number | null; freeBytes: number | null; pvCount: number | null }>;
+    lvs: Array<{ name: string; vg: string; sizeBytes: number | null; attr: string | null; snapshot: boolean }>;
+  };
+}
+
+export interface LinuxLvmLvState {
+  available: boolean;
+  present: boolean;
+  sizeBytes: number | null;
+}
+
+export interface LinuxFstabState {
+  available: boolean;
+  present: boolean;
+  mounted: boolean;
+  device: string | null;
+  mountpoint: string | null;
+  fstype: string | null;
+  options: string | null;
+}
+
+export interface LinuxMkfsState {
+  available: boolean;
+  exists: boolean;
+  mounted: boolean;
+  fstype: string | null;
+}
+
+export interface LinuxFsState {
+  available: boolean;
+  exists: boolean;
+  mounted: boolean;
+  fstype: string | null;
+  device: string | null;
+  deviceBytes: number | null;
+  fsBytes: number | null;
+}
+
+export interface LinuxStorageConnector {
+  getLinuxStorageInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxStorageInventory>;
+  getLinuxLvmLvState(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string): Promise<LinuxLvmLvState>;
+  createLinuxLvmLv(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string, sizeMb: number): Promise<LinuxLvmLvState>;
+  removeLinuxLvmLv(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string): Promise<LinuxLvmLvState>;
+  getLinuxLvmSnapshotState(server: ServerRecord, credentials: ServerCredentials, vg: string, snapshot: string): Promise<LinuxLvmLvState>;
+  createLinuxLvmSnapshot(server: ServerRecord, credentials: ServerCredentials, vg: string, lv: string, snapshot: string, sizeMb: number): Promise<LinuxLvmLvState>;
+  removeLinuxLvmSnapshot(server: ServerRecord, credentials: ServerCredentials, vg: string, snapshot: string): Promise<LinuxLvmLvState>;
+  getLinuxFstabState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxFstabState>;
+  setLinuxFstab(server: ServerRecord, credentials: ServerCredentials, name: string, input: { device: string; mountpoint: string; fstype: string; options: string } | null): Promise<LinuxFstabState>;
+  getLinuxMkfsState(server: ServerRecord, credentials: ServerCredentials, device: string): Promise<LinuxMkfsState>;
+  runLinuxMkfs(server: ServerRecord, credentials: ServerCredentials, device: string, fstype: string, label: string | null): Promise<LinuxMkfsState>;
+  getLinuxFsState(server: ServerRecord, credentials: ServerCredentials, mountpoint: string): Promise<LinuxFsState>;
+  expandLinuxFilesystem(server: ServerRecord, credentials: ServerCredentials, mountpoint: string): Promise<LinuxFsState>;
 }
 
 export interface LinuxSystemInventory {
@@ -1597,6 +1660,7 @@ export interface ConnectorCapabilityMap {
   "linux.power": LinuxPowerConnector;
   "linux.security": LinuxSecurityConnector;
   "linux.files": LinuxFilesConnector;
+  "linux.storage": LinuxStorageConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;
