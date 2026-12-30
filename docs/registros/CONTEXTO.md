@@ -22,7 +22,7 @@ Ampliar la cobertura web con inventario TLS de certificados y listeners activos 
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 9 aprobadas, 0 fallidas.
-- Pendiente: desplegar y validar `servers.linux_tls_inventory` en `.130`; gestión de vhosts TLS (carga/renovación de certificados/claves) pendiente.
+- `270f5f4` desplegado y validado en `.130`: `servers.linux_tls_inventory` → `supported=true`, 1 certificado (`/etc/ssl/certs/ssl-cert-snakeoil.pem`, `CN=infraops`, vence `2036-12-27`, 3649 días restantes) y 0 listeners TLS activos en 443/8443/9443 (nginx sirve solo HTTP en 80). Queda pendiente la gestión de vhosts TLS (carga/renovación de certificados/claves).
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: multi-distro y CI
 
