@@ -9,11 +9,13 @@ FILE=/etc/systemd/journald.conf.d/90-infraops-retention.conf
 journal_available() { /usr/bin/systemctl is-active --quiet systemd-journald 2>/dev/null; }
 reload_journal() { /usr/bin/systemctl restart systemd-journald >/dev/null 2>&1 || fail "no se pudo reiniciar systemd-journald"; }
 valid_content() {
-  local content="$1" line1 rest line2 tail value
+  local content="$1" line1 rest="" line2="" tail="" value
   line1="${content%%$'\n'*}"
-  rest="${content#*$'\n'}"
-  line2="${rest%%$'\n'*}"
-  tail="${rest#*$'\n'}"
+  if [[ "$content" == *$'\n'* ]]; then rest="${content#*$'\n'}"; fi
+  if [[ -n "$rest" ]]; then
+    line2="${rest%%$'\n'*}"
+    if [[ "$rest" == *$'\n'* ]]; then tail="${rest#*$'\n'}"; fi
+  fi
   [[ "$line1" == "[Journal]" ]] || return 1
   [[ "$line2" == SystemMaxUse=* ]] || return 1
   value="${line2#SystemMaxUse=}"
