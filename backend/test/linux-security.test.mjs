@@ -21,6 +21,7 @@ const inventoryFixture = [
   "SELINUX_BOOLEAN=httpd_can_network_relay=on",
   "APPARMOR_AVAILABLE=1",
   "APPARMOR_ENABLED=1",
+  "APPARMOR_MANAGEABLE=1",
   "APPARMOR_PROFILE=docker-default=enforce",
   "APPARMOR_PROFILE=/usr/sbin/cupsd=complain",
 ].join("\n");
@@ -40,6 +41,7 @@ test("inventario de seguridad Linux: parsea SELinux y AppArmor normalizados", ()
   assert.deepEqual(inventory.apparmor, {
     available: true,
     enabled: true,
+    manageable: true,
     profiles: [
       { name: "/usr/sbin/cupsd", mode: "complain" },
       { name: "docker-default", mode: "enforce" },
@@ -52,6 +54,7 @@ test("inventario de seguridad Linux: parsea SELinux y AppArmor normalizados", ()
   assert.equal(empty.selinux.available, false);
   assert.equal(empty.selinux.mode, null);
   assert.equal(empty.apparmor.enabled, false);
+  assert.equal(empty.apparmor.manageable, false);
 });
 
 test("SSH: seguridad Linux usa el helper root con estados y cambios validados", async () => {
@@ -67,7 +70,7 @@ test("SSH: seguridad Linux usa el helper root con estados y cambios validados", 
     if (command === "sudo -n /usr/local/sbin/infraops-security-helper selinux-mode-set enforcing") { selinuxMode = "enforcing"; return ""; }
     if (command === "sudo -n /usr/local/sbin/infraops-security-helper selinux-boolean-state httpd_can_network_connect 2>/dev/null || true") return `1|1|${booleanValue}\n`;
     if (command === "sudo -n /usr/local/sbin/infraops-security-helper selinux-boolean-set httpd_can_network_connect on") { booleanValue = "on"; return ""; }
-    if (command === "sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-state 'docker-default' 2>/dev/null || true") return `1|1|${apparmorMode}\n`;
+    if (command === "sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-state 'docker-default' 2>/dev/null || true") return `1|1|${apparmorMode}|1\n`;
     if (command === "sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-set 'docker-default' complain") { apparmorMode = "complain"; return ""; }
     throw new Error(`comando no esperado: ${command}`);
   });
@@ -80,8 +83,8 @@ test("SSH: seguridad Linux usa el helper root con estados y cambios validados", 
   assert.deepEqual(await connector.setLinuxSelinuxMode(serverRecord, credentials, "permissive"), { available: true, mode: "permissive" });
   assert.deepEqual(await connector.getLinuxSelinuxBooleanState(serverRecord, credentials, "httpd_can_network_connect"), { available: true, exists: true, enabled: false });
   assert.deepEqual(await connector.setLinuxSelinuxBoolean(serverRecord, credentials, "httpd_can_network_connect", true), { available: true, exists: true, enabled: true });
-  assert.deepEqual(await connector.getLinuxApparmorProfileState(serverRecord, credentials, "docker-default"), { available: true, exists: true, mode: "enforce" });
-  assert.deepEqual(await connector.setLinuxApparmorProfileMode(serverRecord, credentials, "docker-default", "complain"), { available: true, exists: true, mode: "complain" });
+  assert.deepEqual(await connector.getLinuxApparmorProfileState(serverRecord, credentials, "docker-default"), { available: true, exists: true, mode: "enforce", manageable: true });
+  assert.deepEqual(await connector.setLinuxApparmorProfileMode(serverRecord, credentials, "docker-default", "complain"), { available: true, exists: true, mode: "complain", manageable: true });
   await assert.rejects(() => connector.getLinuxSelinuxBooleanState(serverRecord, credentials, "booleano_no_permitido"), /no está permitido/);
   await assert.rejects(() => connector.getLinuxApparmorProfileState(serverRecord, credentials, "bad profile;rm"), /perfil AppArmor/);
   await assert.rejects(() => connector.setLinuxSelinuxMode(serverRecord, credentials, "disabled"), /modo SELinux/);

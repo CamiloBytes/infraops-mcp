@@ -186,7 +186,7 @@ function makeConnector() {
   const linuxSecurityState = {
     selinux: { available: true, mode: "enforcing", policy: "targeted" },
     booleans: new Map([["httpd_can_network_connect", false]]),
-    apparmor: { available: true, profiles: new Map([["docker-default", "enforce"]]) },
+    apparmor: { available: true, manageable: true, profiles: new Map([["docker-default", "enforce"]]) },
   };
   const sshDefaultValues = {
     permitrootlogin: "prohibit-password",
@@ -290,13 +290,14 @@ function makeConnector() {
     failNextLinuxWebAction(value) { failNextLinuxWebAction = value; },
     setLinuxPowerState(value) { linuxPowerState = { ...value }; },
     failNextLinuxPowerSchedule(value) { failNextLinuxPowerSchedule = value; },
-    setLinuxSecurityState({ selinuxAvailable, selinuxMode, apparmorAvailable }) {
+    setLinuxSecurityState({ selinuxAvailable, selinuxMode, apparmorAvailable, apparmorManageable }) {
       if (selinuxAvailable !== undefined) {
         linuxSecurityState.selinux.available = selinuxAvailable;
         if (!selinuxAvailable) linuxSecurityState.selinux.mode = null;
       }
       if (selinuxMode !== undefined) linuxSecurityState.selinux.mode = selinuxMode;
       if (apparmorAvailable !== undefined) linuxSecurityState.apparmor.available = apparmorAvailable;
+      if (apparmorManageable !== undefined) linuxSecurityState.apparmor.manageable = apparmorManageable;
     },
     failNextServiceControl(value) { failNextServiceControl = value; },
     failNextFirewallDelete(value) { failNextFirewallDelete = value; },
@@ -970,8 +971,9 @@ function makeConnector() {
           booleans: [...linuxSecurityState.booleans.entries()].map(([name, enabled]) => ({ name, enabled })),
         },
         apparmor: {
-          available: true,
+          available: linuxSecurityState.apparmor.available,
           enabled: true,
+          manageable: linuxSecurityState.apparmor.manageable,
           profiles: [...linuxSecurityState.apparmor.profiles.entries()].map(([name, mode]) => ({ name, mode })),
         },
       };
@@ -997,7 +999,7 @@ function makeConnector() {
     async getLinuxApparmorProfileState(_server, _credentials, profile) {
       calls.push(["getLinuxApparmorProfileState", profile]);
       const mode = linuxSecurityState.apparmor.profiles.get(profile) ?? null;
-      return { available: linuxSecurityState.apparmor.available, exists: mode !== null, mode };
+      return { available: linuxSecurityState.apparmor.available, exists: mode !== null, mode, manageable: linuxSecurityState.apparmor.manageable };
     },
     async setLinuxApparmorProfileMode(_server, _credentials, profile, mode) {
       calls.push(["setLinuxApparmorProfileMode", profile, mode]);
@@ -3371,6 +3373,13 @@ test("motor de operaciones: catálogo, solicitud, aprobación, ejecución y roll
     });
     assert.equal(missingProfile.status, 400);
     assert.match(missingProfile.json.error, /no existe en el servidor/);
+    connector.setLinuxSecurityState({ apparmorManageable: false });
+    const missingTooling = await request("/api/operations/preview", {
+      method: "POST", cookie: admin1Cookie,
+      body: { operationId: "linux.apparmor.profile.set_mode", serverId: linuxServer.id, params: { profile: "docker-default", mode: "enforce" } },
+    });
+    assert.equal(missingTooling.status, 400);
+    assert.match(missingTooling.json.error, /aa-enforce\/aa-complain/);
     connector.setLinuxSecurityState({ selinuxAvailable: false });
     const selinuxUnavailable = await request("/api/operations/preview", {
       method: "POST", cookie: admin1Cookie,

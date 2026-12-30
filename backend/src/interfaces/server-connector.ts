@@ -1043,6 +1043,7 @@ export interface LinuxSecurityInventory {
   apparmor: {
     available: boolean;
     enabled: boolean;
+    manageable: boolean;
     profiles: Array<{ name: string; mode: "enforce" | "complain" }>;
   };
 }
@@ -1062,6 +1063,7 @@ export interface LinuxApparmorProfileState {
   available: boolean;
   exists: boolean;
   mode: LinuxApparmorMode | null;
+  manageable: boolean;
 }
 
 export interface LinuxSecurityConnector {

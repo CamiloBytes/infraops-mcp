@@ -27,7 +27,7 @@ export function emptyLinuxSecurityInventory(supported = true): LinuxSecurityInve
   return {
     supported,
     selinux: { available: false, mode: null, policy: null, booleans: [] },
-    apparmor: { available: false, enabled: false, profiles: [] },
+    apparmor: { available: false, enabled: false, manageable: false, profiles: [] },
   };
 }
 
@@ -51,6 +51,8 @@ export function parseLinuxSecurityInventory(raw: string): LinuxSecurityInventory
       inventory.apparmor.available = line.slice("APPARMOR_AVAILABLE=".length).trim() === "1";
     } else if (line.startsWith("APPARMOR_ENABLED=")) {
       inventory.apparmor.enabled = line.slice("APPARMOR_ENABLED=".length).trim() === "1";
+    } else if (line.startsWith("APPARMOR_MANAGEABLE=")) {
+      inventory.apparmor.manageable = line.slice("APPARMOR_MANAGEABLE=".length).trim() === "1";
     } else if (line.startsWith("APPARMOR_PROFILE=")) {
       const match = /^(.{1,200})=(enforce|complain)$/.exec(line.slice("APPARMOR_PROFILE=".length).trim());
       if (match?.[1] && profiles.size < 200) profiles.set(match[1], match[2] as "enforce" | "complain");

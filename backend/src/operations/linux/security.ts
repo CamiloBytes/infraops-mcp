@@ -154,13 +154,14 @@ export const linuxSecurityOperations = [
       return {
         value,
         target: `apparmor:profile:${profile}`,
-        snapshot: { available: state.available, exists: state.exists, mode: state.mode, profile },
+        snapshot: { available: state.available, exists: state.exists, mode: state.mode, profile, manageable: state.manageable },
       };
     },
     requestedValue: (params) => String(params.mode),
     validateState(state, { params }) {
-      const snapshot = state.snapshot as { available?: boolean; exists?: boolean; mode?: string | null } | undefined;
+      const snapshot = state.snapshot as { available?: boolean; exists?: boolean; mode?: string | null; manageable?: boolean } | undefined;
       if (snapshot?.available !== true) failPrecondition("AppArmor no está disponible en el servidor");
+      if (snapshot?.manageable !== true) failPrecondition("Las utilidades aa-enforce/aa-complain no están instaladas en el servidor; instala apparmor-utils");
       if (snapshot.exists !== true) failPrecondition("El perfil AppArmor no existe en el servidor");
       if (state.value === params.mode) failPrecondition(`El perfil AppArmor ya está en modo ${params.mode}`);
     },

@@ -1192,7 +1192,7 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
     return {
       supported: false,
       selinux: { available: false, mode: null, policy: null, booleans: [] },
-      apparmor: { available: false, enabled: false, profiles: [] },
+      apparmor: { available: false, enabled: false, manageable: false, profiles: [] },
     };
   }
 

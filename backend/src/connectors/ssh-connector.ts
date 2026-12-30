@@ -1230,8 +1230,13 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async getLinuxApparmorProfileState(server: ServerRecord, credentials: ServerCredentials, profile: string): Promise<LinuxApparmorProfileState> {
     const safeProfile = this.validateLinuxApparmorProfile(profile);
     const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-security-helper apparmor-profile-state ${shellQuote(safeProfile)} 2>/dev/null || true`);
-    const [available, exists, mode] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", "0", ""];
-    return { available: available === "1", exists: exists === "1", mode: mode === "enforce" || mode === "complain" ? mode : null };
+    const [available, exists, mode, manageable] = raw.trim().split(/\r?\n/).pop()?.split("|") ?? ["0", "0", "", "0"];
+    return {
+      available: available === "1",
+      exists: exists === "1",
+      mode: mode === "enforce" || mode === "complain" ? mode : null,
+      manageable: manageable === "1",
+    };
   }
 
   async setLinuxApparmorProfileMode(server: ServerRecord, credentials: ServerCredentials, profile: string, mode: LinuxApparmorMode): Promise<LinuxApparmorProfileState> {

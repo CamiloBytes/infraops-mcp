@@ -24,7 +24,9 @@ Implementar el bloque de seguridad del host Linux: inventario de SELinux/AppArmo
 
 - `pnpm --filter @infraops/backend build`: correcto.
 - Pruebas dirigidas (`linux-security.test.mjs`, `operations.test.mjs`, `capabilities.test.mjs`, `mcp-diagnostics.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`): 47 aprobadas, 0 fallidas (antes de la suite completa final).
-- Pendiente: bootstrap del helper y regla sudoers `/usr/local/sbin/infraops-security-helper *`, desplegar y validar en vivo inventario AppArmor, preflight negativo de SELinux y, si `aa-enforce`/`aa-complain` están disponibles, cambio de modo de un perfil con aprobaciones y reversión.
+- Bootstrap del helper y regla sudoers `/usr/local/sbin/infraops-security-helper *` realizados; backend desplegado (`1faf237`).
+- Validado en vivo: `servers.linux_security_inventory` devolvió `selinux.available=false` y AppArmor disponible/habilitado con 112 perfiles; `linux.selinux.mode.set` y `linux.selinux.boolean.set` rechazaron en preflight por SELinux no habilitado.
+- Intento AppArmor (`1db166a2-dbcd-4b01-86fc-5512d280bd69`, perfil `who` `enforce→complain`, 2 aprobaciones): falló con `aa-complain no esta disponible`; la verificación posterior confirmó que el perfil siguió en `enforce` (sin cambio real) y el rollback reportó `failed` porque `aa-enforce` tampoco existe. Corrección: `apparmor.manageable` en inventario/estado, preflight que rechaza si faltan `aa-enforce`/`aa-complain`, y `apparmor-utils` agregado a la allowlist integrada de `linux.package.install`. Pendiente actualizar helper/desplegar corrección, instalar `apparmor-utils` vía `linux.package.install` y repetir toggle + reversión.
 
 ## Avance — 2026-12-30 — Plataforma / Tiempo real WebSocket en todo el panel
 
