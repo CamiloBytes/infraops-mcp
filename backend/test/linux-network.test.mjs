@@ -16,7 +16,7 @@ test("linux network: Debian con ifupdown no marca systemd-networkd solo por exis
     "search localdomain",
     "==PROVIDER==",
     "HAVE:networkctl",
-    "IFUPDOWN_ACTIVE=1",
+    "IFUPDOWN_PRESENT=1",
   ].join("\n"));
   assert.equal(inventory.supported, true);
   assert.deepEqual(inventory.providers, { netplan: false, networkManager: false, networkd: false, ifupdown: true });

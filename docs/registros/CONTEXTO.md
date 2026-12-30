@@ -12,7 +12,7 @@ Cerrar dos huecos del Subplan 03: verificar restauración de backups locales en 
 - `installer/helpers/infraops-backup-helper`: nueva acción `verify <nombre>` que valida rutas del tar, extrae en un directorio temporal aislado, cuenta entradas y limpia el temporal sin tocar el sistema.
 - `backend/src/operations/linux/backup.ts`: nueva operación `linux.backup.verify` (1 aprobación, sin rollback, `restoreVerified=true` al completar).
 - `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/ssh-connector.ts`: método `verifyLinuxBackup`.
-- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/linux-network.ts`, `backend/src/connectors/winrm-connector.ts`: proveedor `ifupdown` en `servers.linux_network_inventory` detectado solo si `networking` está activo y existe `ifup`.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/linux-network.ts`, `backend/src/connectors/winrm-connector.ts`: proveedor `ifupdown` en `servers.linux_network_inventory` detectado por `/etc/network/interfaces` y binario `ifup` (sin depender de que `networking.service` esté activo).
 - `installer/helpers/infraops-security-helper`: mensaje de error más claro si un perfil AppArmor (por ejemplo un subperfil) no cambia de modo.
 - `backend/test/linux-network.test.mjs`, `backend/test/operations.test.mjs`, `backend/test/operations-lifecycle.test.mjs`: cobertura del nuevo proveedor, operación y catálogo de 95 operaciones.
 - `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/guias/MATRIZ_PARIDAD_LINUX_WINDOWS.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
