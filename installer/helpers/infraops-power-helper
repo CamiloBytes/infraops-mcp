@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+fail() { echo "$1" >&2; exit 1; }
+STATE_FILE=/run/infraops-power.state
+TIMER_UNIT=infraops-power.timer
+SERVICE_UNIT=infraops-power.service
+
+timer_active() { /usr/bin/systemctl is-active --quiet "$TIMER_UNIT" 2>/dev/null; }
+
+stop_units() {
+  /usr/bin/systemctl stop "$TIMER_UNIT" "$SERVICE_UNIT" >/dev/null 2>&1 || true
+  /usr/bin/systemctl reset-failed "$TIMER_UNIT" "$SERVICE_UNIT" >/dev/null 2>&1 || true
+}
+
+cleanup_stale() {
+  if ! timer_active; then
+    rm -f "$STATE_FILE"
+  fi
+}
+
+read_state() {
+  local action scheduled_at
+  if [[ ! -f "$STATE_FILE" ]] || ! timer_active; then
+    [[ -f "$STATE_FILE" ]] && rm -f "$STATE_FILE"
+    echo "none"
+    return 0
+  fi
+  IFS='|' read -r action scheduled_at < "$STATE_FILE" || true
+  if [[ ( "$action" != "restart" && "$action" != "shutdown" ) || -z "${scheduled_at:-}" ]]; then
+    stop_units
+    rm -f "$STATE_FILE"
+    echo "none"
+    return 0
+  fi
+  echo "scheduled|${action}|${scheduled_at}"
+}
+
+case "${1:-}" in
+  state)
+    read_state
+    ;;
+  schedule)
+    action="${2:-}"; delay="${3:-}"
+    [[ "$action" == "restart" || "$action" == "shutdown" ]] || fail "accion de energia no valida"
+    [[ "$delay" =~ ^[0-9]{1,4}$ ]] && (( delay >= 30 && delay <= 3600 )) || fail "aviso de energia no valido"
+    command -v systemd-run >/dev/null 2>&1 || fail "systemd-run no disponible"
+    cleanup_stale
+    if timer_active || [[ -f "$STATE_FILE" ]]; then
+      fail "ya existe una accion de energia programada"
+    fi
+    stop_units
+    if [[ "$action" == "restart" ]]; then power_action="reboot"; else power_action="poweroff"; fi
+    now="$(date +%s)"
+    scheduled_at="$(date -u -d "@$(( now + delay ))" +%Y-%m-%dT%H:%M:%SZ)"
+    /usr/bin/systemd-run --unit=infraops-power --on-active="${delay}s" --timer-property=AccuracySec=1s \
+      /usr/bin/systemctl "$power_action" >/dev/null 2>&1 || fail "no se pudo programar la accion de energia"
+    timer_active || { stop_units; fail "el temporizador de energia no quedo activo"; }
+    printf '%s|%s\n' "$action" "$scheduled_at" > "$STATE_FILE"
+    chmod 0600 "$STATE_FILE"
+    chown root:root "$STATE_FILE"
+    read_state
+    ;;
+  cancel)
+    cleanup_stale
+    if [[ ! -f "$STATE_FILE" ]] && ! timer_active; then
+      fail "no hay accion de energia programada"
+    fi
+    stop_units
+    rm -f "$STATE_FILE"
+    read_state
+    ;;
+  *) fail "accion no valida" ;;
+esac

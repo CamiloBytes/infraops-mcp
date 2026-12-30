@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+fail() { echo "$1" >&2; exit 1; }
+action="${1:-}"
+service="${2:-}"
+port="${3:-}"
+[[ "$action" == "prepare" ]] || fail "accion no valida"
+[[ "$service" == "nginx" || "$service" == "apache2" || "$service" == "haproxy" || "$service" == "caddy" ]] || fail "servicio web no valido"
+[[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1 && port <= 65535 )) || fail "puerto no valido"
+
+restart_service() {
+  local unit="$1"
+  /usr/bin/systemctl restart "$unit" >/dev/null 2>&1 || fail "no se pudo reiniciar ${unit}"
+  /usr/bin/systemctl is-active --quiet "$unit" 2>/dev/null || fail "${unit} no quedo activo"
+}
+
+prepare_nginx() {
+  (( port == 80 )) || fail "nginx solo se prepara en el puerto 80"
+  command -v nginx >/dev/null 2>&1 || fail "nginx no esta instalado"
+  [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]] || fail "configuracion de nginx no disponible"
+  if [[ ! -f /etc/nginx/sites-available/default ]]; then
+    cat > /etc/nginx/sites-available/default <<'EOF'
+# INFRAOPS MANAGED DEFAULT SITE
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    root /var/www/html;
+    index index.html index.htm;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+EOF
+    chmod 0644 /etc/nginx/sites-available/default
+    chown root:root /etc/nginx/sites-available/default
+  fi
+  ln -sfn ../sites-available/default /etc/nginx/sites-enabled/default
+  nginx -t >/dev/null 2>&1 || fail "configuracion de nginx invalida"
+  restart_service nginx
+}
+
+prepare_apache2() {
+  command -v apache2ctl >/dev/null 2>&1 || fail "apache2 no esta instalado"
+  [[ -f /etc/apache2/ports.conf ]] || fail "configuracion de apache2 no disponible"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  grep -vE '^[[:space:]]*Listen[[:space:]]' /etc/apache2/ports.conf > "$tmp" || true
+  printf 'Listen %s\n' "$port" >> "$tmp"
+  install -m 0644 -o root -g root "$tmp" /etc/apache2/ports.conf
+  rm -f "$tmp"
+  trap - EXIT
+  if [[ -d /etc/apache2/sites-enabled ]]; then
+    rm -f /etc/apache2/sites-enabled/000-default.conf /etc/apache2/sites-enabled/000-default
+  fi
+  apache2ctl configtest >/dev/null 2>&1 || fail "configuracion de apache2 invalida"
+  restart_service apache2
+}
+
+prepare_haproxy() {
+  command -v haproxy >/dev/null 2>&1 || fail "haproxy no esta instalado"
+  [[ -d /etc/haproxy ]] || fail "directorio de haproxy no disponible"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  cat > "$tmp" <<EOF
+# INFRAOPS MANAGED HAPROXY CONFIG
+global
+    daemon
+    maxconn 256
+
+defaults
+    mode http
+    timeout connect 5s
+    timeout client 30s
+    timeout server 30s
+
+frontend infraops_frontend
+    bind *:${port}
+    http-request return status 200 content-type text/plain string "infraops"
+EOF
+  haproxy -c -f "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; trap - EXIT; fail "configuracion de haproxy invalida"; }
+  install -m 0644 -o root -g root "$tmp" /etc/haproxy/haproxy.cfg
+  rm -f "$tmp"
+  trap - EXIT
+  restart_service haproxy
+}
+
+prepare_caddy() {
+  command -v caddy >/dev/null 2>&1 || fail "caddy no esta instalado"
+  [[ -d /etc/caddy ]] || install -d -m 0755 -o root -g root /etc/caddy
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  cat > "$tmp" <<EOF
+# INFRAOPS MANAGED CADDYFILE
+:${port} {
+    root * /var/www/html
+    file_server
+}
+EOF
+  caddy validate --config "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; trap - EXIT; fail "configuracion de caddy invalida"; }
+  install -m 0644 -o root -g root "$tmp" /etc/caddy/Caddyfile
+  rm -f "$tmp"
+  trap - EXIT
+  restart_service caddy
+}
+
+case "$service" in
+  nginx) prepare_nginx ;;
+  apache2) prepare_apache2 ;;
+  haproxy) prepare_haproxy ;;
+  caddy) prepare_caddy ;;
+esac

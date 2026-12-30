@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+fail() { echo "$1" >&2; exit 1; }
+action="${1:-}"
+server="${2:-}"
+site="${3:-}"
+[[ "$server" == "nginx" || "$server" == "apache2" ]] || fail "servidor web no valido"
+[[ "$site" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ && "$site" != *..* ]] || fail "nombre de sitio no valido"
+
+site_paths() {
+  if [[ "$server" == "nginx" ]]; then
+    AVAILABLE="/etc/nginx/sites-available/${site}"
+    ENABLED="/etc/nginx/sites-enabled/${site}"
+    AVAILABLE_DIR=/etc/nginx/sites-available
+    ENABLED_DIR=/etc/nginx/sites-enabled
+  else
+    AVAILABLE="/etc/apache2/sites-available/${site}.conf"
+    ENABLED="/etc/apache2/sites-enabled/${site}.conf"
+    AVAILABLE_DIR=/etc/apache2/sites-available
+    ENABLED_DIR=/etc/apache2/sites-enabled
+  fi
+}
+site_paths
+
+case "$action" in
+  create)
+    port="${4:-}"; server_name="${5:-}"; document_root="${6:-}"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1 && port <= 65535 )) || fail "puerto no valido"
+    [[ "$server_name" =~ ^[A-Za-z0-9*_.-]{1,253}$ ]] || fail "serverName no valido"
+    [[ "$document_root" =~ ^/[A-Za-z0-9._/-]{1,511}$ ]] || fail "documentRoot no valido"
+    IFS='/' read -r -a segments <<< "$document_root"
+    for segment in "${segments[@]}"; do
+      [[ "$segment" != "." && "$segment" != ".." ]] || fail "documentRoot no valido"
+    done
+    [[ -d "$AVAILABLE_DIR" && -d "$ENABLED_DIR" ]] || fail "directorios del servidor web no disponibles"
+    [[ ! -e "$AVAILABLE" && ! -L "$AVAILABLE" ]] || fail "el sitio ya existe en sites-available"
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    if [[ "$server" == "nginx" ]]; then
+      cat > "$tmp" <<EOF
+# INFRAOPS MANAGED SITE ${site}
+server {
+    listen ${port};
+    listen [::]:${port};
+    server_name ${server_name};
+    root ${document_root};
+    index index.html index.htm;
+
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+}
+EOF
+    else
+      cat > "$tmp" <<EOF
+# INFRAOPS MANAGED SITE ${site}
+<VirtualHost *:${port}>
+    ServerName ${server_name}
+    DocumentRoot "${document_root}"
+    <Directory "${document_root}">
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
+</VirtualHost>
+EOF
+    fi
+    install -m 0644 -o root -g root "$tmp" "$AVAILABLE"
+    if [[ "$server" == "nginx" ]]; then
+      ln -sfn "../sites-available/${site}" "$ENABLED"
+    else
+      ln -sfn "../sites-available/${site}.conf" "$ENABLED"
+    fi
+    rm -f "$tmp"
+    trap - EXIT
+    ;;
+  remove)
+    rm -f "$ENABLED" "$AVAILABLE"
+    ;;
+  *) fail "accion no valida" ;;
+esac

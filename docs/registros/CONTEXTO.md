@@ -1,5 +1,31 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: helpers root versionados y runbooks Linux
+
+### Objetivo
+
+Versionar en el repositorio los helpers root que faltaban (acceso/SSH, energía y web) y añadir runbooks Linux aprobados con las operaciones existentes.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-access-helper` (nuevo): `ssh-key state|add|remove` sobre `authorized_keys` de usuarios no críticos y `sudoers-template state|apply|remove` para `service_status`, `service_reload` y `log_readonly` con validación `visudo`.
+- `installer/helpers/infraops-power-helper` (nuevo): `state|schedule|cancel` con timer transitorio `infraops-power.timer`/`infraops-power.service` y archivo de estado en `/run`.
+- `installer/helpers/infraops-nginx-site` (nuevo): `enable|disable` de sitios nginx con validación de nombre y enlace en `sites-enabled`.
+- `installer/helpers/infraops-web-site` (nuevo): `create|remove` de vhosts controlados para nginx y Apache con plantilla fija y enlace habilitado.
+- `installer/helpers/infraops-web-engine` (nuevo): `prepare` para nginx (puerto 80), Apache, HAProxy y Caddy con validación de configuración y reinicio del servicio.
+- `backend/src/operations/runbooks.ts`: plantillas Linux `linux-firewall-allow-https`, `linux-reload-nginx`, `linux-backup-configs`, `linux-journald-retention-200m` y `linux-scheduled-maintenance-restart`.
+- `backend/test/helpers-versioned.test.mjs` (nuevo): verifica que todo helper `/usr/local/sbin/infraops-*` referenciado por el backend exista en `installer/helpers/`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n` correcto en los 5 helpers nuevos.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: `helpers-versioned` 1/1 y `operations-engine`/`operations` 37/37 correctas.
+- Pendiente de validar en vivo en Debian: actualizar `installer/helpers`, añadir sudoers para `infraops-access-helper`, `infraops-power-helper`, `infraops-nginx-site`, `infraops-web-site` e `infraops-web-engine`, y probar acceso/energía/web.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo Debian 13 y corrección de inventario de red
 
 ### Objetivo

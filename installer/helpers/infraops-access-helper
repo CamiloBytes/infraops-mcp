@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+fail() { echo "$1" >&2; exit 1; }
+valid_name() { [[ "${1:-}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+valid_template() { [[ "${1:-}" == "service_status" || "${1:-}" == "service_reload" || "${1:-}" == "log_readonly" ]]; }
+
+require_user() {
+  local user="$1" entry uid
+  valid_name "$user" || fail "usuario no valido"
+  [[ "$user" != "root" ]] || fail "no se permite operar sobre root"
+  entry="$(getent passwd "$user" || true)"
+  [[ -n "$entry" ]] || fail "el usuario no existe"
+  uid="$(printf '%s' "$entry" | cut -d: -f3)"
+  [[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 1000 )) || fail "no se permite operar sobre cuentas del sistema"
+}
+
+require_group() {
+  local group="$1"
+  valid_name "$group" || fail "grupo no valido"
+  getent group "$group" >/dev/null 2>&1 || fail "el grupo no existe"
+}
+
+decode_key() {
+  local encoded="${1:-}" key
+  [[ -n "$encoded" ]] || fail "llave publica vacia"
+  key="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
+  [[ -n "$key" ]] || fail "llave publica invalida"
+  [[ "$key" != *$'\n'* && "$key" != *$'\r'* ]] || fail "llave publica invalida"
+  [[ "$key" =~ ^(ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-dss)\ [A-Za-z0-9+/]+={0,2}([\ ]+[A-Za-z0-9@._\ +-]{0,100})?$ ]] || fail "llave publica invalida"
+  printf '%s' "$key"
+}
+
+user_home_and_group() {
+  local user="$1" entry home gid group
+  entry="$(getent passwd "$user")"
+  home="$(printf '%s' "$entry" | cut -d: -f6)"
+  gid="$(printf '%s' "$entry" | cut -d: -f4)"
+  group="$(getent group "$gid" | cut -d: -f1)"
+  [[ "$home" == /* && -d "$home" ]] || fail "home del usuario no valido"
+  [[ -n "$group" ]] || fail "grupo primario del usuario no encontrado"
+  printf '%s|%s\n' "$home" "$group"
+}
+
+ssh_key_state() {
+  local user="$1" key file
+  require_user "$user"
+  key="$(decode_key "$2")"
+  IFS='|' read -r home group < <(user_home_and_group "$user")
+  file="${home}/.ssh/authorized_keys"
+  if [[ -f "$file" ]] && grep -Fxv -- "$key" "$file" >/dev/null 2>&1; then
+    echo "present"
+  else
+    echo "absent"
+  fi
+}
+
+ssh_key_add() {
+  local user="$1" key home group file dir tmp
+  require_user "$user"
+  key="$(decode_key "$2")"
+  IFS='|' read -r home group < <(user_home_and_group "$user")
+  dir="${home}/.ssh"
+  file="${dir}/authorized_keys"
+  install -d -m 0700 -o "$user" -g "$group" "$dir"
+  if [[ ! -f "$file" ]]; then
+    install -m 0600 -o "$user" -g "$group" /dev/null "$file"
+  fi
+  if ! grep -Fxv -- "$key" "$file" >/dev/null 2>&1; then
+    printf '%s\n' "$key" >> "$file"
+  fi
+  tmp="$(mktemp)"
+  awk 'NF && !seen[$0]++' "$file" > "$tmp"
+  install -m 0600 -o "$user" -g "$group" "$tmp" "$file"
+  rm -f "$tmp"
+}
+
+ssh_key_remove() {
+  local user="$1" key home group file tmp
+  require_user "$user"
+  key="$(decode_key "$2")"
+  IFS='|' read -r home group < <(user_home_and_group "$user")
+  file="${home}/.ssh/authorized_keys"
+  [[ -f "$file" ]] || return 0
+  tmp="$(mktemp)"
+  grep -Fxv -- "$key" "$file" > "$tmp" || true
+  install -m 0600 -o "$user" -g "$group" "$tmp" "$file"
+  rm -f "$tmp"
+}
+
+sudoers_file() { echo "/etc/sudoers.d/infraops-${1}-${2}"; }
+
+sudoers_template_content() {
+  local template="$1" group="$2" systemctl journalctl
+  systemctl="$(command -v systemctl 2>/dev/null || echo /usr/bin/systemctl)"
+  journalctl="$(command -v journalctl 2>/dev/null || echo /usr/bin/journalctl)"
+  case "$template" in
+    service_status) printf '# INFRAOPS MANAGED SUDOERS TEMPLATE service_status\n%%%s ALL=(root) NOPASSWD: %s status *\n' "$group" "$systemctl" ;;
+    service_reload) printf '# INFRAOPS MANAGED SUDOERS TEMPLATE service_reload\n%%%s ALL=(root) NOPASSWD: %s reload *\n' "$group" "$systemctl" ;;
+    log_readonly) printf '# INFRAOPS MANAGED SUDOERS TEMPLATE log_readonly\n%%%s ALL=(root) NOPASSWD: %s *\n' "$group" "$journalctl" ;;
+    *) fail "plantilla no valida" ;;
+  esac
+}
+
+sudoers_template_state() {
+  local template="$1" group="$2" file
+  valid_template "$template" || fail "plantilla no valida"
+  require_group "$group"
+  file="$(sudoers_file "$template" "$group")"
+  if [[ -f "$file" ]]; then echo "present"; else echo "absent"; fi
+}
+
+sudoers_template_apply() {
+  local template="$1" group="$2" file tmp
+  valid_template "$template" || fail "plantilla no valida"
+  require_group "$group"
+  command -v visudo >/dev/null 2>&1 || fail "visudo no disponible"
+  file="$(sudoers_file "$template" "$group")"
+  tmp="$(mktemp)"
+  chmod 0440 "$tmp"
+  chown root:root "$tmp"
+  sudoers_template_content "$template" "$group" > "$tmp"
+  visudo -cf "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; fail "contenido sudoers invalido"; }
+  install -m 0440 -o root -g root "$tmp" "$file"
+  rm -f "$tmp"
+}
+
+sudoers_template_remove() {
+  local template="$1" group="$2" file
+  valid_template "$template" || fail "plantilla no valida"
+  require_group "$group"
+  file="$(sudoers_file "$template" "$group")"
+  [[ -f "$file" ]] || fail "la plantilla no existe"
+  rm -f "$file"
+}
+
+action="${1:-}"
+case "$action" in
+  ssh-key)
+    sub="${2:-}"; user="${3:-}"; value="${4:-}"
+    case "$sub" in
+      state) ssh_key_state "$user" "$value" ;;
+      add) ssh_key_add "$user" "$value" ;;
+      remove) ssh_key_remove "$user" "$value" ;;
+      *) fail "subaccion ssh-key no valida" ;;
+    esac
+    ;;
+  sudoers-template)
+    sub="${2:-}"; template="${3:-}"; group="${4:-}"
+    case "$sub" in
+      state) sudoers_template_state "$template" "$group" ;;
+      apply) sudoers_template_apply "$template" "$group" ;;
+      remove) sudoers_template_remove "$template" "$group" ;;
+      *) fail "subaccion sudoers-template no valida" ;;
+    esac
+    ;;
+  *) fail "accion no valida" ;;
+esac
