@@ -299,6 +299,10 @@ export function normalizePackages(raw: unknown, filter: string | undefined, limi
   return packages;
 }
 
+export function stripRpmArchitecture(name: string): string {
+  return name.replace(/\.(x86_64|noarch|i686|aarch64|ppc64le|s390x|armv7hl)$/i, "");
+}
+
 export function parsePendingUpdates(raw: string): PackageUpdate[] {
   const updates: PackageUpdate[] = [];
   for (const line of raw.split(/\r?\n/)) {

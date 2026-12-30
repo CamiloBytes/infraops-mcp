@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: inicio de validación en vivo Rocky Linux 10.3
+
+### Objetivo
+
+Registrar Rocky Linux 10.3 como tercer servidor del laboratorio multi-distro y validar inventarios/gestor `dnf` antes de instalar helpers.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- Servidor RockY registrado: `infraops-rocky` (`f2a3bf48-ea24-412a-98f2-ab52973766cd`, `192.168.243.134`, SSH puerto 22, usuario `camilo` en `wheel`, fingerprint `SHA256:57evwHWLJMMKpO0JDY5mmdW0JEvWK8aFyA844IZH0FI`).
+- `backend/src/connectors/operations-parsers.ts`: `stripRpmArchitecture` parar normalizar nombres `paquete.arquitectura` de `dnf`/`yum`.
+- `backend/src/connectors/ssh-connector.ts`: `pendingUpdates` y actualizaciones de seguridad `fnf`/`yum` eliminan sufijo de arquitectura y completan `currentVersion` con `rpm -q`; evita nombres como `kernel.x86_64` y versión actual vacía.
+- `backend/test/linux-multidistro.test.mjs`: prueba de normalización de arquitectura RPM.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 4 aprobadas, 0 fallidas.
+- Inventarios de solo lectura en Rocky: `Rocky Linux 10.3 (Red Quartz)`, kernel `6.12.0-264.16.1.el10_3.x86_64`, `dnf`/`yum`, `firewalld` activo (`firewall-cmd`/`nft`), SELinux `enforcing`, `NetworkManager` activo, `wheel:camilo`, storage y web inventory correctos.
+- `servers.pending_updates` falló en la primera llamada (posible timeout de metadatos) y luego devolvió actualizaciones con nombres `paquete.x86_64` y `currentVersion=null`; corregido en `stripRpmArchitecture`/comando `dnf`; pendiente desplegar y revalidar.
+- Pendiente: desplegar en `.130`, instalar helpers/sudoers en Rocky y validar `dnf`, `firewalld` y SELinux (`firewall-cmd`/`setenforce`).
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo de helpers, backup verify y web en Debian
 
 ### Objetivo

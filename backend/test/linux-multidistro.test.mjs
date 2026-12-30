@@ -11,7 +11,7 @@ Object.assign(process.env, {
 });
 
 const { parseLinuxSystemInventory } = await import("../dist/connectors/linux-inventory.js");
-const { parsePendingUpdates, parseFirewalldPortRuleState } = await import("../dist/connectors/operations-parsers.js");
+const { parsePendingUpdates, parseFirewalldPortRuleState, stripRpmArchitecture } = await import("../dist/connectors/operations-parsers.js");
 
 function distroFixture({ id, version, pretty, packageManagers }) {
   return [
@@ -59,4 +59,11 @@ test("multi-distro: actualizaciones pendientes de apt, dnf/yum y zypper se norma
 test("multi-distro: firewalld normaliza estado y puerto permanente", () => {
   assert.deepEqual(parseFirewalldPortRuleState("STATE=running\nPERMANENT=yes\n"), { active: true, present: true });
   assert.deepEqual(parseFirewalldPortRuleState("STATE=not running\nPERMANENT=no\n"), { active: false, present: false });
+});
+
+test("multi-distro: nombres de paquetes RPM con arquitectura se normalizan", () => {
+  assert.equal(stripRpmArchitecture("kernel.x86_64"), "kernel");
+  assert.equal(stripRpmArchitecture("cockpit.noarch"), "cockpit");
+  assert.equal(stripRpmArchitecture("glibc.aarch64"), "glibc");
+  assert.equal(stripRpmArchitecture("python3.12"), "python3.12");
 });

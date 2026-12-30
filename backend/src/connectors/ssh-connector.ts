@@ -224,6 +224,7 @@ import {
   parseTimeSync,
   parseUfwPortRuleState,
   shellQuote,
+  stripRpmArchitecture,
   validateSearchPattern,
 } from "./operations-parsers.js";
 
@@ -993,8 +994,9 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const lines = raw.split(/\r?\n/).flatMap((line) => {
       const parts = line.trim().split(/\s+/);
       if (parts.length < 3) return [];
-      const [name = "", availableVersion = "", repository = ""] = parts;
-      if (!name || /^(Obsoleting|Security|Last|Loaded|Loading|Updating|Metadata)/i.test(name)) return [];
+      const [rawName = "", availableVersion = "", repository = ""] = parts;
+      if (!rawName || /^(Obsoleting|Security|Last|Loaded|Loading|Updating|Metadata)/i.test(rawName)) return [];
+      const name = stripRpmArchitecture(rawName);
       return [`${name}||${availableVersion}|${repository}`];
     }).join("\n");
     return { manager, updates: parseLinuxSecurityUpdates(lines) };
@@ -2323,9 +2325,9 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       + "if command -v apt-get >/dev/null 2>&1; then "
       + "LC_ALL=C apt list --upgradable 2>/dev/null | sed -n 's@^\\([^/]*\\)/\\([^ ]*\\) \\([^ ]*\\) \\([^ ]*\\) \\[upgradable from: \\(.*\\)\\]@\\1|\\5|\\3|\\2@p'; "
       + "elif command -v dnf >/dev/null 2>&1; then "
-      + "LC_ALL=C dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security|^Last/ {print $1\"||\"$2\"|\"$3}'; "
+      + "LC_ALL=C dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security|^Last/ { n=$1; sub(/\\.(x86_64|noarch|i686|aarch64|ppc64le|s390x|armv7hl)$/, \"\", n); print n\"|\"$2\"|\"$3 }' | head -n 200 | while IFS='|' read -r n av repo; do cur=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$n\" 2>/dev/null | head -n 1 || true); printf '%s|%s|%s|%s\\n' \"$n\" \"$cur\" \"$av\" \"$repo\"; done; "
       + "elif command -v yum >/dev/null 2>&1; then "
-      + "LC_ALL=C yum -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security|^Last/ {print $1\"||\"$2\"|\"$3}'; "
+      + "LC_ALL=C yum -q check-update 2>/dev/null | awk 'NF>=3 && $1 !~ /^Obsoleting|^Security|^Last/ { n=$1; sub(/\\.(x86_64|noarch|i686|aarch64|ppc64le|s390x|armv7hl)$/, \"\", n); print n\"|\"$2\"|\"$3 }' | head -n 200 | while IFS='|' read -r n av repo; do cur=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$n\" 2>/dev/null | head -n 1 || true); printf '%s|%s|%s|%s\\n' \"$n\" \"$cur\" \"$av\" \"$repo\"; done; "
       + "elif command -v zypper >/dev/null 2>&1; then "
       + "LC_ALL=C zypper -q list-updates 2>/dev/null | awk -F'|' 'NF>=6 { for (i=1;i<=NF;i++) gsub(/^[ \\t]+|[ \\t]+$/, \"\", $i); if ($3 != \"\" && $3 != \"Name\" && $3 !~ /^-+$/) print $3\"|\"$4\"|\"$5\"|\"$2 }'; "
       + "fi; } | head -n 200 || true";
