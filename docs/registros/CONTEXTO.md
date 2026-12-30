@@ -30,7 +30,7 @@ Completar archivos y permisos Linux con ACL POSIX, cuotas de disco y recursos co
 - Desplegado `dc74857` en `.130`: `servers.linux_quota_inventory` → `supported=false`; `servers.linux_shares_inventory` → `supported=true` con Samba/NFS no disponibles; preflight negativos correctos para ACL, cuota, NFS y Samba.
 - Instalado `acl` vía `linux.package.install` (`a9124091-1191-461e-b427-d85c63e762a9`, 1/1 aprobación) → `succeeded`, versión `2.3.2-2`.
 - `linux.file.acl.set` `/var/www/html/index.html` entrada `user:www-data:r--` (`03ad8e62-ebfe-4441-aa5c-715271440cee`, 2/2 aprobaciones) → `succeeded`, `verified=true`, `not_applied → applied`; `get_permissions` mostró `user:www-data:r--` (se corrigió además el parseo de `stat` para Linux, pendiente de desplegar).
-- Añadido `linux.file.acl.remove` y acción `acl-remove` al helper versionado para poder revertir ACL aplicadas; pendiente actualizar helper/desplegar y ejecutar la reversión (catálogo pasa a 75 operaciones).
+- Añadido `linux.file.acl.remove` y acción `acl-remove` al helper versionado (`3fd2f7f`, catálogo 75 operaciones). Desplegado en `.130`: `servers.get_permissions` corregido devuelve `owner/group/mode` y ACL reales; `linux.file.acl.remove` `/var/www/html/index.html` quitar `user:www-data` (`0724ee3a-1866-49c1-93f7-389637f4b710`, 2/2 aprobaciones) → `succeeded`, `verified=true`, `present → absent`; `servers.get_permissions` final ya no muestra `user:www-data` y no quedan operaciones activas. Bloque 2.5 validado en vivo (ACL) y preflight negativos de cuotas/NFS/Samba; estas herramientas no están instaladas en `.130`.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: seguridad Linux SELinux y AppArmor
 
