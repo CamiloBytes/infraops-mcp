@@ -344,6 +344,7 @@ export const connectorCapabilityIds = [
   "linux.logs",
   "linux.backup",
   "linux.apps",
+  "linux.tls",
   "windows.service",
   "windows.firewall",
   "windows.scheduled_task",
@@ -1364,6 +1365,18 @@ export interface LinuxTlsInventory {
   listeners: LinuxTlsListener[];
 }
 
+export interface LinuxTlsCertificateState {
+  available: boolean;
+  present: boolean;
+  sha256: string | null;
+}
+
+export interface LinuxTlsConnector {
+  getLinuxTlsCertificateState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxTlsCertificateState>;
+  deployLinuxTlsCertificate(server: ServerRecord, credentials: ServerCredentials, name: string, certificate: string, privateKey: string): Promise<LinuxTlsCertificateState>;
+  restoreLinuxTlsCertificate(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxTlsCertificateState>;
+}
+
 export interface LinuxSystemInventory {
   supported: boolean;
   system: {
@@ -1843,6 +1856,7 @@ export interface ConnectorCapabilityMap {
   "linux.logs": LinuxLogsConnector;
   "linux.backup": LinuxBackupConnector;
   "linux.apps": LinuxAppsConnector;
+  "linux.tls": LinuxTlsConnector;
   "windows.service": WindowsServiceConnector;
   "windows.firewall": WindowsFirewallConnector;
   "windows.scheduled_task": WindowsScheduledTaskConnector;

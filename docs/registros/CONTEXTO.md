@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: despliegue TLS gestionado
+
+### Objetivo
+
+Desplegar certificado y clave privada TLS de forma segura con helper root, SFTP temporal, cifrado en reposo y rollback.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: capability `linux.tls`, `LinuxTlsCertificateState` y `LinuxTlsConnector`.
+- `backend/src/connectors/ssh-connector.ts`: subida SFTP temporal 0600, validación, deploy/restore vía `/usr/local/sbin/infraops-tls-helper`.
+- `installer/helpers/infraops-tls-helper` (nuevo): `state|install|restore`; valida PEM, coincidencia de clave pública con openssl, backup y permisos root.
+- `backend/src/operations/linux/tls.ts` (nuevo): `linux.tls.certificate.set` (crítica, 2 aprobaciones, rollback, `secretParams: ["privateKey"]`).
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 93 a 94 operaciones.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`, `connector-capabilities.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 37 aprobadas, 0 fallidas (incluye redacción de clave privada en params).
+- Pendiente: instalar helper/sudoers, desplegar y validar en vivo con certificado/clave de prueba (rechazo de clave inválida y despliegue/reversión o preflight seguro).
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: inventario TLS Linux
 
 ### Objetivo

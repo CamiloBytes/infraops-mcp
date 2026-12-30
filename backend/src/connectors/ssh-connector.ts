@@ -44,6 +44,8 @@ import type {
   LinuxJournaldRetentionState,
   LinuxLogInventory,
   LinuxLogsConnector,
+  LinuxTlsCertificateState,
+  LinuxTlsConnector,
   LinuxTlsInventory,
   LinuxKernelConnector,
   LinuxKernelModuleState,
@@ -498,8 +500,8 @@ function runSftp<T>(
   });
 }
 
-export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector, LinuxBackupConnector, LinuxAppsConnector {
-  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup", "linux.apps"];
+export class SshConnector implements ServerConnector, ServerAdminConnector, ServerTerminalConnector, ServerDiagnosticsConnector, ServerFilesConnector, ServerInventoryConnector, LinuxSysctlConnector, LinuxSystemdConnector, LinuxFirewallConnector, LinuxPackageConnector, LinuxAccessConnector, LinuxWebConnector, LinuxPowerConnector, LinuxSecurityConnector, LinuxFilesConnector, LinuxStorageConnector, LinuxNetworkConnector, LinuxKernelConnector, LinuxCronConnector, LinuxLogsConnector, LinuxBackupConnector, LinuxAppsConnector, LinuxTlsConnector {
+  readonly capabilities: readonly ConnectorCapability[] = ["admin", "diagnostics", "files", "inventory", "terminal", "linux.sysctl", "linux.systemd", "linux.firewall", "linux.package", "linux.access", "linux.web", "linux.power", "linux.security", "linux.files", "linux.storage", "linux.network", "linux.kernel", "linux.cron", "linux.logs", "linux.backup", "linux.apps", "linux.tls"];
 
   constructor(private readonly execute: SshExecutor = runSsh) {}
 
@@ -752,6 +754,50 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const certificates = await this.listCertificates(server, credentials);
     const raw = await this.execute(server, credentials, LINUX_TLS_LISTENERS_COMMAND);
     return { supported: true, certificates, listeners: parseLinuxTlsListeners(raw) };
+  }
+
+  private validateTlsName(name: string): string {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(name)) throw new Error("El nombre TLS no es válido");
+    return name;
+  }
+
+  private parseTlsCertificateState(raw: string, _name: string): LinuxTlsCertificateState {
+    const [available, present, sha] = (raw.trim().split(/\r?\n/).pop() ?? "").split("|");
+    return {
+      available: available === "1",
+      present: present === "1",
+      sha256: sha && /^[0-9a-f]{64}$/.test(sha) ? sha : null,
+    };
+  }
+
+  async getLinuxTlsCertificateState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxTlsCertificateState> {
+    const safe = this.validateTlsName(name);
+    return this.parseTlsCertificateState(await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-tls-helper state ${safe} 2>/dev/null || true`), safe);
+  }
+
+  async deployLinuxTlsCertificate(server: ServerRecord, credentials: ServerCredentials, name: string, certificate: string, privateKey: string): Promise<LinuxTlsCertificateState> {
+    const safe = this.validateTlsName(name);
+    if (typeof certificate !== "string" || certificate.length > 20000 || !certificate.includes("-----BEGIN CERTIFICATE-----") || !certificate.includes("-----END CERTIFICATE-----")) throw new Error("El certificado PEM no es válido");
+    if (typeof privateKey !== "string" || privateKey.length > 20000 || !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKey) || !privateKey.includes("-----END")) throw new Error("La clave privada PEM no es válida");
+    const id = randomUUID();
+    const tmpCert = `/tmp/infraops-tls-${id}.crt`;
+    const tmpKey = `/tmp/infraops-tls-${id}.key`;
+    try {
+      await runSftp(server, credentials, async (sftp) => {
+        await callbackDone((callback) => sftp.writeFile(tmpCert, Buffer.from(certificate, "utf8"), { mode: 0o600 }, callback));
+        await callbackDone((callback) => sftp.writeFile(tmpKey, Buffer.from(privateKey, "utf8"), { mode: 0o600 }, callback));
+      });
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-tls-helper install ${safe} ${tmpCert} ${tmpKey}`, { timeoutMs: 30_000 });
+    } finally {
+      await this.execute(server, credentials, `rm -f ${tmpCert} ${tmpKey} 2>/dev/null || true`).catch(() => undefined);
+    }
+    return this.getLinuxTlsCertificateState(server, credentials, safe);
+  }
+
+  async restoreLinuxTlsCertificate(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxTlsCertificateState> {
+    const safe = this.validateTlsName(name);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-tls-helper restore ${safe}`, { timeoutMs: 30_000 });
+    return this.getLinuxTlsCertificateState(server, credentials, safe);
   }
 
   async reloadLinuxAppService(server: ServerRecord, credentials: ServerCredentials, service: LinuxAppServiceName, action: "reload" | "restart"): Promise<LinuxAppServiceState> {

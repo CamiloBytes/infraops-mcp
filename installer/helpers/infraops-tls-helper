@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+name="${2:-}"
+fail() { echo "$1" >&2; exit 1; }
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]]; }
+DIR=/etc/ssl/infraops
+crt_file() { echo "${DIR}/${1}.crt"; }
+key_file() { echo "${DIR}/${1}.key"; }
+bak_crt() { echo "${DIR}/.backup-${1}.crt"; }
+bak_key() { echo "${DIR}/.backup-${1}.key"; }
+tls_available() { command -v openssl >/dev/null 2>&1; }
+valid_pem_cert() { [[ "$1" == *"-----BEGIN CERTIFICATE-----"* && "$1" == *"-----END CERTIFICATE-----"* ]]; }
+valid_pem_key() { [[ "$1" == *"-----BEGIN "*"PRIVATE KEY-----"* && "$1" == *"-----END "*"PRIVATE KEY-----"* ]]; }
+
+case "$action" in
+  state)
+    valid_name "$name" || fail "nombre TLS no valido"
+    if ! tls_available; then echo "0|0|"; exit 0; fi
+    if [[ -f "$(crt_file "$name")" && -f "$(key_file "$name")" ]]; then
+      sha="$(sha256sum "$(crt_file "$name")" 2>/dev/null | awk '{print $1}')"
+      echo "1|1|${sha}"
+    else
+      echo "1|0|"
+    fi
+    ;;
+  install)
+    tmp_crt="${3:-}"; tmp_key="${4:-}"
+    valid_name "$name" || fail "nombre TLS no valido"
+    tls_available || fail "openssl no disponible"
+    [[ "$tmp_crt" =~ ^/tmp/infraops-tls-[a-z0-9-]+\.crt$ && "$tmp_key" =~ ^/tmp/infraops-tls-[a-z0-9-]+\.key$ ]] || fail "temporales TLS no validos"
+    [[ -f "$tmp_crt" && -f "$tmp_key" ]] || fail "temporales TLS no encontrados"
+    cleanup() { rm -f "$tmp_crt" "$tmp_key"; }
+    trap cleanup EXIT
+    openssl x509 -in "$tmp_crt" -noout >/dev/null 2>&1 || fail "certificado x509 invalido"
+    openssl pkey -in "$tmp_key" -noout >/dev/null 2>&1 || fail "clave privada invalida"
+    cert_hash="$(openssl x509 -in "$tmp_crt" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform der 2>/dev/null | sha256sum | awk '{print $1}')"
+    key_hash="$(openssl pkey -in "$tmp_key" -pubout -outform der 2>/dev/null | sha256sum | awk '{print $1}')"
+    [[ -n "$cert_hash" && "$cert_hash" == "$key_hash" ]] || fail "el certificado y la clave privada no coinciden"
+    mkdir -p "$DIR"; chmod 0755 "$DIR"
+    if [[ -f "$(crt_file "$name")" && -f "$(key_file "$name")" ]]; then
+      cp -p "$(crt_file "$name")" "$(bak_crt "$name")"
+      cp -p "$(key_file "$name")" "$(bak_key "$name")"
+      chmod 0600 "$(bak_key "$name")"
+    else
+      rm -f "$(bak_crt "$name")" "$(bak_key "$name")"
+    fi
+    install -m 0644 -o root -g root "$tmp_crt" "$(crt_file "$name")"
+    install -m 0600 -o root -g root "$tmp_key" "$(key_file "$name")"
+    ;;
+  restore)
+    valid_name "$name" || fail "nombre TLS no valido"
+    if [[ -f "$(bak_crt "$name")" && -f "$(bak_key "$name")" ]]; then
+      mv -f "$(bak_crt "$name")" "$(crt_file "$name")"
+      mv -f "$(bak_key "$name")" "$(key_file "$name")"
+    else
+      rm -f "$(crt_file "$name")" "$(key_file "$name")"
+    fi
+    ;;
+  *) fail "accion no valida" ;;
+esac
