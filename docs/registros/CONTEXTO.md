@@ -1,5 +1,33 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-30 — Fase 3 / Subplan 03: energía controlada Linux y verificación de retorno
+
+### Objetivo
+
+Implementar reinicio/apagado diferido con aviso, cancelación y rollback en Linux, y extender `servers.reboot_verification` a Linux usando `bootTime` del inventario.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`** (commit `496c585`).
+- `backend/src/interfaces/server-connector.ts`: capability `linux.power` y tipos `LinuxPowerAction`, `LinuxPowerState`, `LinuxPowerConnector`.
+- `backend/src/connectors/ssh-connector.ts`: `getLinuxPowerState`, `scheduleLinuxPower`, `cancelLinuxPower` mediante `/usr/local/sbin/infraops-power-helper` (timer transitorio `infraops-power.timer`).
+- `backend/src/connectors/linux-inventory.ts`: `bootTime` en ISO UTC.
+- `backend/src/operations/linux/power.ts` (nuevo): `linux.power.schedule` (crítica, 2 aprobaciones, rollback cancela) y `linux.power.cancel`.
+- `backend/src/operations/catalog.ts`: catálogo ampliado de 65 a 67 operaciones.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: `verifyReboot` soporta Linux y Windows.
+- `backend/test/operations.test.mjs`, `backend/test/operations-engine.test.mjs`, `backend/test/connector-capabilities.test.mjs`, `backend/test/linux-inventory.test.mjs`, `backend/test/operations-lifecycle.test.mjs`.
+- `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/reglas/REGLAS_DESARROLLO.md`.
+
+### Resultado y validación
+
+- `pnpm build`: correcto.
+- `pnpm lint`: correcto.
+- `pnpm test` con `OPENSSL_BIN` configurado: 175 pruebas totales, 170 aprobadas, 0 fallidas y 5 omitidas.
+- Bootstrap en `.130`: helper root `/usr/local/sbin/infraops-power-helper` y regla `/etc/sudoers.d/infraops-power` (`cparra ALL=(root) NOPASSWD: /usr/local/sbin/infraops-power-helper *`, `visudo` OK); backend desplegado en `496c585` (67 operaciones).
+- Validado en vivo: `servers.linux_system_inventory` devuelve `bootTime=2026-12-29T20:41:58Z` y nombres reales de timers (corrección `33d9d01`); `servers.reboot_verification` con `since=2026-12-29T01:22:19.887Z` → `supported=true, rebooted=true, lastBootAt=2026-12-29T20:41:58Z`, y con `since=2026-12-30T01:22:00.000Z` → `rebooted=false`.
+- `linux.power.schedule` `restart` 3600 s (`f460e365-b9c9-4e69-9d2b-725fbb30b684`, 2/2 aprobaciones): `succeeded`, `verified=true`, `idle → scheduled`, `scheduledFor=2026-12-30T02:24:06Z`; preflight duplicado rechazado (“Ya existe una acción de energía programada”).
+- `linux.power.cancel` (`367b2b49-688b-4565-9464-48d4eb724c4e`, 1/1 aprobación): `succeeded`, `verified=true`, `scheduled → idle`; preflight posterior `before=idle`; `servers_health` confirma servidor operativo y 0 operaciones activas. No se reinició el servidor.
+
 ## Avance — 2026-12-29 — Fase 3 / Subplan 03: authorized_keys, plantillas sudoers e inventario Linux ampliado
 
 ### Objetivo
