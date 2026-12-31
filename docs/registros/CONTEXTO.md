@@ -21,7 +21,8 @@ Cerrar el hueco de restauración de backups: además de verificar en temporal, p
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 41 aprobadas, 0 fallidas.
-- Pendiente: desplegar en `.130`, actualizar `infraops-backup-helper` en Rocky y validar en vivo crear backup configs → `linux.backup.restore` → remove, con limpieza.
+- `8d99875` desplegado en `.130`; `infraops-backup-helper` actualizado en Rocky.
+- Validado en vivo en Rocky 10.3: `linux.backup.create` `rocky_restore_demo` (`a9812bf8...`) → **succeeded**; `linux.backup.restore` (`bb52e970...`, 2/2) → **succeeded**, `restored=true`, `backupState=present`; `linux.backup.remove` (`dbf2d98a...`, 1/1) → **succeeded**, `backups=0` y 0 operaciones activas.
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: vhost TLS gestionado con certificados de InfraOps
 
