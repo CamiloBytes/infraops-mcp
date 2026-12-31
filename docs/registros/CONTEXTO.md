@@ -16,7 +16,7 @@ Resolver el fallo de `linux.apparmor.profile.set_mode` sobre subperfiles en Debi
 
 - `bash -n installer/helpers/infraops-security-helper`: correcto.
 - Diagnóstico Debian: `apparmor-utils 4.1.0-1` con `/usr/sbin/aa-complain` devuelve `rc=0` y “Can't find man_filter in the system path list”; en Ubuntu `.130` (apparmor-utils 5.x) `aa-complain man_filter` sí cambia el perfil y la operación `linux.apparmor.profile.set_mode` (`17f4dc82...` complain, `a6ebd02e...` revert) funcionó.
-- Pendiente: actualizar `infraops-security-helper` en Debian y repetir `linux.apparmor.profile.set_mode` sobre `man_filter` (complain y revert a enforce).
+- `48cd049` con fallback por archivo de perfil validado en Debian 13: `linux.apparmor.profile.set_mode` `man_filter enforce→complain` (`3f8abb95...`, 2/2) → **succeeded**, inventario `man_filter=complain` manteniendo `/usr/bin/man` y `man_groff` en `enforce`; reversión `complain→enforce` (`1579bcd4...`, 2/2) → **succeeded**. `apparmor-utils` retirado al finalizar (solicitud `b8613db3...`).
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: topología de red NetworkManager, ifcfg e ifupdown
 
