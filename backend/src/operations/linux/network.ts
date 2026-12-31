@@ -39,8 +39,8 @@ export const linuxNetworkOperations = [
   defineOperation({
     id: "linux.network.dns.set",
     version: 1,
-    title: "Configurar servidores DNS con systemd-resolved",
-    description: "Escribe un drop-in administrado en /etc/systemd/resolved.conf.d/90-infraops-dns.conf, reinicia systemd-resolved, limpia caché y verifica el contenido; con lista vacía retira el override. Restaura el contenido anterior si falla. Requiere aprobación crítica.",
+    title: "Configurar servidores DNS gestionados",
+    description: "Administra hasta 3 servidores DNS validados: escribe /etc/systemd/resolved.conf.d/90-infraops-dns.conf y reinicia systemd-resolved cuando está activo, o configura ipv4/ipv6 DNS e ignore-auto-dns en las conexiones activas ethernet/wireless de NetworkManager con nmcli; con lista vacía retira el override. Restaura el estado anterior si falla. Requiere aprobación crítica.",
     os: "linux",
     connector: "ssh",
     permission: "actions:request",
@@ -57,7 +57,7 @@ export const linuxNetworkOperations = [
     examples: [{ servers: ["1.1.1.1", "8.8.8.8"] }, { servers: [] }],
     warnings: [
       "Cambiar los servidores DNS puede afectar la resolución de nombres del servidor.",
-      "Solo se administra el drop-in 90-infraops-dns.conf; el resto de la configuración de red no se modifica.",
+      "Solo se administra el DNS de InfraOps: drop-in 90-infraops-dns.conf en systemd-resolved o DNS de las conexiones activas ethernet/wireless en NetworkManager; no se modifican direcciones IP ni rutas.",
     ],
     async readState({ connector, server, credentials, params }) {
       const state = await connector.getLinuxNetworkDnsState(server, credentials);
