@@ -23,7 +23,8 @@ Añadir operaciones controladas para crear/retirar VLAN, bridge y bond con prove
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 45 aprobadas, 0 fallidas.
-- Pendiente: desplegar en `.130`, actualizar `infraops-network-helper` en Rocky y validar VLAN/bridge/bond vía NetworkManager (`io-vlan999`, `io-br0`, `io-bond0`) con limpieza; ifcfg/ifupdown quedan pendientes de host con esos proveedores.
+- `3fead08` desplegado en `.130`; `infraops-network-helper` actualizado en Rocky.
+- Validado en vivo en Rocky 10.3 con proveedor `networkmanager`: `linux.network.vlan.set` `io-vlan99` (padre `ens160`, id 999, `15b084e7...`) → **succeeded**, interfaz `UP` kind `vlan`; `linux.network.bridge.set` `io-br0` (`e0055f8c...`) → **succeeded**, kind `bridge`; `linux.network.bond.set` `io-bond0` (`e1e7f10d...`) → **succeeded**, kind `bond`. Retiros (`a9ef2747...`/`70145784...`/`2329e2ae...`, 2/2) → **succeeded**; inventario final solo `lo` y `ens160`; 0 operaciones activas. ifcfg/ifupdown implementados en helper pero pendientes de validación en vivo en host con esos proveedores.
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: inventario/gestión de repositorios y verificación de firmas
 
