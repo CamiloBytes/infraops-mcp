@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: inventario/gestión de repositorios y verificación de firmas
+
+### Objetivo
+
+Cubrir repositorios Linux: inventario normalizado con estado de firma (`gpgcheck`/`signed-by` y presencia de claves), además de habilitar/deshabilitar repositorios ya configurados sin aceptar URLs ni claves arbitrarias.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/connectors/linux-repos.ts` (nuevo): comando de inventario y parser puro para `.repo` (dnf/yum/zypper), `.list` y deb822 `.sources` (apt), incluyendo `enabled`, URI, suites/componentes, `gpgCheck`, referencias de clave, `keyPresent` y `signatureStatus` (`ok|disabled|missing-key`).
+- `backend/src/interfaces/server-connector.ts`: tipos `LinuxRepositoriesInventory`, `LinuxRepositoryEntry`, `LinuxRepositoryState`; métodos de inventario y estado/cambio.
+- `backend/src/connectors/ssh-connector.ts`: `getLinuxRepositoriesInventory`, `getLinuxRepositoryState`, `setLinuxRepositoryState` mediante `/usr/local/sbin/infraops-repo-helper`.
+- `backend/src/connectors/winrm-connector.ts`: stub `supported=false`.
+- `backend/src/services/infrastructure-service.ts`, `backend/src/capabilities/registry.ts`: tool `servers.linux_repositories_inventory`.
+- `installer/helpers/infraops-repo-helper` (nuevo): `state|set` para secciones `.repo`, líneas `.list` (marcador `# INFRAOPS-DISABLED`) y bloques `.sources` (`Enabled: yes|no`) con snapshot de permisos/propietario.
+- `backend/src/operations/linux/packages.ts`: nueva operación `linux.package.repository.set` (crítica, 2 aprobaciones, rollback restaura estado previo; catálogo 97 → 98 operaciones).
+- `backend/test/linux-repos.test.mjs` (nuevo), `capabilities.test.mjs`, `operations.test.mjs`, `operations-lifecycle.test.mjs`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n installer/helpers/infraops-repo-helper`: correcto.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 43 aprobadas, 0 fallidas (parser apt/dnf, capabilities, operations).
+- Pendiente: desplegar en `.130`, instalar helper y regla sudoers `/usr/local/sbin/infraops-repo-helper *` en Rocky, validar `servers.linux_repositories_inventory` en Rocky/Ubuntu y `linux.package.repository.set` (deshabilitar/habilitar un repo no crítico y limpiar).
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: restauración real de backups locales Linux
 
 ### Objetivo

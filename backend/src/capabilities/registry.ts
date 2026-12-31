@@ -586,6 +586,14 @@ export const capabilities: readonly RegisteredCapability[] = [
     handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxBackupInventory(user, serverId),
   }),
   defineCapability({
+    name: "servers.linux_repositories_inventory",
+    description: "Inventario de repositorios Linux (apt .list/.sources, dnf/yum/zypper .repo): estado habilitado, URI, suites/componentes, gpgcheck/signed-by y verificación de presencia de claves de firma. En Windows devuelve supported=false.",
+    permission: "servers:inventory:read",
+    inputSchema: { serverId: serverIdSchema },
+    errorMessage: "No se pudo consultar el inventario de repositorios Linux",
+    handler: async ({ serverId }, { user, infrastructure }) => infrastructure.linuxRepositoriesInventory(user, serverId),
+  }),
+  defineCapability({
     name: "servers.linux_hardening_inventory",
     description: "Inventario de hardening Linux: usuarios UID 0, entradas/archivos sudoers, directivas SSH efectivas, archivos SUID/SGID, servicios PAM, login.defs, permisos de archivos críticos y servicios de seguridad (fail2ban, auditd, AppArmor, SELinux, ufw). En Windows devuelve supported=false.",
     permission: "servers:inventory:read",

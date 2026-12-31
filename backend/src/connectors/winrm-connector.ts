@@ -65,6 +65,7 @@ import type {
   LinuxSharesInventory,
   LinuxAppsInventory,
   LinuxBackupInventory,
+  LinuxRepositoriesInventory,
   LinuxHardeningInventory,
   LinuxLogInventory,
   LinuxNetworkInventory,
@@ -1229,6 +1230,10 @@ export class WinRmConnector implements ServerConnector, ServerDiagnosticsConnect
 
   async getLinuxBackupInventory(): Promise<LinuxBackupInventory> {
     return { supported: false, available: false, directory: "/var/backups/infraops", backups: [] };
+  }
+
+  async getLinuxRepositoriesInventory(): Promise<LinuxRepositoriesInventory> {
+    return { supported: false, manager: null, repositories: [] };
   }
 
   async getLinuxLogInventory(): Promise<LinuxLogInventory> {

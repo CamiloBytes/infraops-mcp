@@ -14,6 +14,12 @@ const emptySchema = z.object({}).strict();
 
 type PackageParams = { packageName: string };
 
+const repositorySetSchema = z.object({
+  repositoryId: z.string().trim().regex(/^[A-Za-z0-9._-]{1,80}:[A-Za-z0-9._-]{1,80}$/, "Usa un identificador de repositorio válido (archivo:sección o archivo:línea)."),
+  enabled: z.boolean(),
+}).strict();
+type RepositorySetParams = { repositoryId: string; enabled: boolean };
+
 export function linuxPackageAllowlist(): Set<string> {
   return new Set([...DEFAULT_PACKAGE_ALLOWLIST, ...config.linuxPackageAllowlist]);
 }
@@ -228,6 +234,55 @@ export const linuxPackageOperations = [
       const snapshot = packageSnapshot(state.snapshot);
       return {
         ...(snapshot.manager ? { packageManager: snapshot.manager } : {}),
+      };
+    },
+  }),
+  defineOperation({
+    id: "linux.package.repository.set",
+    version: 1,
+    title: "Habilitar o deshabilitar repositorio Linux aprobado",
+    description: "Habilita o deshabilita un repositorio ya configurado en el servidor (sección de /etc/yum.repos.d o /etc/zypp/repos.d, línea de sources.list/.list o bloque .sources) mediante el helper root, verifica el estado posterior y restaura el estado previo en rollback. No permite agregar URLs ni claves arbitrarias. Requiere aprobación crítica (2 aprobaciones).",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 30_000, maxAttempts: 1, supportsRollback: true,
+    schema: repositorySetSchema,
+    summarize: (params: RepositorySetParams) => `${params.enabled ? "Habilitar" : "Deshabilitar"} repositorio ${params.repositoryId}`,
+    connectorCapability: "linux.package",
+    examples: [{ repositoryId: "rocky.repo:extras", enabled: false }],
+    warnings: [
+      "Cambiar el estado de un repositorio afecta la disponibilidad de paquetes y actualizaciones de seguridad.",
+      "Solo se permite alternar repositorios ya configurados; su definición y claves de firma no se modifican.",
+      "Operación crítica: requiere dos aprobaciones distintas.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxRepositoryState(server, credentials, String(params.repositoryId));
+      return {
+        value: state.available && state.exists ? (state.enabled ? "enabled" : "disabled") : "unavailable",
+        target: `repository:${state.id}`,
+        snapshot: { available: state.available, exists: state.exists, enabled: state.enabled, file: state.file },
+      };
+    },
+    requestedValue: (params) => params.enabled === true ? "enabled" : "disabled",
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { available?: boolean; exists?: boolean } | undefined;
+      if (snapshot?.available !== true) failPrecondition("El helper de repositorios no está disponible en el servidor");
+      if (snapshot?.exists !== true) failPrecondition("El repositorio no existe en la configuración del servidor");
+      if (state.value === (params.enabled === true ? "enabled" : "disabled")) {
+        failPrecondition(params.enabled === true ? "El repositorio ya está habilitado" : "El repositorio ya está deshabilitado");
+      }
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      const snapshot = options.snapshot as { enabled?: boolean } | undefined;
+      if (options.revert) {
+        await connector.setLinuxRepositoryState(server, credentials, String(params.repositoryId), snapshot?.enabled === true);
+        return;
+      }
+      await connector.setLinuxRepositoryState(server, credentials, String(params.repositoryId), params.enabled === true);
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { file?: string | null } | undefined;
+      return {
+        repositoryId: state.target.replace(/^repository:/, ""),
+        repositoryEnabled: state.value === "enabled",
+        ...(snapshot?.file ? { repositoryFile: snapshot.file } : {}),
       };
     },
   }),

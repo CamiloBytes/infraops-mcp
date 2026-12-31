@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+fail() { echo "$1" >&2; exit 1; }
+action="${1:-}"
+repo_id="${2:-}"
+valid_id() { [[ "${1:-}" =~ ^[A-Za-z0-9._-]{1,80}:[A-Za-z0-9._-]{1,80}$ ]]; }
+
+resolve_file() {
+  local id="$1" base locator dir matches=()
+  valid_id "$id" || return 1
+  base="${id%%:*}"; locator="${id#*:}"
+  for dir in /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d; do
+    [[ -f "$dir/$base" ]] && matches+=("$dir/$base")
+  done
+  if [[ "$base" == "sources.list" && -f /etc/apt/sources.list ]]; then
+    matches+=(/etc/apt/sources.list)
+  fi
+  (( ${#matches[@]} == 1 )) || return 1
+  FILE="${matches[0]}"
+  LOCATOR="$locator"
+  BASE="$base"
+}
+
+emit_state() {
+  local available="$1" exists="$2" enabled="$3" encoded=""
+  if [[ -n "${FILE:-}" ]]; then encoded="$(printf '%s' "$FILE" | base64 -w 0)"; fi
+  echo "${available}|${exists}|${enabled}|${encoded}"
+}
+
+repo_section_info() {
+  awk -v sec="$LOCATOR" '
+    function secname(line) {
+      sub(/^[[:space:]]*\[/, "", line);
+      sub(/\][[:space:]]*$/, "", line);
+      return line;
+    }
+    /^[[:space:]]*\[/ {
+      in_sec = (secname($0) == sec);
+      if (in_sec) found = 1;
+      next;
+    }
+    in_sec && /^[[:space:]]*[Ee][Nn][Aa][Bb][Ll][Ee][Dd][[:space:]]*=/ {
+      value = $0;
+      sub(/^[^=]*=[[:space:]]*/, "", value);
+      gsub(/[[:space:]]*$/, "", value);
+      if (value == "0") enabled = "0"; else enabled = "1";
+    }
+    END {
+      if (found) printf "1|%s\n", (enabled == "" ? "1" : enabled);
+      else printf "0|0\n";
+    }
+  ' "$FILE"
+}
+
+repo_set_enabled() {
+  local enabled="$1" tmp owner mode
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  owner="$(stat -c '%u:%g' "$FILE")"
+  mode="$(stat -c '%a' "$FILE")"
+  awk -v sec="$LOCATOR" -v val="$enabled" '
+    function secname(line) {
+      sub(/^[[:space:]]*\[/, "", line);
+      sub(/\][[:space:]]*$/, "", line);
+      return line;
+    }
+    /^[[:space:]]*\[/ {
+      if (in_sec && !changed) { print "enabled=" val; changed = 1; }
+      in_sec = (secname($0) == sec);
+      if (in_sec) found = 1;
+      print;
+      next;
+    }
+    in_sec && /^[[:space:]]*[Ee][Nn][Aa][Bb][Ll][Ee][Dd][[:space:]]*=/ {
+      print "enabled=" val;
+      changed = 1;
+      next;
+    }
+    { print }
+    END {
+      if (!found) exit 2;
+      if (in_sec && !changed) print "enabled=" val;
+    }
+  ' "$FILE" > "$tmp" || { rm -f "$tmp"; fail "seccion de repositorio no encontrada"; }
+  chown "$owner" "$tmp"
+  chmod "$mode" "$tmp"
+  mv -f "$tmp" "$FILE"
+  trap - EXIT
+}
+
+apt_line_line() { sed -n "${LOCATOR}p" "$FILE"; }
+
+apt_list_info() {
+  local line
+  [[ "$LOCATOR" =~ ^[0-9]+$ ]] || { echo "0|0"; return 0; }
+  line="$(sed -n "${LOCATOR}p" "$FILE" || true)"
+  if [[ "$line" =~ ^#\ INFRAOPS-DISABLED\ (deb|deb-src)[[:space:]] ]]; then
+    echo "1|0"
+  elif [[ "$line" =~ ^(deb|deb-src)[[:space:]] ]]; then
+    echo "1|1"
+  else
+    echo "0|0"
+  fi
+}
+
+apt_list_set() {
+  local enabled="$1" info tmp owner mode
+  info="$(apt_list_info)"
+  [[ "$info" == 1\|* ]] || fail "linea de repositorio no encontrada"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  owner="$(stat -c '%u:%g' "$FILE")"
+  mode="$(stat -c '%a' "$FILE")"
+  awk -v n="$LOCATOR" -v val="$enabled" '
+    NR == n {
+      if (val == "0") {
+        if ($0 !~ /^# INFRAOPS-DISABLED /) $0 = "# INFRAOPS-DISABLED " $0;
+      } else {
+        sub(/^# INFRAOPS-DISABLED /, "", $0);
+      }
+    }
+    { print }
+    END { if (NR < n) exit 2; }
+  ' "$FILE" > "$tmp" || { rm -f "$tmp"; fail "linea de repositorio no encontrada"; }
+  chown "$owner" "$tmp"
+  chmod "$mode" "$tmp"
+  mv -f "$tmp" "$FILE"
+  trap - EXIT
+}
+
+apt_sources_info() {
+  [[ "$LOCATOR" =~ ^[0-9]+$ ]] || { echo "0|0"; return 0; }
+  awk -v target="$LOCATOR" '
+    BEGIN { RS = ""; found = 0; enabled = "1"; }
+    NR == target {
+      found = 1;
+      n = split($0, lines, "\n");
+      for (i = 1; i <= n; i++) {
+        line = lines[i];
+        if (line ~ /^[[:space:]]*[Ee][Nn][Aa][Bb][Ll][Ee][Dd][[:space:]]*:/) {
+          value = line;
+          sub(/^[^:]*:[[:space:]]*/, "", value);
+          gsub(/[[:space:]]*$/, "", value);
+          enabled = (tolower(value) == "no") ? "0" : "1";
+        }
+      }
+    }
+    END { printf "%s|%s\n", found, enabled; }
+  ' "$FILE"
+}
+
+apt_sources_set() {
+  local enabled="$1" info tmp owner mode
+  info="$(apt_sources_info)"
+  [[ "$info" == 1\|* ]] || fail "bloque de repositorio no encontrado"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  owner="$(stat -c '%u:%g' "$FILE")"
+  mode="$(stat -c '%a' "$FILE")"
+  awk -v target="$LOCATOR" -v val="$enabled" '
+    BEGIN { RS = ""; ORS = "\n\n"; count = 0; }
+    {
+      count++;
+      if (count == target) {
+        n = split($0, lines, "\n");
+        out = ""; replaced = 0;
+        for (i = 1; i <= n; i++) {
+          line = lines[i];
+          if (line ~ /^[[:space:]]*[Ee][Nn][Aa][Bb][Ll][Ee][Dd][[:space:]]*:/) {
+            line = "Enabled: " (val == "1" ? "yes" : "no");
+            replaced = 1;
+          }
+          out = (i == 1 ? line : out "\n" line);
+        }
+        if (!replaced) out = out "\nEnabled: " (val == "1" ? "yes" : "no");
+        print out;
+      } else {
+        print;
+      }
+    }
+    END { if (count < target) exit 2; }
+  ' "$FILE" > "$tmp" || { rm -f "$tmp"; fail "bloque de repositorio no encontrado"; }
+  chown "$owner" "$tmp"
+  chmod "$mode" "$tmp"
+  mv -f "$tmp" "$FILE"
+  trap - EXIT
+}
+
+case "$action" in
+  state)
+    valid_id "$repo_id" || fail "id de repositorio no valido"
+    if ! resolve_file "$repo_id"; then emit_state 0 0 0; exit 0; fi
+    case "$FILE" in
+      *.repo)
+        sec_info="$(repo_section_info)"
+        IFS='|' read -r exists enabled <<< "$sec_info"
+        emit_state 1 "$exists" "$enabled"
+        ;;
+      *.sources)
+        src_info="$(apt_sources_info)"
+        IFS='|' read -r exists enabled <<< "$src_info"
+        emit_state 1 "$exists" "$enabled"
+        ;;
+      *)
+        line_info="$(apt_list_info)"
+        IFS='|' read -r exists enabled <<< "$line_info"
+        emit_state 1 "$exists" "$enabled"
+        ;;
+    esac
+    ;;
+  set)
+    enabled_arg="${3:-}"
+    [[ "$enabled_arg" == "0" || "$enabled_arg" == "1" ]] || fail "estado de repositorio no valido"
+    valid_id "$repo_id" || fail "id de repositorio no valido"
+    resolve_file "$repo_id" || fail "repositorio no encontrado"
+    case "$FILE" in
+      *.repo)
+        repo_set_enabled "$enabled_arg"
+        ;;
+      *.sources)
+        apt_sources_set "$enabled_arg"
+        ;;
+      *)
+        apt_list_set "$enabled_arg"
+        ;;
+    esac
+    ;;
+  *) fail "accion no valida" ;;
+esac

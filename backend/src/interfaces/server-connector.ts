@@ -858,6 +858,7 @@ export interface ServerInventoryConnector {
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
   getLinuxLogInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxLogInventory>;
   getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory>;
+  getLinuxRepositoriesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxRepositoriesInventory>;
   getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory>;
   getLinuxAppsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxAppsInventory>;
   getLinuxTlsInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxTlsInventory>;
@@ -1778,7 +1779,38 @@ export interface LinuxFirewallConnector {
   setLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule, present: boolean): Promise<LinuxFirewallPortState>;
 }
 
+export type LinuxRepositoryManager = "apt" | "dnf" | "yum" | "zypper";
+export type LinuxRepositorySignatureStatus = "ok" | "disabled" | "missing-key";
+export interface LinuxRepositoryEntry {
+  id: string;
+  manager: LinuxRepositoryManager;
+  sourceFile: string;
+  name: string;
+  enabled: boolean;
+  uri: string;
+  suites: string[];
+  components: string[];
+  gpgCheck: boolean;
+  keyReferences: string[];
+  keyPresent: boolean | null;
+  signatureStatus: LinuxRepositorySignatureStatus;
+}
+export interface LinuxRepositoriesInventory {
+  supported: boolean;
+  manager: LinuxRepositoryManager | null;
+  repositories: LinuxRepositoryEntry[];
+}
+export interface LinuxRepositoryState {
+  available: boolean;
+  exists: boolean;
+  enabled: boolean;
+  id: string;
+  file: string | null;
+}
+
 export interface LinuxPackageConnector {
+  getLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string): Promise<LinuxRepositoryState>;
+  setLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string, enabled: boolean): Promise<LinuxRepositoryState>;
   getLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string): Promise<LinuxPackageState>;
   setLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string, installed: boolean): Promise<LinuxPackageState>;
   getLinuxSecurityUpdates(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxSecurityUpdatesState>;

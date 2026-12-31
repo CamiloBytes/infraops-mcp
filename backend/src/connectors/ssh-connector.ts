@@ -37,6 +37,8 @@ import type {
   LinuxAppsInventory,
   LinuxBackupConnector,
   LinuxBackupInventory,
+  LinuxRepositoriesInventory,
+  LinuxRepositoryState,
   LinuxBackupState,
   LinuxHardeningInventory,
   LinuxCronConnector,
@@ -171,6 +173,11 @@ import {
   parseLinuxBackupInventory,
   parseLinuxBackupState,
 } from "./linux-backup.js";
+import {
+  LINUX_REPO_HELPER,
+  LINUX_REPOSITORIES_INVENTORY_COMMAND,
+  parseLinuxRepositoriesInventory,
+} from "./linux-repos.js";
 import {
   LINUX_LOG_HELPER,
   LINUX_LOG_INVENTORY_COMMAND,
@@ -743,6 +750,52 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxBackupInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxBackupInventory> {
     return parseLinuxBackupInventory(await this.execute(server, credentials, LINUX_BACKUP_INVENTORY_COMMAND));
+  }
+
+  async getLinuxRepositoriesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxRepositoriesInventory> {
+    return parseLinuxRepositoriesInventory(await this.execute(server, credentials, LINUX_REPOSITORIES_INVENTORY_COMMAND));
+  }
+
+  private validateLinuxRepositoryId(repositoryId: string): string {
+    if (typeof repositoryId !== "string" || !/^[A-Za-z0-9._-]{1,80}:[A-Za-z0-9._-]{1,80}$/.test(repositoryId)) {
+      throw new Error("El identificador de repositorio no es válido");
+    }
+    return repositoryId;
+  }
+
+  private parseLinuxRepositoryState(raw: string, repositoryId: string): LinuxRepositoryState {
+    const [available, exists, enabled, encodedFile] = (raw.trim().split(/\r?\n/).pop() ?? "").split("|");
+    let file: string | null = null;
+    if (encodedFile) {
+      try {
+        const decoded = Buffer.from(encodedFile, "base64").toString("utf8");
+        if (decoded.startsWith("/") && !decoded.includes("..")) file = decoded.slice(0, 300);
+      } catch {
+        file = null;
+      }
+    }
+    return {
+      available: available === "1",
+      exists: exists === "1",
+      enabled: enabled === "1",
+      id: repositoryId,
+      file,
+    };
+  }
+
+  async getLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string): Promise<LinuxRepositoryState> {
+    const safeId = this.validateLinuxRepositoryId(repositoryId);
+    return this.parseLinuxRepositoryState(
+      await this.execute(server, credentials, `sudo -n ${LINUX_REPO_HELPER} state ${shellQuote(safeId)} 2>/dev/null || true`),
+      safeId,
+    );
+  }
+
+  async setLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string, enabled: boolean): Promise<LinuxRepositoryState> {
+    const safeId = this.validateLinuxRepositoryId(repositoryId);
+    if (typeof enabled !== "boolean") throw new Error("El estado del repositorio no es válido");
+    await this.execute(server, credentials, `sudo -n ${LINUX_REPO_HELPER} set ${shellQuote(safeId)} ${enabled ? "1" : "0"}`, { timeoutMs: 30_000 });
+    return this.getLinuxRepositoryState(server, credentials, safeId);
   }
 
   async getLinuxHardeningInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxHardeningInventory> {
