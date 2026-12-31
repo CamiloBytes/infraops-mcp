@@ -6,11 +6,104 @@ export LC_ALL=C
 action="${1:-}"
 fail() { echo "$1" >&2; exit 1; }
 DNS_FILE=/etc/systemd/resolved.conf.d/90-infraops-dns.conf
-dns_available() { service_active systemd-resolved && command -v resolvectl >/dev/null 2>&1; }
 service_active() { /usr/bin/systemctl is-active --quiet "$1" 2>/dev/null; }
+resolved_available() { service_active systemd-resolved && command -v resolvectl >/dev/null 2>&1; }
+nm_connections() {
+  command -v nmcli >/dev/null 2>&1 || return 0
+  nmcli -t -f UUID,TYPE connection show --active 2>/dev/null | awk -F: '$2=="802-3-ethernet" || $2=="802-11-wireless" {print $1}' | head -n 20
+}
+nm_available() { service_active NetworkManager && command -v nmcli >/dev/null 2>&1 && [[ -n "$(nm_connections)" ]]; }
+dns_backend() {
+  if resolved_available; then echo "resolved"
+  elif nm_available; then echo "networkmanager"
+  else echo "none"
+  fi
+}
+dns_available() { [[ "$(dns_backend)" != "none" ]]; }
 reload_resolved() {
   /usr/bin/systemctl restart systemd-resolved >/dev/null 2>&1 || fail "no se pudo reiniciar systemd-resolved"
   resolvectl flush-caches >/dev/null 2>&1 || true
+}
+valid_dns_server() {
+  local value="$1"
+  [[ "$value" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "$value" =~ ^[0-9A-Fa-f:]{2,39}$ ]]
+}
+parse_dns_content() {
+  local content="$1" line1 rest line2 tail value server
+  line1="${content%%$'\n'*}"
+  [[ "$content" == *$'\n'* ]] || fail "contenido DNS invalido"
+  rest="${content#*$'\n'}"
+  line2="${rest%%$'\n'*}"
+  if [[ "$rest" == *$'\n'* ]]; then tail="${rest#*$'\n'}"; else tail=""; fi
+  [[ "$line1" == "[Resolve]" ]] || fail "contenido DNS invalido"
+  [[ "$line2" == DNS=* ]] || fail "contenido DNS invalido"
+  value="${line2#DNS=}"
+  [[ -n "$value" ]] || fail "contenido DNS invalido"
+  DNS_SERVERS=()
+  for server in $value; do
+    valid_dns_server "$server" || fail "servidor DNS invalido"
+    DNS_SERVERS+=("$server")
+  done
+  (( ${#DNS_SERVERS[@]} >= 1 && ${#DNS_SERVERS[@]} <= 3 )) || fail "contenido DNS invalido"
+  [[ -z "$tail" || "$tail" == "Domains=~." || "$tail" == $'Domains=~.\n' ]] || fail "contenido DNS invalido"
+}
+nm_state_servers() {
+  local uuid v4 v6 ignore4 ignore6 servers=() item
+  while IFS= read -r uuid; do
+    [[ -n "$uuid" ]] || continue
+    v4="$(nmcli -g ipv4.dns connection show "$uuid" 2>/dev/null || true)"
+    v6="$(nmcli -g ipv6.dns connection show "$uuid" 2>/dev/null || true)"
+    ignore4="$(nmcli -g ipv4.ignore-auto-dns connection show "$uuid" 2>/dev/null || true)"
+    ignore6="$(nmcli -g ipv6.ignore-auto-dns connection show "$uuid" 2>/dev/null || true)"
+    if [[ "$ignore4" == "yes" || "$ignore6" == "yes" || -n "$v4" || -n "$v6" ]]; then
+      for item in ${v4//,/ } ${v6//,/ }; do
+        [[ -n "$item" ]] || continue
+        valid_dns_server "$item" || continue
+        servers+=("$item")
+      done
+    fi
+  done < <(nm_connections)
+  if (( ${#servers[@]} == 0 )); then return 1; fi
+  printf '%s\n' "${servers[@]}" | awk '!seen[$0]++' | head -n 3
+  return 0
+}
+nm_dns_state() {
+  local servers content encoded
+  servers="$(nm_state_servers | tr '\n' ' ' | sed 's/[[:space:]]*$//')" || true
+  if [[ -z "$servers" ]]; then
+    echo "1|0|"
+    return 0
+  fi
+  content="$(printf '[Resolve]\nDNS=%s\nDomains=~.\n' "$servers")"
+  encoded="$(printf '%s' "$content" | base64 -w 0)"
+  echo "1|1|${encoded}"
+}
+nm_apply_connections() {
+  local servers_csv="$1" clear="$2" uuid
+  local uuids=()
+  mapfile -t uuids < <(nm_connections)
+  (( ${#uuids[@]} >= 1 )) || fail "NetworkManager no tiene conexiones activas gestionables"
+  for uuid in "${uuids[@]}"; do
+    if [[ "$clear" == "1" ]]; then
+      nmcli connection modify "$uuid" ipv4.dns "" ipv4.ignore-auto-dns no ipv6.dns "" ipv6.ignore-auto-dns no >/dev/null 2>&1 || fail "nmcli modify fallo"
+    else
+      local v4=() v6=() server
+      for server in $servers_csv; do
+        if [[ "$server" == *:* ]]; then v6+=("$server"); else v4+=("$server"); fi
+      done
+      if (( ${#v4[@]} > 0 )); then
+        nmcli connection modify "$uuid" ipv4.dns "${v4[*]}" ipv4.ignore-auto-dns yes >/dev/null 2>&1 || fail "nmcli modify fallo"
+      else
+        nmcli connection modify "$uuid" ipv4.dns "" ipv4.ignore-auto-dns no >/dev/null 2>&1 || fail "nmcli modify fallo"
+      fi
+      if (( ${#v6[@]} > 0 )); then
+        nmcli connection modify "$uuid" ipv6.dns "${v6[*]}" ipv6.ignore-auto-dns yes >/dev/null 2>&1 || fail "nmcli modify fallo"
+      else
+        nmcli connection modify "$uuid" ipv6.dns "" ipv6.ignore-auto-dns no >/dev/null 2>&1 || fail "nmcli modify fallo"
+      fi
+    fi
+    nmcli connection up "$uuid" >/dev/null 2>&1 || fail "nmcli connection up fallo"
+  done
 }
 
 valid_netplan_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; }
@@ -36,41 +129,58 @@ valid_dev() { [[ "$1" == "-" || "$1" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]]; }
 
 case "$action" in
   dns-state)
-    if ! dns_available; then echo "0|0|"; exit 0; fi
-    if [[ -f "$DNS_FILE" ]]; then
-      encoded="$(base64 -w 0 < "$DNS_FILE")"
-      echo "1|1|${encoded}"
+    backend="$(dns_backend)"
+    if [[ "$backend" == "resolved" ]]; then
+      if [[ -f "$DNS_FILE" ]]; then
+        encoded="$(base64 -w 0 < "$DNS_FILE")"
+        echo "1|1|${encoded}"
+      else
+        echo "1|0|"
+      fi
+    elif [[ "$backend" == "networkmanager" ]]; then
+      nm_dns_state
     else
-      echo "1|0|"
+      echo "0|0|"
     fi
     ;;
   dns-set)
     encoded="${2:-}"
-    dns_available || fail "systemd-resolved no esta activo o resolvectl no disponible"
+    backend="$(dns_backend)"
+    [[ "$backend" != "none" ]] || fail "no hay backend DNS disponible (systemd-resolved o NetworkManager activo)"
     content="$(printf '%s' "$encoded" | base64 -d 2>/dev/null || true)"
     [[ -n "$content" ]] || fail "contenido DNS invalido"
     [[ "$content" != *$'\r'* ]] || fail "contenido DNS invalido"
-    mkdir -p /etc/systemd/resolved.conf.d
-    backup=""; [[ -f "$DNS_FILE" ]] && { backup="$(mktemp)"; cp -p "$DNS_FILE" "$backup"; }
-    tmp="$(mktemp)"; printf '%s' "$content" > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"
-    install -m 0644 -o root -g root "$tmp" "$DNS_FILE"; rm -f "$tmp"
-    if ! reload_resolved; then
-      if [[ -n "$backup" ]]; then mv -f "$backup" "$DNS_FILE"; else rm -f "$DNS_FILE"; fi
-      reload_resolved >/dev/null 2>&1 || true
-      fail "no se pudo recargar systemd-resolved"
+    parse_dns_content "$content"
+    if [[ "$backend" == "resolved" ]]; then
+      mkdir -p /etc/systemd/resolved.conf.d
+      backup=""; [[ -f "$DNS_FILE" ]] && { backup="$(mktemp)"; cp -p "$DNS_FILE" "$backup"; }
+      tmp="$(mktemp)"; printf '%s' "$content" > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"
+      install -m 0644 -o root -g root "$tmp" "$DNS_FILE"; rm -f "$tmp"
+      if ! reload_resolved; then
+        if [[ -n "$backup" ]]; then mv -f "$backup" "$DNS_FILE"; else rm -f "$DNS_FILE"; fi
+        reload_resolved >/dev/null 2>&1 || true
+        fail "no se pudo recargar systemd-resolved"
+      fi
+      [[ -n "$backup" ]] && rm -f "$backup"
+    else
+      nm_apply_connections "${DNS_SERVERS[*]}" 0
     fi
-    [[ -n "$backup" ]] && rm -f "$backup"
     ;;
   dns-clear)
-    dns_available || fail "systemd-resolved no esta activo o resolvectl no disponible"
-    backup=""; [[ -f "$DNS_FILE" ]] && { backup="$(mktemp)"; cp -p "$DNS_FILE" "$backup"; }
-    rm -f "$DNS_FILE"
-    if ! reload_resolved; then
-      [[ -n "$backup" ]] && mv -f "$backup" "$DNS_FILE"
-      reload_resolved >/dev/null 2>&1 || true
-      fail "no se pudo recargar systemd-resolved"
+    backend="$(dns_backend)"
+    [[ "$backend" != "none" ]] || fail "no hay backend DNS disponible (systemd-resolved o NetworkManager activo)"
+    if [[ "$backend" == "resolved" ]]; then
+      backup=""; [[ -f "$DNS_FILE" ]] && { backup="$(mktemp)"; cp -p "$DNS_FILE" "$backup"; }
+      rm -f "$DNS_FILE"
+      if ! reload_resolved; then
+        [[ -n "$backup" ]] && mv -f "$backup" "$DNS_FILE"
+        reload_resolved >/dev/null 2>&1 || true
+        fail "no se pudo recargar systemd-resolved"
+      fi
+      [[ -n "$backup" ]] && rm -f "$backup"
+    else
+      nm_apply_connections "" 1
     fi
-    [[ -n "$backup" ]] && rm -f "$backup"
     ;;
   route-state)
     dest="${2:-}"

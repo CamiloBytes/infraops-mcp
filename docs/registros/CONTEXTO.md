@@ -26,7 +26,8 @@ Registrar Rocky Linux 10.3 como tercer servidor del laboratorio multi-distro y v
 - Validación positiva Rocky: `linux.firewall.port.allow` TCP 18080 (`1c3e4885...`) → **succeeded**; retiro (`2dec6f53...`) → **succeeded** (`absent→present→absent`); `linux.package.install` `tmux` (`a7002e2c...`, `3.3a-14...`) → **succeeded**; `linux.package.remove` (`e07890d1...`) → **succeeded**; `linux.selinux.mode.set` `enforcing→permissive` (`3b2eaf75...`) y reversión `permissive→enforcing` (`2cb859ee...`) → **succeeded**; `linux.selinux.boolean.set` `httpd_can_network_connect off→on` (`2e6b4035...`) y reversión `on→off` (`54305c1b...`) → **succeeded**.
 - Previews Rocky: `linux.package.update_security` pasa preflight con actualizaciones de seguridad pendientes (no aplicado por impacto); `linux.package.clean_cache` rechaza porque la caché ya está vacía; `linux.cron.job.set` y `linux.kernel.module.set` pasan preflight.
 - Limpieza Rocky: 0 operaciones activas; SELinux en `enforcing`; booleano en `off`; puerto 18080 retirado; `tmux` desinstalado.
-- Pendiente multi-distro: AlmaLinux y SUSE; web con Apache `httpd` en Rocky (el schema/helper actual usa `apache2`/`sites-available`), DNS con NetworkManager en Rocky y agentes sin SSH entrante.
+- Implementado soporte DNS con NetworkManager en `installer/helpers/infraops-network-helper`: si `systemd-resolved` no está activo, `dns-state|dns-set|dns-clear` operan sobre las conexiones activas ethernet/wireless de NetworkManager con `nmcli` (ipv4/ipv6 DNS e `ignore-auto-dns`), manteniendo el mismo formato canónico `[Resolve]` y el snapshot/rollback de la operación; `bash -n` correcto.
+- Pendiente multi-distro: validar DNS NetworkManager en Rocky, AlmaLinux y SUSE; web con Apache `httpd` en Rocky (el schema/helper actual usa `apache2`/`sites-available`); agentes sin SSH entrante.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo de helpers, backup verify y web en Debian
 
