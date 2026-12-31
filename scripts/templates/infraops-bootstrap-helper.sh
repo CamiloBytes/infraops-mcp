@@ -6,6 +6,16 @@ export LC_ALL=C
 
 BUNDLE_HASH="@@BUNDLE_HASH@@"
 HELPERS=(@@HELPERS@@)
+# Nombres que existían en el bootstrap anterior a la Opción A; solo esos
+# pueden adoptarse como legado durante la primera migración sin estado nuevo.
+LEGACY_HELPERS=(
+  infraops-access-helper infraops-app-helper infraops-backup-helper
+  infraops-cron-helper infraops-fs-helper infraops-httpd-site
+  infraops-kernel-helper infraops-log-helper infraops-network-helper
+  infraops-nginx-site infraops-power-helper infraops-repo-helper
+  infraops-security-helper infraops-storage-helper infraops-tls-helper
+  infraops-web-engine infraops-web-site
+)
 declare -A HELPER_B64=(
 @@HELPER_B64@@
 )
@@ -127,6 +137,14 @@ legacy_install_present() {
   return 1
 }
 
+is_legacy_helper() {
+  local name="$1" legacy
+  for legacy in "${LEGACY_HELPERS[@]}"; do
+    [[ "$legacy" == "$name" ]] && return 0
+  done
+  return 1
+}
+
 detect_conflicts() {
   local user="$1" has_state=0 name p target sha name_lib_ok
   [[ -f "$(state_file_for "$user")" ]] && has_state=1
@@ -150,7 +168,7 @@ detect_conflicts() {
         sha="$(sha256sum "$p" 2>/dev/null | awk '{print $1}')"
         if [[ "$sha" == "${HELPER_SHA[$name]}" ]]; then
           :
-        elif [[ "$has_state" == "0" ]] && legacy_install_present; then
+        elif [[ "$has_state" == "0" ]] && legacy_install_present && is_legacy_helper "$name"; then
           :
         else
           echo "$p"

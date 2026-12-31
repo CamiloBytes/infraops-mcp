@@ -38,6 +38,8 @@ test("bootstrap: el helper generado está sincronizado con los helpers embebidos
   const generated = readFileSync(resolve(repoRoot, "installer", "helpers", "infraops-bootstrap-helper"), "utf8");
   assert.match(generated, /# INFRAOPS MANAGED BOOTSTRAP/);
   assert.match(generated, /detect_conflicts/);
+  assert.match(generated, /LEGACY_HELPERS/);
+  assert.match(generated, /is_legacy_helper/);
   assert.match(generated, /restore_backup_dir/);
   assert.match(generated, /rollback\)/);
 });
