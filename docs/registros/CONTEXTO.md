@@ -23,7 +23,10 @@ Cerrar la integración TLS: crear un vhost habilitado para nginx/Apache (`apache
 - Pruebas dirigidas: 42 aprobadas, 0 fallidas.
 - `d60eabf` desplegado en `.130`; `infraops-web-site` actualizado en Rocky. `linux.tls.certificate.set` positivo con certificado autofirmado `rocky_demo_cert` (`642a429a...`, 2/2) → **succeeded**.
 - Hallazgo Rocky: `linux.web.service.prepare nginx` falló con `configuracion de nginx no disponible` porque Rocky no tiene `sites-available`/`sites-enabled`. Corregido en `infraops-web-engine`: si faltan, crea ambos directorios y `/etc/nginx/conf.d/00-infraops-sites.conf` con `include /etc/nginx/sites-enabled/*;`, manteniendo el layout estándar para `web.site.*`.
-- Pendiente: desplegar helper actualizado en Rocky, reintentar preparar nginx y validar `linux.tls.vhost.set` TLS 443 + inventario TLS/HTTPS y limpieza.
+- Helper `infraops-web-engine` actualizado en Rocky (`6665567`): `linux.web.service.prepare nginx:80` (`df3e4d5d...`, 2/2) → **succeeded**, `not_ready→ready`.
+- `linux.tls.vhost.set` `rocky_tls_demo` nginx:443 con `rocky_demo_cert` (`31bf1f20...`, 1/1) → **succeeded**, `absent→present`, `configTestOk=true`; `servers.linux_tls_inventory` muestra listener 443 en `0.0.0.0` y `[::]`; `servers.listening_ports` confirma 443. TCP 443 no era accesible desde `.130` por `firewalld` (22 sí); se solicitó abrir 443 temporalmente (`45789333...`) para validar HTTPS externo.
+- `backend/src/connectors/ssh-connector.ts`: `listCertificates` ahora incluye `/etc/ssl/infraops` para que el inventario TLS muestre certificados gestionados (pendiente desplegar y validar).
+- Pendiente: aprobar 443, verificar HTTPS desde `.130`, desplegar fix de inventario TLS y limpiar vhost/certificado/nginx/firewall.
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: soporte web para Apache `httpd` de Rocky/RHEL
 

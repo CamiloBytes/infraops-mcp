@@ -2287,7 +2287,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async listCertificates(server: ServerRecord, credentials: ServerCredentials): Promise<CertificateInfo[]> {
     const certRoots = ["/etc/ssl", "/etc/letsencrypt", "/etc/pki/tls", "/etc/nginx"];
-    const raw = await this.execute(server, credentials, "find /etc/ssl/certs /etc/letsencrypt/live /etc/pki/tls/certs /etc/nginx -maxdepth 4 -type f \\( -name '*.crt' -o -name '*.pem' \\) 2>/dev/null | head -n 50");
+    const raw = await this.execute(server, credentials, "find /etc/ssl/certs /etc/ssl/infraops /etc/letsencrypt/live /etc/pki/tls/certs /etc/nginx -maxdepth 4 -type f \\( -name '*.crt' -o -name '*.pem' \\) 2>/dev/null | head -n 50");
     const paths = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 50);
     if (!paths.length) return [];
     return runSftp(server, credentials, async (sftp) => {
