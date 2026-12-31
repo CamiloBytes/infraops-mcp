@@ -1,4 +1,4 @@
-import type { LinuxNetplanState, LinuxNetworkDnsState, LinuxNetworkInventory, LinuxNetworkRouteState } from "../interfaces/server-connector.js";
+import type { LinuxNetplanState, LinuxNetworkDnsState, LinuxNetworkInventory, LinuxNetworkRouteState, LinuxNetworkTopologyState } from "../interfaces/server-connector.js";
 
 export const LINUX_NETWORK_HELPER = "/usr/local/sbin/infraops-network-helper";
 export const LINUX_NETWORK_INVENTORY_COMMAND = [
@@ -83,6 +83,12 @@ export function parseLinuxNetworkRouteState(raw: string): LinuxNetworkRouteState
   let content = "";
   try { content = Buffer.from(encoded ?? "", "base64").toString("utf8"); } catch { content = ""; }
   return { available: available === "1", present: true, content };
+}
+
+export function parseLinuxNetworkTopologyState(raw: string): LinuxNetworkTopologyState {
+  const [available, exists, provider] = (raw.trim().split(/\r?\n/).pop() ?? "").split("|");
+  const parsedProvider = provider === "networkmanager" || provider === "ifcfg" || provider === "ifupdown" ? provider : null;
+  return { available: available === "1", exists: exists === "1", provider: parsedProvider };
 }
 
 export function parseLinuxNetworkDnsState(raw: string): LinuxNetworkDnsState {

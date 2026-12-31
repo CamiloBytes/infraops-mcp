@@ -1263,8 +1263,25 @@ export interface LinuxNetplanState {
   content: string | null;
 }
 
+export type LinuxNetworkTopologyKind = "vlan" | "bridge" | "bond";
+export type LinuxNetworkTopologyProvider = "networkmanager" | "ifcfg" | "ifupdown";
+export interface LinuxNetworkTopologyState {
+  available: boolean;
+  exists: boolean;
+  provider: LinuxNetworkTopologyProvider | null;
+}
+export interface LinuxNetworkTopologyInput {
+  kind: LinuxNetworkTopologyKind;
+  name: string;
+  enabled: boolean;
+  parent?: string;
+  vlanId?: number;
+}
+
 export interface LinuxNetworkConnector {
   getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory>;
+  getLinuxNetworkTopologyState(server: ServerRecord, credentials: ServerCredentials, kind: LinuxNetworkTopologyKind, name: string): Promise<LinuxNetworkTopologyState>;
+  setLinuxNetworkTopology(server: ServerRecord, credentials: ServerCredentials, input: LinuxNetworkTopologyInput): Promise<LinuxNetworkTopologyState>;
   getLinuxNetplanState(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNetplanState>;
   applyLinuxNetplan(server: ServerRecord, credentials: ServerCredentials, name: string, yaml: string, delaySeconds: number): Promise<LinuxNetplanState>;
   confirmLinuxNetplan(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxNetplanState>;

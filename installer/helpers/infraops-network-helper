@@ -127,6 +127,125 @@ valid_cidr() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]{1,2})$ ]] && (( 10
 valid_gateway() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 valid_dev() { [[ "$1" == "-" || "$1" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]]; }
 
+valid_ifname() { [[ "${1:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ && "${1:-}" != *..* ]]; }
+topology_provider() {
+  if service_active NetworkManager && command -v nmcli >/dev/null 2>&1; then echo networkmanager; return; fi
+  if [[ -d /etc/sysconfig/network-scripts ]]; then echo ifcfg; return; fi
+  if [[ -d /etc/sysconfig/network ]]; then echo ifcfg; return; fi
+  if [[ -f /etc/network/interfaces ]] && { command -v ifup >/dev/null 2>&1 || [[ -x /usr/sbin/ifup ]] || [[ -x /sbin/ifup ]]; }; then echo ifupdown; return; fi
+  echo none
+}
+topology_file() {
+  local name="$1" provider="$2"
+  if [[ "$provider" == "ifupdown" ]]; then echo "/etc/network/interfaces.d/90-infraops-${name}"; return; fi
+  if [[ -d /etc/sysconfig/network-scripts ]]; then echo "/etc/sysconfig/network-scripts/ifcfg-${name}"; else echo "/etc/sysconfig/network/ifcfg-${name}"; fi
+}
+topology_state() {
+  local kind="$1" name="$2" provider file line nm_name nm_type exists=0
+  valid_ifname "$name" || fail "nombre de interfaz no valido"
+  case "$kind" in vlan|bridge|bond) ;; *) fail "tipo de topologia no valido" ;; esac
+  provider="$(topology_provider)"
+  if [[ "$provider" == "none" ]]; then echo "0|0|none"; return 0; fi
+  if [[ "$provider" == "networkmanager" ]]; then
+    while IFS=: read -r nm_name nm_type; do
+      [[ "$nm_name" == "$name" ]] || continue
+      case "$nm_type" in
+        vlan) [[ "$kind" == "vlan" ]] && exists=1 ;;
+        bridge) [[ "$kind" == "bridge" ]] && exists=1 ;;
+        bond) [[ "$kind" == "bond" ]] && exists=1 ;;
+      esac
+    done < <(LC_ALL=C nmcli -t -f NAME,TYPE connection show 2>/dev/null || true)
+  else
+    file="$(topology_file "$name" "$provider")"
+    if [[ -f "$file" ]] && grep -Fq "# INFRAOPS TOPOLOGY ${kind} ${name}" "$file" 2>/dev/null; then exists=1; fi
+  fi
+  echo "1|${exists}|${provider}"
+}
+topology_validate_params() {
+  local kind="$1" parent="$4" vlan_id="$5"
+  if [[ "$kind" == "vlan" ]]; then
+    valid_ifname "$parent" || fail "interfaz padre no valida"
+    [[ "$vlan_id" =~ ^[0-9]{1,4}$ ]] && (( vlan_id >= 1 && vlan_id <= 4094 )) || fail "VLAN id no valido"
+  fi
+}
+topology_disable() {
+  local kind="$1" name="$2" provider="$3" file
+  if [[ "$provider" == "networkmanager" ]]; then
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq "$name"; then
+      nmcli connection down "$name" >/dev/null 2>&1 || true
+      nmcli connection delete "$name" >/dev/null 2>&1 || fail "no se pudo eliminar la conexion NetworkManager"
+    fi
+  else
+    file="$(topology_file "$name" "$provider")"
+    if [[ -f "$file" ]]; then
+      if command -v ifdown >/dev/null 2>&1; then ifdown "$name" >/dev/null 2>&1 || true; fi
+      rm -f "$file"
+    fi
+  fi
+}
+topology_enable() {
+  local kind="$1" name="$2" provider="$3" parent="$4" vlan_id="$5" file dir tmp
+  if [[ "$provider" == "networkmanager" ]]; then
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq "$name"; then fail "la conexion NetworkManager ya existe"; fi
+    case "$kind" in
+      vlan)
+        nmcli connection add type vlan con-name "$name" ifname "$name" dev "$parent" id "$vlan_id" ipv4.method disabled ipv6.method disabled >/dev/null 2>&1 || fail "nmcli no pudo crear VLAN"
+        ;;
+      bridge)
+        nmcli connection add type bridge con-name "$name" ifname "$name" ipv4.method disabled ipv6.method disabled bridge.stp no >/dev/null 2>&1 || fail "nmcli no pudo crear bridge"
+        ;;
+      bond)
+        nmcli connection add type bond con-name "$name" ifname "$name" ipv4.method disabled ipv6.method disabled bond.options "mode=active-backup,miimon=100" >/dev/null 2>&1 || fail "nmcli no pudo crear bond"
+        ;;
+    esac
+    if ! nmcli connection up "$name" >/dev/null 2>&1 || ! ip link show dev "$name" >/dev/null 2>&1; then
+      nmcli connection delete "$name" >/dev/null 2>&1 || true
+      fail "no se pudo activar la interfaz ${name}"
+    fi
+    return 0
+  fi
+  file="$(topology_file "$name" "$provider")"
+  dir="$(dirname "$file")"
+  mkdir -p "$dir"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  if [[ "$provider" == "ifcfg" ]]; then
+    {
+      echo "# INFRAOPS TOPOLOGY ${kind} ${name}"
+      echo "DEVICE=${name}"
+      echo "BOOTPROTO=none"
+      echo "ONBOOT=yes"
+      case "$kind" in
+        vlan) echo "TYPE=Vlan"; echo "VLAN=yes"; echo "PHYSDEV=${parent}"; echo "VLAN_ID=${vlan_id}" ;;
+        bridge) echo "TYPE=Bridge"; echo "STP=no" ;;
+        bond) echo "TYPE=Bond"; echo "BONDING_MASTER=yes"; echo 'BONDING_OPTS="mode=active-backup miimon=100"' ;;
+      esac
+    } > "$tmp"
+  else
+    if [[ "$kind" == "vlan" && "$name" != "${parent}.${vlan_id}" ]]; then
+      rm -f "$tmp"; trap - EXIT
+      fail "en ifupdown la VLAN debe llamarse ${parent}.${vlan_id}"
+    fi
+    {
+      echo "# INFRAOPS TOPOLOGY ${kind} ${name}"
+      echo "auto ${name}"
+      echo "iface ${name} inet manual"
+      case "$kind" in
+        vlan) echo "    vlan-raw-device ${parent}" ;;
+        bridge) echo "    bridge-ports none"; echo "    bridge-stp off"; echo "    bridge-fd 0" ;;
+        bond) echo "    bond-mode active-backup"; echo "    bond-miimon 100"; echo "    bond-slaves none" ;;
+      esac
+    } > "$tmp"
+  fi
+  install -m 0644 -o root -g root "$tmp" "$file"
+  rm -f "$tmp"
+  trap - EXIT
+  if ! command -v ifup >/dev/null 2>&1 || ! ifup "$name" >/dev/null 2>&1 || ! ip link show dev "$name" >/dev/null 2>&1; then
+    rm -f "$file"
+    fail "no se pudo activar la interfaz ${name}"
+  fi
+}
+
 case "$action" in
   dns-state)
     backend="$(dns_backend)"
@@ -262,6 +381,24 @@ case "$action" in
     restore_netplan_file "$name"
     netplan apply >/dev/null 2>&1 || fail "rollback netplan apply fallo"
     echo "rolled_back"
+    ;;
+  topology-state)
+    topology_state "${2:-}" "${3:-}"
+    ;;
+  topology-set)
+    kind="${2:-}"; name="${3:-}"; enabled="${4:-}"; parent="${5:--}"; vlan_id="${6:--}"
+    valid_ifname "$name" || fail "nombre de interfaz no valido"
+    [[ "$enabled" == "0" || "$enabled" == "1" ]] || fail "estado de topologia no valido"
+    case "$kind" in vlan|bridge|bond) ;; *) fail "tipo de topologia no valido" ;; esac
+    topology_validate_params "$kind" "$name" "" "$parent" "$vlan_id"
+    provider="$(topology_provider)"
+    [[ "$provider" != "none" ]] || fail "no hay proveedor de red soportado (NetworkManager, ifcfg o ifupdown)"
+    if [[ "$enabled" == "1" ]]; then
+      topology_enable "$kind" "$name" "$provider" "$parent" "$vlan_id"
+    else
+      topology_disable "$kind" "$name" "$provider"
+    fi
+    topology_state "$kind" "$name"
     ;;
   *)
     fail "accion no valida"

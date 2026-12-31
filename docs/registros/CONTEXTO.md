@@ -1,5 +1,30 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: topología de red NetworkManager, ifcfg e ifupdown
+
+### Objetivo
+
+Añadir operaciones controladas para crear/retirar VLAN, bridge y bond con proveedor NetworkManager (validación en Rocky), además de escritura de configuración `ifcfg` (RHEL/SUSE) e `ifupdown` (Debian) en el helper root.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-network-helper`: acciones `topology-state` y `topology-set` con detección de proveedor (`networkmanager`, `ifcfg`, `ifupdown`), creación/eliminación de conexiones NM (VLAN/bridge/bond con IPv4/IPv6 deshabilitados), archivos `ifcfg` y `interfaces.d`, verificación de interfaz con `ip link`.
+- `backend/src/interfaces/server-connector.ts`: tipos `LinuxNetworkTopologyState`, `LinuxNetworkTopologyInput` y métodos en `LinuxNetworkConnector`.
+- `backend/src/connectors/linux-network.ts`: `parseLinuxNetworkTopologyState`.
+- `backend/src/connectors/ssh-connector.ts`: `getLinuxNetworkTopologyState`/`setLinuxNetworkTopology` con validación de nombre (máx. 15), kind y VLAN id.
+- `backend/src/operations/linux/network.ts`: nuevas operaciones críticas (2 aprobaciones, rollback) `linux.network.vlan.set`, `linux.network.bridge.set` y `linux.network.bond.set` (catálogo 98 → 101 operaciones).
+- `backend/test/linux-network.test.mjs`, `operations.test.mjs`, `operations-lifecycle.test.mjs`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n installer/helpers/infraops-network-helper`: correcto.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 45 aprobadas, 0 fallidas.
+- Pendiente: desplegar en `.130`, actualizar `infraops-network-helper` en Rocky y validar VLAN/bridge/bond vía NetworkManager (`io-vlan999`, `io-br0`, `io-bond0`) con limpieza; ifcfg/ifupdown quedan pendientes de host con esos proveedores.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: inventario/gestión de repositorios y verificación de firmas
 
 ### Objetivo

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { parseLinuxNetworkInventory } = await import("../dist/connectors/linux-network.js");
+const { parseLinuxNetworkInventory, parseLinuxNetworkTopologyState } = await import("../dist/connectors/linux-network.js");
 
 test("linux network: Debian con ifupdown no marca systemd-networkd solo por existir networkctl", () => {
   const inventory = parseLinuxNetworkInventory([
@@ -37,4 +37,10 @@ test("linux network: systemd-networkd activo y proveedores netplan/NetworkManage
   assert.deepEqual(inventory.providers, { netplan: true, networkManager: true, networkd: true, ifupdown: false });
   assert.equal(inventory.links[0]?.name, "eth0");
   assert.equal(inventory.links[0]?.kind, "ethernet");
+});
+
+test("linux network: parser de estado de topología normaliza proveedor", () => {
+  assert.deepEqual(parseLinuxNetworkTopologyState("1|1|networkmanager"), { available: true, exists: true, provider: "networkmanager" });
+  assert.deepEqual(parseLinuxNetworkTopologyState("1|0|ifupdown"), { available: true, exists: false, provider: "ifupdown" });
+  assert.deepEqual(parseLinuxNetworkTopologyState("0|0|none"), { available: false, exists: false, provider: null });
 });

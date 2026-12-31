@@ -58,6 +58,7 @@ import type {
   LinuxNetworkDnsState,
   LinuxNetworkInventory,
   LinuxNetworkRouteState,
+  LinuxNetworkTopologyState,
   LinuxNetplanState,
   LinuxNfsExportState,
   LinuxPowerAction,
@@ -189,6 +190,7 @@ import {
   LINUX_NETWORK_INVENTORY_COMMAND,
   parseLinuxNetworkDnsState,
   parseLinuxNetworkInventory,
+  parseLinuxNetworkTopologyState,
   parseLinuxNetworkRouteState,
   parseLinuxNetplanState,
 } from "./linux-network.js";
@@ -1829,6 +1831,41 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxNetworkInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxNetworkInventory> {
     return parseLinuxNetworkInventory(await this.execute(server, credentials, LINUX_NETWORK_INVENTORY_COMMAND));
+  }
+
+  private validateLinuxTopology(kind: string, name: string): void {
+    if (kind !== "vlan" && kind !== "bridge" && kind !== "bond") throw new Error("El tipo de topología de red no es válido");
+    if (typeof name !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$/.test(name) || name.includes("..")) {
+      throw new Error("El nombre de interfaz no es válido");
+    }
+  }
+
+  async getLinuxNetworkTopologyState(server: ServerRecord, credentials: ServerCredentials, kind: "vlan" | "bridge" | "bond", name: string): Promise<LinuxNetworkTopologyState> {
+    this.validateLinuxTopology(kind, name);
+    return parseLinuxNetworkTopologyState(
+      await this.execute(server, credentials, `sudo -n ${LINUX_NETWORK_HELPER} topology-state ${kind} ${name} 2>/dev/null || true`),
+    );
+  }
+
+  async setLinuxNetworkTopology(server: ServerRecord, credentials: ServerCredentials, input: { kind: "vlan" | "bridge" | "bond"; name: string; enabled: boolean; parent?: string; vlanId?: number }): Promise<LinuxNetworkTopologyState> {
+    this.validateLinuxTopology(input.kind, input.name);
+    if (typeof input.enabled !== "boolean") throw new Error("El estado de la topología de red no es válido");
+    let parent = "-";
+    let vlanId = "-";
+    if (input.kind === "vlan") {
+      if (typeof input.parent !== "string") throw new Error("La interfaz padre de la VLAN no es válida");
+      this.validateLinuxTopology("bridge", input.parent);
+      if (typeof input.vlanId !== "number" || !Number.isInteger(input.vlanId) || input.vlanId < 1 || input.vlanId > 4094) throw new Error("El VLAN id no es válido");
+      parent = input.parent;
+      vlanId = String(input.vlanId);
+    }
+    await this.execute(
+      server,
+      credentials,
+      `sudo -n ${LINUX_NETWORK_HELPER} topology-set ${input.kind} ${input.name} ${input.enabled ? "1" : "0"} ${parent} ${vlanId}`,
+      { timeoutMs: 60_000 },
+    );
+    return this.getLinuxNetworkTopologyState(server, credentials, input.kind, input.name);
   }
 
   private validateNetplanName(name: string): string {

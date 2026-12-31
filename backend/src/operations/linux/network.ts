@@ -24,6 +24,19 @@ const netplanApplySchema = z.object({
   delaySeconds: z.number().int().min(30).max(600).optional(),
 }).strict();
 const netplanConfirmSchema = z.object({ name: netplanNameSchema }).strict();
+const topologyInterfaceNameSchema = z.string().trim().min(1, "Indica el nombre de la interfaz.").max(15, "El nombre de interfaz no puede superar 15 caracteres.")
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$/, "Usa un nombre de interfaz Linux válido (máx. 15 caracteres).")
+  .refine((value) => !value.includes(".."), "El nombre de interfaz no es válido.");
+const topologySetSchema = z.object({
+  name: topologyInterfaceNameSchema,
+  enabled: z.boolean(),
+}).strict();
+const vlanSetSchema = z.object({
+  name: topologyInterfaceNameSchema,
+  parent: topologyInterfaceNameSchema,
+  vlanId: z.number().int("El VLAN id debe ser un entero.").min(1, "El VLAN id debe estar entre 1 y 4094.").max(4094, "El VLAN id debe estar entre 1 y 4094."),
+  enabled: z.boolean(),
+}).strict().refine((value) => value.name !== value.parent, { message: "La interfaz VLAN y su padre deben ser distintas.", path: ["name"] });
 
 type NetplanApplyParams = { name: string; yaml: string; delaySeconds?: number };
 type NetplanConfirmParams = { name: string };
@@ -210,5 +223,116 @@ export const linuxNetworkOperations = [
       await connector.confirmLinuxNetplan(server, credentials, String(params.name));
     },
     resultExtras: (state) => ({ netplanState: state.value }),
+  }),
+  defineOperation({
+    id: "linux.network.vlan.set",
+    version: 1,
+    title: "Crear o retirar interfaz VLAN Linux",
+    description: "Crea o retira una interfaz VLAN gestionada mediante NetworkManager (nmcli), ifcfg (RHEL/SUSE) o ifupdown (Debian) según el proveedor activo del host, valida que la interfaz aparezca, verifica el estado posterior y revierte si falla. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 60_000, maxAttempts: 1, supportsRollback: true,
+    schema: vlanSetSchema,
+    summarize: (params: { name: string; parent: string; vlanId: number; enabled: boolean }) => `${params.enabled ? "Crear" : "Retirar"} VLAN ${params.name} (padre ${params.parent}, id ${params.vlanId})`,
+    connectorCapability: "linux.network",
+    examples: [{ name: "io-vlan99", parent: "ens160", vlanId: 99, enabled: true }],
+    warnings: [
+      "Crear interfaces virtuales puede afectar la red del servidor; las VLAN no se asignan a un puerto físico automáticamente.",
+      "En ifupdown la VLAN debe llamarse <padre>.<id> (por ejemplo ens33.99).",
+      "Requiere dos aprobaciones distintas.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxNetworkTopologyState(server, credentials, "vlan", String(params.name));
+      return { value: state.exists ? "present" : "absent", target: `network_vlan:${params.name}`, snapshot: { ...state, parent: params.parent, vlanId: params.vlanId } };
+    },
+    requestedValue: (params) => params.enabled === true ? "present" : "absent",
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { available?: boolean } | undefined;
+      if (snapshot?.available !== true) failPrecondition("No hay proveedor de red soportado (NetworkManager, ifcfg o ifupdown)");
+      if (params.enabled === true && state.value === "present") failPrecondition("Ya existe una interfaz VLAN con ese nombre");
+      if (params.enabled !== true && state.value !== "present") failPrecondition("La interfaz VLAN no existe");
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      const snapshot = options.snapshot as { exists?: boolean } | undefined;
+      await connector.setLinuxNetworkTopology(server, credentials, {
+        kind: "vlan", name: String(params.name),
+        enabled: options.revert ? snapshot?.exists === true : params.enabled === true,
+        parent: String(params.parent), vlanId: Number(params.vlanId),
+      });
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { provider?: string | null } | undefined;
+      return { networkTopologyKind: "vlan", networkInterface: state.target.replace(/^network_vlan:/, ""), networkProvider: snapshot?.provider ?? null };
+    },
+  }),
+  defineOperation({
+    id: "linux.network.bridge.set",
+    version: 1,
+    title: "Crear o retirar puente Linux",
+    description: "Crea o retira un puente gestionado con NetworkManager (nmcli), ifcfg (RHEL/SUSE) o ifupdown (Debian), verifica la interfaz y revierte si falla. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 60_000, maxAttempts: 1, supportsRollback: true,
+    schema: topologySetSchema,
+    summarize: (params: { name: string; enabled: boolean }) => `${params.enabled ? "Crear" : "Retirar"} puente ${params.name}`,
+    connectorCapability: "linux.network",
+    examples: [{ name: "io-br0", enabled: true }],
+    warnings: [
+      "El puente se crea sin puertos asignados; añadir interfaces puede afectar la conectividad.",
+      "Requiere dos aprobaciones distintas.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxNetworkTopologyState(server, credentials, "bridge", String(params.name));
+      return { value: state.exists ? "present" : "absent", target: `network_bridge:${params.name}`, snapshot: { ...state } };
+    },
+    requestedValue: (params) => params.enabled === true ? "present" : "absent",
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { available?: boolean } | undefined;
+      if (snapshot?.available !== true) failPrecondition("No hay proveedor de red soportado (NetworkManager, ifcfg o ifupdown)");
+      if (params.enabled === true && state.value === "present") failPrecondition("Ya existe un puente con ese nombre");
+      if (params.enabled !== true && state.value !== "present") failPrecondition("El puente no existe");
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      const snapshot = options.snapshot as { exists?: boolean } | undefined;
+      await connector.setLinuxNetworkTopology(server, credentials, {
+        kind: "bridge", name: String(params.name), enabled: options.revert ? snapshot?.exists === true : params.enabled === true,
+      });
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { provider?: string | null } | undefined;
+      return { networkTopologyKind: "bridge", networkInterface: state.target.replace(/^network_bridge:/, ""), networkProvider: snapshot?.provider ?? null };
+    },
+  }),
+  defineOperation({
+    id: "linux.network.bond.set",
+    version: 1,
+    title: "Crear o retirar bond Linux",
+    description: "Crea o retira una interfaz bond (modo active-backup, miimon 100) gestionada con NetworkManager (nmcli), ifcfg (RHEL/SUSE) o ifupdown (Debian), verifica la interfaz y revierte si falla. Requiere aprobación crítica.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 60_000, maxAttempts: 1, supportsRollback: true,
+    schema: topologySetSchema,
+    summarize: (params: { name: string; enabled: boolean }) => `${params.enabled ? "Crear" : "Retirar"} bond ${params.name}`,
+    connectorCapability: "linux.network",
+    examples: [{ name: "io-bond0", enabled: true }],
+    warnings: [
+      "El bond se crea sin esclavos asignados; añadir interfaces puede afectar la conectividad.",
+      "Requiere dos aprobaciones distintas.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxNetworkTopologyState(server, credentials, "bond", String(params.name));
+      return { value: state.exists ? "present" : "absent", target: `network_bond:${params.name}`, snapshot: { ...state } };
+    },
+    requestedValue: (params) => params.enabled === true ? "present" : "absent",
+    validateState(state, { params }) {
+      const snapshot = state.snapshot as { available?: boolean } | undefined;
+      if (snapshot?.available !== true) failPrecondition("No hay proveedor de red soportado (NetworkManager, ifcfg o ifupdown)");
+      if (params.enabled === true && state.value === "present") failPrecondition("Ya existe un bond con ese nombre");
+      if (params.enabled !== true && state.value !== "present") failPrecondition("El bond no existe");
+    },
+    async apply({ connector, server, credentials, params }, _value, options) {
+      const snapshot = options.snapshot as { exists?: boolean } | undefined;
+      await connector.setLinuxNetworkTopology(server, credentials, {
+        kind: "bond", name: String(params.name), enabled: options.revert ? snapshot?.exists === true : params.enabled === true,
+      });
+    },
+    resultExtras(state) {
+      const snapshot = state.snapshot as { provider?: string | null } | undefined;
+      return { networkTopologyKind: "bond", networkInterface: state.target.replace(/^network_bond:/, ""), networkProvider: snapshot?.provider ?? null };
+    },
   }),
 ];
