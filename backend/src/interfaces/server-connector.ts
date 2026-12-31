@@ -1314,6 +1314,7 @@ export interface LinuxBackupConnector {
   createLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string, profile: "configs" | "web"): Promise<LinuxBackupState>;
   removeLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
   verifyLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
+  restoreLinuxBackup(server: ServerRecord, credentials: ServerCredentials, name: string): Promise<LinuxBackupState>;
 }
 
 export interface LinuxHardeningInventory {

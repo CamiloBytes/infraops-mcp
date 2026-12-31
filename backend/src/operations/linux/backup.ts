@@ -97,4 +97,34 @@ export const linuxBackupOperations = [
     },
     resultExtras: (state) => ({ backupState: state.value, restoreVerified: true }),
   }),
+  defineOperation({
+    id: "linux.backup.restore",
+    version: 1,
+    title: "Restaurar backup local Linux en rutas originales",
+    description: "Valida que el backup no contenga rutas absolutas ni .., comprueba extracción en un directorio temporal y luego lo extrae con permisos sobre las rutas originales del perfil (configs: nginx/ssh/systemd/rsyslog; web: /var/www). Operación crítica sin rollback automático; revisa el contenido antes de aprobar. Requiere 2 aprobaciones.",
+    os: "linux", connector: "ssh", permission: "actions:request", approvalPermission: "actions:approve", risk: "change_critical", requiresApproval: true, supportsDryRun: true, timeoutMs: 180_000, maxAttempts: 1, supportsRollback: false,
+    schema: backupRemoveSchema,
+    summarize: (params: BackupRemoveParams) => `Restaurar backup local ${params.name} en rutas originales`,
+    connectorCapability: "linux.backup",
+    examples: [{ name: "configs_20261230" }],
+    warnings: [
+      "La restauración sobrescribe archivos originales del perfil y no tiene rollback automático; revisa el contenido antes de aprobar.",
+      "Solo se permiten backups locales creados por InfraOps con rutas relativas seguras; se rechazan rutas absolutas y segmentos ..",
+      "Operación crítica: requiere dos aprobaciones distintas.",
+    ],
+    async readState({ connector, server, credentials, params }) {
+      const state = await connector.getLinuxBackupState(server, credentials, String(params.name));
+      return { value: state.present ? "present" : "absent", target: `backup:${state.name}`, snapshot: { available: state.available, present: state.present, sizeBytes: state.sizeBytes, sha256: state.sha256 } };
+    },
+    requestedValue: () => "present",
+    validateState(state) {
+      const s = state.snapshot as { available?: boolean } | undefined;
+      if (s?.available !== true) failPrecondition("El helper de backups no está disponible en el servidor");
+      if (state.value !== "present") failPrecondition("El backup no existe");
+    },
+    async apply({ connector, server, credentials, params }) {
+      await connector.restoreLinuxBackup(server, credentials, String(params.name));
+    },
+    resultExtras: (state) => ({ backupState: state.value, restored: true }),
+  }),
 ];

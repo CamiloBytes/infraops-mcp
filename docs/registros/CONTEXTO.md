@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: restauración real de backups locales Linux
+
+### Objetivo
+
+Cerrar el hueco de restauración de backups: además de verificar en temporal, permitir restaurar un backup local sobre sus rutas originales con validación de seguridad y aprobación crítica.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-backup-helper`: acción `restore <nombre>` que valida rutas relativas seguras, comprueba extracción en temporal y extrae con permisos en `/` (`tar -xpzf -C /`).
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/ssh-connector.ts`: `restoreLinuxBackup`.
+- `backend/src/operations/linux/backup.ts`: nueva operación `linux.backup.restore` (crítica, 2 aprobaciones, sin rollback, `restored=true`; catálogo de 96 a 97 operaciones).
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`: mock, flujo crítico y catálogo 97.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n installer/helpers/infraops-backup-helper`: correcto.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 41 aprobadas, 0 fallidas.
+- Pendiente: desplegar en `.130`, actualizar `infraops-backup-helper` en Rocky y validar en vivo crear backup configs → `linux.backup.restore` → remove, con limpieza.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: vhost TLS gestionado con certificados de InfraOps
 
 ### Objetivo
