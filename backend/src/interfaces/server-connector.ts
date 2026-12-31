@@ -1014,6 +1014,7 @@ export interface LinuxWebSiteCreateInput {
   port: number;
   serverName: string;
   documentRoot: string;
+  tlsCertificateName?: string;
 }
 
 export interface LinuxAuthorizedKeyState {

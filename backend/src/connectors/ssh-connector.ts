@@ -1346,11 +1346,22 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const service = await this.getLinuxWebServiceState(server, credentials, safeServer);
     if (!service.installed) throw new Error(`El servicio web ${safeServer} no está instalado`);
     if (!service.active) throw new Error(`El servicio web ${safeServer} no está activo`);
-    await this.execute(
-      server,
-      credentials,
-      `sudo -n /usr/local/sbin/infraops-web-site create ${safeServer} ${safeName} ${input.port} ${input.serverName} ${input.documentRoot}`,
-    );
+    if (input.tlsCertificateName !== undefined) {
+      if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(input.tlsCertificateName)) throw new Error("El nombre del certificado TLS no es válido");
+      const certFile = `/etc/ssl/infraops/${input.tlsCertificateName}.crt`;
+      const keyFile = `/etc/ssl/infraops/${input.tlsCertificateName}.key`;
+      await this.execute(
+        server,
+        credentials,
+        `sudo -n /usr/local/sbin/infraops-web-site create-tls ${safeServer} ${safeName} ${input.port} ${input.serverName} ${input.documentRoot} ${certFile} ${keyFile}`,
+      );
+    } else {
+      await this.execute(
+        server,
+        credentials,
+        `sudo -n /usr/local/sbin/infraops-web-site create ${safeServer} ${safeName} ${input.port} ${input.serverName} ${input.documentRoot}`,
+      );
+    }
     const created = await this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
     if (!created.available) throw new Error("El helper no creó el sitio en sites-available");
     if (created.service.configTestOk !== true) {

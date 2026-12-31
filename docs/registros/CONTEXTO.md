@@ -1,5 +1,28 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: vhost TLS gestionado con certificados de InfraOps
+
+### Objetivo
+
+Cerrar la integración TLS: crear un vhost habilitado para nginx/Apache (`apache2` o `httpd`) que referencia el certificado y clave gestionados en `/etc/ssl/infraops/<nombre>.crt|.key`, con validación, recarga y rollback del vhost.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/operations/linux/tls.ts`: nueva operación `linux.tls.vhost.set` (1 aprobación, rollback elimina vhost, verifica certificado gestionado y servicio activo; catálogo ampliado de 95 a 96 operaciones).
+- `backend/src/interfaces/server-connector.ts`: `LinuxWebSiteCreateInput.tlsCertificateName`.
+- `backend/src/connectors/ssh-connector.ts`: `createLinuxWebSite` invoca `infraops-web-site create-tls` con las rutas gestionadas.
+- `installer/helpers/infraops-web-site`: acción `create-tls` con plantilla TLS para nginx y Apache (`SSLEngine on`, `SSLCertificateFile`, `SSLCertificateKeyFile`) y validación de rutas de certificado/clave.
+- `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`: catálogo en 96 operaciones.
+
+### Resultado y validación
+
+- `bash -n installer/helpers/infraops-web-site`: correcto.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 42 aprobadas, 0 fallidas.
+- Pendiente: desplegar en `.130`, actualizar `infraops-web-site` en Rocky y validar en vivo `linux.tls.certificate.set` positivo + `linux.tls.vhost.set` con nginx/self-signed + inventory TLS/HTTPS y limpieza.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: soporte web para Apache `httpd` de Rocky/RHEL
 
 ### Objetivo

@@ -31,8 +31,16 @@ site_paths() {
 site_paths
 
 case "$action" in
-  create)
+  create|create-tls)
     port="${4:-}"; server_name="${5:-}"; document_root="${6:-}"
+    cert_file=""; key_file=""
+    if [[ "$action" == "create-tls" ]]; then
+      cert_file="${7:-}"; key_file="${8:-}"
+      [[ "$cert_file" =~ ^/etc/ssl/infraops/[a-z0-9][a-z0-9_-]{0,47}\.crt$ ]] || fail "ruta de certificado no valida"
+      [[ "$key_file" =~ ^/etc/ssl/infraops/[a-z0-9][a-z0-9_-]{0,47}\.key$ ]] || fail "ruta de clave no valida"
+      [[ -f "$cert_file" && -r "$cert_file" ]] || fail "certificado TLS no disponible"
+      [[ -f "$key_file" && -r "$key_file" ]] || fail "clave TLS no disponible"
+    fi
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1 && port <= 65535 )) || fail "puerto no valido"
     [[ "$server_name" =~ ^[A-Za-z0-9*_.-]{1,253}$ ]] || fail "serverName no valido"
     [[ "$document_root" =~ ^/[A-Za-z0-9._/-]{1,511}$ ]] || fail "documentRoot no valido"
@@ -47,7 +55,24 @@ case "$action" in
     [[ ! -e "$AVAILABLE" && ! -L "$AVAILABLE" ]] || fail "el sitio ya existe en sites-available"
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT
-    if [[ "$server" == "nginx" ]]; then
+    if [[ "$server" == "nginx" && "$action" == "create-tls" ]]; then
+      cat > "$tmp" <<EOF
+# INFRAOPS MANAGED TLS SITE ${site}
+server {
+    listen ${port} ssl;
+    listen [::]:${port} ssl;
+    server_name ${server_name};
+    root ${document_root};
+    index index.html index.htm;
+    ssl_certificate ${cert_file};
+    ssl_certificate_key ${key_file};
+
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+}
+EOF
+    elif [[ "$server" == "nginx" ]]; then
       cat > "$tmp" <<EOF
 # INFRAOPS MANAGED SITE ${site}
 server {
@@ -61,6 +86,22 @@ server {
         try_files \$uri \$uri/ =404;
     }
 }
+EOF
+    elif [[ "$action" == "create-tls" ]]; then
+      cat > "$tmp" <<EOF
+# INFRAOPS MANAGED TLS SITE ${site}
+<VirtualHost *:${port}>
+    ServerName ${server_name}
+    DocumentRoot "${document_root}"
+    SSLEngine on
+    SSLCertificateFile "${cert_file}"
+    SSLCertificateKeyFile "${key_file}"
+    <Directory "${document_root}">
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
+</VirtualHost>
 EOF
     else
       cat > "$tmp" <<EOF
