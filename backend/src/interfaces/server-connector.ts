@@ -1825,7 +1825,17 @@ export interface LinuxRepositoryState {
   file: string | null;
 }
 
+export type LinuxBootstrapProfile = "helpers" | "base";
+export interface LinuxBootstrapState {
+  available: boolean;
+  applied: boolean;
+  profile: LinuxBootstrapProfile;
+  bundleHash: string | null;
+}
+
 export interface LinuxPackageConnector {
+  getLinuxBootstrapState(server: ServerRecord, credentials: ServerCredentials, profile: LinuxBootstrapProfile, user: string): Promise<LinuxBootstrapState>;
+  applyLinuxBootstrapProfile(server: ServerRecord, credentials: ServerCredentials, profile: LinuxBootstrapProfile, user: string): Promise<LinuxBootstrapState>;
   getLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string): Promise<LinuxRepositoryState>;
   setLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string, enabled: boolean): Promise<LinuxRepositoryState>;
   getLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string): Promise<LinuxPackageState>;

@@ -3,6 +3,7 @@ import type { RegisteredOperation } from "./controlled-operation.js";
 import { linuxOperations } from "./linux.js";
 import { linuxAccessOperations } from "./linux/access.js";
 import { linuxFirewallOperations } from "./linux/firewall.js";
+import { linuxBootstrapOperations } from "./linux/bootstrap.js";
 import { linuxPackageOperations } from "./linux/packages.js";
 import { linuxPowerOperations } from "./linux/power.js";
 import { linuxSecurityOperations } from "./linux/security.js";
@@ -42,6 +43,7 @@ const definitions = [
   ...linuxOperations,
   ...linuxFirewallOperations,
   ...linuxPackageOperations,
+  ...linuxBootstrapOperations,
   ...linuxAccessOperations,
   ...linuxWebOperations,
   ...linuxWebSiteOperations,

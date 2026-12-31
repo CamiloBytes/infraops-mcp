@@ -37,6 +37,7 @@ import type {
   LinuxAppsInventory,
   LinuxBackupConnector,
   LinuxBackupInventory,
+  LinuxBootstrapState,
   LinuxRepositoriesInventory,
   LinuxRepositoryState,
   LinuxBackupState,
@@ -756,6 +757,38 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxRepositoriesInventory(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxRepositoriesInventory> {
     return parseLinuxRepositoriesInventory(await this.execute(server, credentials, LINUX_REPOSITORIES_INVENTORY_COMMAND));
+  }
+
+  private validateLinuxBootstrap(profile: string, user: string): { profile: "helpers" | "base"; user: string } {
+    if (profile !== "helpers" && profile !== "base") throw new Error("El perfil de bootstrap no es válido");
+    if (typeof user !== "string" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(user) || user === "root") {
+      throw new Error("El usuario de bootstrap no es válido");
+    }
+    return { profile, user };
+  }
+
+  private parseLinuxBootstrapState(raw: string, profile: "helpers" | "base"): LinuxBootstrapState {
+    const [available, applied, bundleHash] = (raw.trim().split(/\r?\n/).pop() ?? "").split("|");
+    return {
+      available: available === "1",
+      applied: applied === "1",
+      profile,
+      bundleHash: bundleHash && /^[0-9a-f]{64}$/.test(bundleHash) ? bundleHash : null,
+    };
+  }
+
+  async getLinuxBootstrapState(server: ServerRecord, credentials: ServerCredentials, profile: "helpers" | "base", user: string): Promise<LinuxBootstrapState> {
+    const safe = this.validateLinuxBootstrap(profile, user);
+    return this.parseLinuxBootstrapState(
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-bootstrap-helper state ${safe.profile} ${safe.user} 2>/dev/null || true`),
+      safe.profile,
+    );
+  }
+
+  async applyLinuxBootstrapProfile(server: ServerRecord, credentials: ServerCredentials, profile: "helpers" | "base", user: string): Promise<LinuxBootstrapState> {
+    const safe = this.validateLinuxBootstrap(profile, user);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-bootstrap-helper apply ${safe.profile} ${safe.user}`, { timeoutMs: 600_000 });
+    return this.getLinuxBootstrapState(server, credentials, safe.profile, safe.user);
   }
 
   private validateLinuxRepositoryId(repositoryId: string): string {

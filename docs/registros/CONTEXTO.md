@@ -1,5 +1,29 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: perfiles de bootstrap configurables con aprobación
+
+### Objetivo
+
+Convertir los comandos manuales de configuración de servidores en perfiles versionados aplicados mediante una operación controlada con aprobación (`linux.bootstrap.profile.apply`), en lugar de ejecutar comandos sueltos en cada host.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `scripts/generate-bootstrap-helper.mjs` (nuevo): genera `installer/helpers/infraops-bootstrap-helper` embebiendo todos los helpers versionados y un hash SHA-256 del bundle.
+- `installer/helpers/infraops-bootstrap-helper` (generado): acciones `state` y `apply <helpers|base> <usuario>`; instala/actualiza helpers en `/usr/local/sbin`, genera `/etc/sudoers.d/infraops-managed-<usuario>` validado con `visudo`, instala paquetes base (`apt`/`dnf`/`yum`/`zypper`) en perfil `base` y registra hash del bundle aplicado en `/var/lib/infraops/bootstrap-<perfil>-<usuario>.version`.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/ssh-connector.ts`: métodos `getLinuxBootstrapState`/`applyLinuxBootstrapProfile`.
+- `backend/src/operations/linux/bootstrap.ts` (nuevo): `linux.bootstrap.profile.apply` (crítica, 2 aprobaciones, sin rollback, timeout 600 s; catálogo 101 → 102 operaciones).
+- `backend/src/operations/catalog.ts`, `backend/test/operations.test.mjs`, `operations-lifecycle.test.mjs`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n installer/helpers/infraops-bootstrap-helper`: correcto.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 42 aprobadas, 0 fallidas.
+- Pendiente: desplegar en `.130`, instalar `infraops-bootstrap-helper` + regla sudoers en Rocky, solicitar `linux.bootstrap.profile.apply` `helpers` y `base` (con aprobaciones) y verificar hash/estado; después migrar los comandos de configuración restantes a perfiles versionados.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: agente de salida sin SSH entrante
 
 ### Objetivo
