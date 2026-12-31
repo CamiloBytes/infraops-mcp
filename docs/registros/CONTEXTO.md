@@ -21,8 +21,12 @@ Registrar Rocky Linux 10.3 como tercer servidor del laboratorio multi-distro y v
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 4 aprobadas, 0 fallidas.
 - Inventarios de solo lectura en Rocky: `Rocky Linux 10.3 (Red Quartz)`, kernel `6.12.0-264.16.1.el10_3.x86_64`, `dnf`/`yum`, `firewalld` activo (`firewall-cmd`/`nft`), SELinux `enforcing`, `NetworkManager` activo, `wheel:camilo`, storage y web inventory correctos.
-- `servers.pending_updates` falló en la primera llamada (posible timeout de metadatos) y luego devolvió actualizaciones con nombres `paquete.x86_64` y `currentVersion=null`; corregido en `stripRpmArchitecture`/comando `dnf`; pendiente desplegar y revalidar.
-- Pendiente: desplegar en `.130`, instalar helpers/sudoers en Rocky y validar `dnf`, `firewalld` y SELinux (`firewall-cmd`/`setenforce`).
+- Helpers/sudoers instalados en Rocky (`/etc/sudoers.d/infraops-helpers`, `visudo` OK): `servers.linux_security_inventory` devuelve SELinux `available=true`, `mode=enforcing`, `policy=targeted`, 14 booleanos allowlist; `servers.linux_ssh_config` devuelve configuración efectiva (`port=22`, `permitrootlogin=yes`); `servers.list_firewall_rules` devuelve la zona `public` de `firewalld`; inventarios de storage/log/backup/apps/TLS correctos.
+- `e72aadd` desplegado y revalidado en `.130`: `servers.pending_updates` devuelve 95 actualizaciones con nombres normalizados (`bluez`, `cockpit`, etc.) y `currentVersion` real vía `rpm` (antes `bluez.x86_64` y vacío).
+- Validación positiva Rocky: `linux.firewall.port.allow` TCP 18080 (`1c3e4885...`) → **succeeded**; retiro (`2dec6f53...`) → **succeeded** (`absent→present→absent`); `linux.package.install` `tmux` (`a7002e2c...`, `3.3a-14...`) → **succeeded**; `linux.package.remove` (`e07890d1...`) → **succeeded**; `linux.selinux.mode.set` `enforcing→permissive` (`3b2eaf75...`) y reversión `permissive→enforcing` (`2cb859ee...`) → **succeeded**; `linux.selinux.boolean.set` `httpd_can_network_connect off→on` (`2e6b4035...`) y reversión `on→off` (`54305c1b...`) → **succeeded**.
+- Previews Rocky: `linux.package.update_security` pasa preflight con actualizaciones de seguridad pendientes (no aplicado por impacto); `linux.package.clean_cache` rechaza porque la caché ya está vacía; `linux.cron.job.set` y `linux.kernel.module.set` pasan preflight.
+- Limpieza Rocky: 0 operaciones activas; SELinux en `enforcing`; booleano en `off`; puerto 18080 retirado; `tmux` desinstalado.
+- Pendiente multi-distro: AlmaLinux y SUSE; web con Apache `httpd` en Rocky (el schema/helper actual usa `apache2`/`sites-available`), DNS con NetworkManager en Rocky y agentes sin SSH entrante.
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: validación en vivo de helpers, backup verify y web en Debian
 
