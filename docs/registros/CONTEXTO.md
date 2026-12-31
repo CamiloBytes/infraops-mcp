@@ -22,7 +22,9 @@ Convertir los comandos manuales de configuración de servidores en perfiles vers
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 42 aprobadas, 0 fallidas.
-- Pendiente: desplegar en `.130`, instalar `infraops-bootstrap-helper` + regla sudoers en Rocky, solicitar `linux.bootstrap.profile.apply` `helpers` y `base` (con aprobaciones) y verificar hash/estado; después migrar los comandos de configuración restantes a perfiles versionados.
+- `eda9c52` desplegado en `.130`; `infraops-bootstrap-helper` instalado una sola vez en Rocky con regla sudoers.
+- Validado en vivo en Rocky: `linux.bootstrap.profile.apply` `helpers` (`c3dce392...`, 2/2) → **succeeded**, `pending→applied`, `bootstrapBundleHash=2887964337f8459c136ecf79430ce4da671cfc011c46113e83e5d8faed59d823`, `bootstrapUser=camilo`; preview posterior rechaza “El perfil de bootstrap ya está aplicado con la versión actual del bundle” (idempotencia por hash); 0 operaciones activas.
+- Siguiente: convertir en perfiles/aprobaciones el alta del agente saliente, autorización en gateway, alias de host y configuración restante de servidores (manteniendo una instalación inicial mínima del helper de bootstrap).
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: agente de salida sin SSH entrante
 
