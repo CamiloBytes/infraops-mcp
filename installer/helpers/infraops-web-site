@@ -7,7 +7,7 @@ fail() { echo "$1" >&2; exit 1; }
 action="${1:-}"
 server="${2:-}"
 site="${3:-}"
-[[ "$server" == "nginx" || "$server" == "apache2" ]] || fail "servidor web no valido"
+[[ "$server" == "nginx" || "$server" == "apache2" || "$server" == "httpd" ]] || fail "servidor web no valido"
 [[ "$site" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ && "$site" != *..* ]] || fail "nombre de sitio no valido"
 
 site_paths() {
@@ -16,6 +16,11 @@ site_paths() {
     ENABLED="/etc/nginx/sites-enabled/${site}"
     AVAILABLE_DIR=/etc/nginx/sites-available
     ENABLED_DIR=/etc/nginx/sites-enabled
+  elif [[ "$server" == "httpd" ]]; then
+    AVAILABLE="/etc/httpd/conf.d-available/${site}.conf"
+    ENABLED="/etc/httpd/conf.d/${site}.conf"
+    AVAILABLE_DIR=/etc/httpd/conf.d-available
+    ENABLED_DIR=/etc/httpd/conf.d
   else
     AVAILABLE="/etc/apache2/sites-available/${site}.conf"
     ENABLED="/etc/apache2/sites-enabled/${site}.conf"
@@ -35,6 +40,9 @@ case "$action" in
     for segment in "${segments[@]}"; do
       [[ "$segment" != "." && "$segment" != ".." ]] || fail "documentRoot no valido"
     done
+    if [[ "$server" == "httpd" && ! -d "$AVAILABLE_DIR" ]]; then
+      install -d -m 0755 -o root -g root "$AVAILABLE_DIR"
+    fi
     [[ -d "$AVAILABLE_DIR" && -d "$ENABLED_DIR" ]] || fail "directorios del servidor web no disponibles"
     [[ ! -e "$AVAILABLE" && ! -L "$AVAILABLE" ]] || fail "el sitio ya existe en sites-available"
     tmp="$(mktemp)"
@@ -71,6 +79,8 @@ EOF
     install -m 0644 -o root -g root "$tmp" "$AVAILABLE"
     if [[ "$server" == "nginx" ]]; then
       ln -sfn "../sites-available/${site}" "$ENABLED"
+    elif [[ "$server" == "httpd" ]]; then
+      ln -sfn "../conf.d-available/${site}.conf" "$ENABLED"
     else
       ln -sfn "../sites-available/${site}.conf" "$ENABLED"
     fi

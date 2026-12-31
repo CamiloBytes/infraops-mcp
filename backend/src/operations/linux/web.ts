@@ -14,12 +14,12 @@ const siteNameSchema = z.string()
   .refine((value) => !value.includes(".."), "El nombre del sitio no es válido.");
 
 const webPrepareSchema = z.object({
-  service: z.enum(["nginx", "apache2", "haproxy", "caddy"], { message: "El servicio debe ser nginx, apache2, haproxy o caddy." }),
+  service: z.enum(["nginx", "apache2", "httpd", "haproxy", "caddy"], { message: "El servicio debe ser nginx, apache2, httpd, haproxy o caddy." }),
   port: z.number().int("El puerto debe ser un entero.").min(1, "El puerto debe estar entre 1 y 65535.").max(65535, "El puerto debe estar entre 1 y 65535."),
 }).strict();
 
 const webSiteSchema = z.object({
-  webServer: z.enum(["nginx", "apache2"], { message: "El servidor de sitios debe ser nginx o apache2." }),
+  webServer: z.enum(["nginx", "apache2", "httpd"], { message: "El servidor de sitios debe ser nginx, apache2 o httpd." }),
   siteName: siteNameSchema,
   enabled: z.boolean(),
 }).strict();
@@ -57,7 +57,7 @@ export const linuxWebOperations = [
       "Apache deshabilita el sitio 000-default para evitar conflictos de puerto.",
     ],
     async readState({ connector, server, credentials, params }) {
-      const state = await connector.getLinuxWebServiceState(server, credentials, params.service as "nginx" | "apache2" | "haproxy" | "caddy");
+      const state = await connector.getLinuxWebServiceState(server, credentials, params.service as "nginx" | "apache2" | "httpd" | "haproxy" | "caddy");
       return {
         value: !state.installed ? "not_installed" : state.active && state.configTestOk === true ? "ready" : "not_ready",
         target: `web_service_config:${state.service}:${params.port}`,
@@ -73,7 +73,7 @@ export const linuxWebOperations = [
       }
     },
     async apply({ connector, server, credentials, params }) {
-      await connector.prepareLinuxWebService(server, credentials, params.service as "nginx" | "apache2" | "haproxy" | "caddy", Number(params.port));
+      await connector.prepareLinuxWebService(server, credentials, params.service as "nginx" | "apache2" | "httpd" | "haproxy" | "caddy", Number(params.port));
     },
     resultExtras(state) {
       const snapshot = state.snapshot as { configTestOk?: boolean | null; version?: string | null } | undefined;
@@ -172,7 +172,7 @@ export const linuxWebOperations = [
       const state = await connector.getLinuxWebSiteState(
         server,
         credentials,
-        params.webServer as "nginx" | "apache2",
+        params.webServer as "nginx" | "apache2" | "httpd",
         String(params.siteName),
       );
       return {
@@ -207,7 +207,7 @@ export const linuxWebOperations = [
       await connector.setLinuxWebSiteEnabled(
         server,
         credentials,
-        params.webServer as "nginx" | "apache2",
+        params.webServer as "nginx" | "apache2" | "httpd",
         String(params.siteName),
         value === "enabled",
       );

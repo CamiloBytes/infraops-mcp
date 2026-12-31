@@ -8,7 +8,7 @@ action="${1:-}"
 service="${2:-}"
 port="${3:-}"
 [[ "$action" == "prepare" ]] || fail "accion no valida"
-[[ "$service" == "nginx" || "$service" == "apache2" || "$service" == "haproxy" || "$service" == "caddy" ]] || fail "servicio web no valido"
+[[ "$service" == "nginx" || "$service" == "apache2" || "$service" == "httpd" || "$service" == "haproxy" || "$service" == "caddy" ]] || fail "servicio web no valido"
 [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1 && port <= 65535 )) || fail "puerto no valido"
 
 restart_service() {
@@ -61,6 +61,21 @@ prepare_apache2() {
   restart_service apache2
 }
 
+prepare_httpd() {
+  command -v httpd >/dev/null 2>&1 || fail "httpd no esta instalado"
+  [[ -f /etc/httpd/conf/httpd.conf ]] || fail "configuracion de httpd no disponible"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  grep -vE '^[[:space:]]*Listen[[:space:]]' /etc/httpd/conf/httpd.conf > "$tmp" || true
+  printf '\nListen %s\n' "$port" >> "$tmp"
+  httpd -t -f "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; trap - EXIT; fail "configuracion de httpd invalida"; }
+  install -m 0644 -o root -g root "$tmp" /etc/httpd/conf/httpd.conf
+  rm -f "$tmp"
+  trap - EXIT
+  httpd -t >/dev/null 2>&1 || fail "configuracion de httpd invalida"
+  restart_service httpd
+}
+
 prepare_haproxy() {
   command -v haproxy >/dev/null 2>&1 || fail "haproxy no esta instalado"
   [[ -d /etc/haproxy ]] || fail "directorio de haproxy no disponible"
@@ -111,6 +126,7 @@ EOF
 case "$service" in
   nginx) prepare_nginx ;;
   apache2) prepare_apache2 ;;
+  httpd) prepare_httpd ;;
   haproxy) prepare_haproxy ;;
   caddy) prepare_caddy ;;
 esac

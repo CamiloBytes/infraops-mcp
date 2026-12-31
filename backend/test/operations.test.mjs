@@ -5175,6 +5175,8 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
     if (command.startsWith("ls -1 /etc/nginx/sites-available ")) return "default\n";
     if (command.startsWith("ls -1 /etc/nginx/sites-enabled ")) return siteEnabled ? "default\n" : "";
     if (command.startsWith("ls -1 /etc/apache2/")) return "";
+    if (command.startsWith("ls -1 /etc/httpd/conf.d-available ")) return "";
+    if (command.startsWith("ls -1 /etc/httpd/conf.d ")) return "";
     throw new Error(`comando no esperado: ${command}`);
   });
   const serverRecord = { ...linuxServer, credentialCiphertext: undefined };

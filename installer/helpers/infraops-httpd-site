@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+fail() { echo "$1" >&2; exit 1; }
+action="${1:-}"
+name="${2:-}"
+[[ "$action" == "enable" || "$action" == "disable" ]] || fail "accion no valida"
+[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ && "$name" != *..* ]] || fail "nombre de sitio no valido"
+AVAILABLE="/etc/httpd/conf.d-available/${name}.conf"
+ENABLED="/etc/httpd/conf.d/${name}.conf"
+
+case "$action" in
+  enable)
+    [[ -d /etc/httpd/conf.d-available && -d /etc/httpd/conf.d ]] || fail "directorios de httpd no disponibles"
+    [[ -f "$AVAILABLE" ]] || fail "el sitio no existe en conf.d-available"
+    ln -sfn "../conf.d-available/${name}.conf" "$ENABLED" || fail "no se pudo habilitar el sitio"
+    [[ -L "$ENABLED" && -e "$ENABLED" ]] || fail "no se pudo verificar el sitio habilitado"
+    ;;
+  disable)
+    [[ -d /etc/httpd/conf.d ]] || fail "directorios de httpd no disponibles"
+    [[ -e "$ENABLED" || -L "$ENABLED" ]] || fail "el sitio no esta habilitado"
+    rm -f "$ENABLED" || fail "no se pudo deshabilitar el sitio"
+    [[ ! -e "$ENABLED" && ! -L "$ENABLED" ]] || fail "no se pudo verificar el sitio deshabilitado"
+    ;;
+esac

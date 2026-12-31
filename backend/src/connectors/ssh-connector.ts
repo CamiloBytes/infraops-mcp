@@ -1281,7 +1281,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   private validateLinuxWebSiteServer(webServer: string): LinuxWebSiteServer {
-    if (webServer !== "nginx" && webServer !== "apache2") throw new Error("El servidor de sitios debe ser nginx o apache2");
+    if (webServer !== "nginx" && webServer !== "apache2" && webServer !== "httpd") throw new Error("El servidor de sitios debe ser nginx, apache2 o httpd");
     return webServer;
   }
 
@@ -1295,6 +1295,9 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   private linuxWebSitePaths(webServer: LinuxWebSiteServer, siteName: string): { available: string; enabled: string } {
     if (webServer === "nginx") {
       return { available: `/etc/nginx/sites-available/${siteName}`, enabled: `/etc/nginx/sites-enabled/${siteName}` };
+    }
+    if (webServer === "httpd") {
+      return { available: `/etc/httpd/conf.d-available/${siteName}.conf`, enabled: `/etc/httpd/conf.d/${siteName}.conf` };
     }
     return { available: `/etc/apache2/sites-available/${siteName}.conf`, enabled: `/etc/apache2/sites-enabled/${siteName}.conf` };
   }
@@ -1319,6 +1322,8 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!current.service.active && enabled) throw new Error(`El servicio web ${safeServer} no está activo`);
     if (safeServer === "nginx") {
       await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-nginx-site ${enabled ? "enable" : "disable"} ${safeName}`);
+    } else if (safeServer === "httpd") {
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-httpd-site ${enabled ? "enable" : "disable"} ${safeName}`);
     } else {
       await this.execute(server, credentials, `sudo -n ${enabled ? "a2ensite" : "a2dissite"} ${safeName}`);
     }
@@ -1849,12 +1854,17 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const nginxEnabled = parseNames(await this.execute(server, credentials, "ls -1 /etc/nginx/sites-enabled 2>/dev/null | head -n 200 || true"), false);
     const apacheAvailable = parseNames(await this.execute(server, credentials, "ls -1 /etc/apache2/sites-available 2>/dev/null | head -n 200 || true"), true);
     const apacheEnabled = parseNames(await this.execute(server, credentials, "ls -1 /etc/apache2/sites-enabled 2>/dev/null | head -n 200 || true"), true);
+    const httpdAvailable = parseNames(await this.execute(server, credentials, "ls -1 /etc/httpd/conf.d-available 2>/dev/null | head -n 200 || true"), true);
+    const httpdEnabled = parseNames(await this.execute(server, credentials, "ls -1 /etc/httpd/conf.d 2>/dev/null | head -n 200 || true"), true);
     const sites: LinuxWebInventory["sites"] = [];
     for (const siteName of new Set([...nginxAvailable, ...nginxEnabled])) {
       sites.push({ webServer: "nginx", siteName, available: nginxAvailable.has(siteName), enabled: nginxEnabled.has(siteName) });
     }
     for (const siteName of new Set([...apacheAvailable, ...apacheEnabled])) {
       sites.push({ webServer: "apache2", siteName, available: apacheAvailable.has(siteName), enabled: apacheEnabled.has(siteName) });
+    }
+    for (const siteName of new Set([...httpdAvailable, ...httpdEnabled])) {
+      sites.push({ webServer: "httpd", siteName, available: httpdAvailable.has(siteName), enabled: httpdEnabled.has(siteName) });
     }
     return { supported: true, services, sites: sites.slice(0, 400) };
   }

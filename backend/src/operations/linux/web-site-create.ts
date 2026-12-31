@@ -2,7 +2,7 @@ import { z } from "zod";
 import { resolveAllowedRemotePath } from "../../services/remote-paths.js";
 import { defineOperation, failPrecondition } from "../controlled-operation.js";
 
-const webServerSchema = z.enum(["nginx", "apache2"], { message: "El servidor de sitios debe ser nginx o apache2." });
+const webServerSchema = z.enum(["nginx", "apache2", "httpd"], { message: "El servidor de sitios debe ser nginx, apache2 o httpd." });
 
 const siteNameSchema = z.string()
   .trim()
@@ -28,7 +28,8 @@ const siteDeleteSchema = z.object({
 }).strict();
 
 function siteFile(webServer: string, siteName: string): string {
-  return webServer === "nginx" ? `/etc/nginx/sites-available/${siteName}` : `/etc/apache2/sites-available/${siteName}.conf`;
+  if (webServer === "nginx") return `/etc/nginx/sites-available/${siteName}`;
+  return webServer === "httpd" ? `/etc/httpd/conf.d-available/${siteName}.conf` : `/etc/apache2/sites-available/${siteName}.conf`;
 }
 
 export const linuxWebSiteOperations = [
@@ -56,7 +57,7 @@ export const linuxWebSiteOperations = [
       "La plantilla no configura TLS/certificados; añádelos como ampliación posterior.",
     ],
     async readState({ connector, server, credentials, params }) {
-      const state = await connector.getLinuxWebSiteState(server, credentials, params.webServer as "nginx" | "apache2", String(params.siteName));
+      const state = await connector.getLinuxWebSiteState(server, credentials, params.webServer as "nginx" | "apache2" | "httpd", String(params.siteName));
       return {
         value: state.available ? "present" : "absent",
         target: `web_site_config:${state.webServer}:${state.siteName}`,
@@ -84,7 +85,7 @@ export const linuxWebSiteOperations = [
       }
     },
     async apply({ connector, server, credentials, params }, value) {
-      const webServer = params.webServer as "nginx" | "apache2";
+      const webServer = params.webServer as "nginx" | "apache2" | "httpd";
       const siteName = String(params.siteName);
       if (value !== "present") {
         await connector.removeLinuxWebSite(server, credentials, webServer, siteName);
@@ -133,7 +134,7 @@ export const linuxWebSiteOperations = [
       "La eliminación del archivo de vhost no tiene rollback automático; verifica que el sitio no sea necesario antes de aprobar.",
     ],
     async readState({ connector, server, credentials, params }) {
-      const state = await connector.getLinuxWebSiteState(server, credentials, params.webServer as "nginx" | "apache2", String(params.siteName));
+      const state = await connector.getLinuxWebSiteState(server, credentials, params.webServer as "nginx" | "apache2" | "httpd", String(params.siteName));
       return {
         value: state.available ? "present" : "absent",
         target: `web_site_config:${state.webServer}:${state.siteName}`,
@@ -149,7 +150,7 @@ export const linuxWebSiteOperations = [
     async apply({ connector, server, credentials, params }, value, options) {
       if (options.revert) return;
       if (value === "present") return;
-      await connector.removeLinuxWebSite(server, credentials, params.webServer as "nginx" | "apache2", String(params.siteName));
+      await connector.removeLinuxWebSite(server, credentials, params.webServer as "nginx" | "apache2" | "httpd", String(params.siteName));
     },
     resultExtras(state) {
       const parts = state.target.split(":");

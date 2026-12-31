@@ -988,7 +988,7 @@ export interface LinuxSshConfigInventory {
 }
 
 export type LinuxWebServiceName = "nginx" | "apache2" | "httpd" | "haproxy" | "caddy";
-export type LinuxWebSiteServer = "nginx" | "apache2";
+export type LinuxWebSiteServer = "nginx" | "apache2" | "httpd";
 
 export interface LinuxWebServiceState {
   service: LinuxWebServiceName;

@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: soporte web para Apache `httpd` de Rocky/RHEL
+
+### Objetivo
+
+Adaptar las operaciones y helpers web al nombre/packaging de Apache en Rocky/RHEL (`httpd`, `/etc/httpd/conf.d`) sin romper Debian/Ubuntu (`apache2`).
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `backend/src/interfaces/server-connector.ts`: `LinuxWebSiteServer` incluye `httpd`.
+- `backend/src/connectors/ssh-connector.ts`: rutas `conf.d-available`/`conf.d`, helper `infraops-httpd-site`, inventario de sitios `httpd`.
+- `backend/src/operations/linux/web.ts`, `web-site-create.ts`: schemas admiten `httpd` en preparar servicio y crear/eliminar/activar sitios.
+- `backend/src/operations/linux/packages.ts`: `httpd` añadido a la allowlist de paquetes.
+- `installer/helpers/infraops-httpd-site` (nuevo): `enable|disable` de sitios httpd con enlace desde `conf.d-available` a `conf.d`.
+- `installer/helpers/infraops-web-site`: plantilla y rutas para `httpd`.
+- `installer/helpers/infraops-web-engine`: `prepare httpd` reescribe `Listen` en `/etc/httpd/conf/httpd.conf`, valida con `httpd -t` y reinicia `httpd`.
+- `backend/test/operations.test.mjs`: mock de inventario web con directorios `httpd`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n` correcto en helpers web.
+- `pnpm --filter @infraops/backend build`: correcto.
+- `pnpm lint`: correcto.
+- Pruebas dirigidas: 34 aprobadas, 0 fallidas.
+- Pendiente: desplegar en `.130`, actualizar helpers/sudoers en Rocky (`/usr/local/sbin/infraops-httpd-site *`) y validar `linux.web.*` con `httpd`.
+
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: inicio de validación en vivo Rocky Linux 10.3
 
 ### Objetivo
