@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG_FILE="${INFRAOPS_AGENT_CONFIG:-/etc/infraops-agent.conf}"
+if [[ -f "$CONFIG_FILE" ]]; then
+  # shellcheck disable=SC1090
+  set -a
+  source "$CONFIG_FILE"
+  set +a
+fi
+
+: "${INFRAOPS_GATEWAY_HOST:?INFRAOPS_GATEWAY_HOST no configurado}"
+: "${INFRAOPS_GATEWAY_USER:=infraops-agent}"
+: "${INFRAOPS_GATEWAY_PORT:=22}"
+: "${INFRAOPS_TUNNEL_PORT:=22022}"
+: "${INFRAOPS_LOCAL_SSH_PORT:=22}"
+: "${INFRAOPS_AGENT_KEY:=${HOME}/.ssh/id_ed25519_infraops}"
+: "${INFRAOPS_KNOWN_HOSTS:=${HOME}/.ssh/known_hosts_infraops}"
+
+[[ -r "$INFRAOPS_AGENT_KEY" ]] || { echo "Clave del agente no legible: $INFRAOPS_AGENT_KEY" >&2; exit 1; }
+mkdir -p "$(dirname "$INFRAOPS_KNOWN_HOSTS")"
+chmod 0700 "$(dirname "$INFRAOPS_KNOWN_HOSTS")" 2>/dev/null || true
+
+exec ssh -N -T \
+  -i "$INFRAOPS_AGENT_KEY" \
+  -p "$INFRAOPS_GATEWAY_PORT" \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o StrictHostKeyChecking=accept-new \
+  -o UserKnownHostsFile="$INFRAOPS_KNOWN_HOSTS" \
+  -R "127.0.0.1:${INFRAOPS_TUNNEL_PORT}:127.0.0.1:${INFRAOPS_LOCAL_SSH_PORT}" \
+  "${INFRAOPS_GATEWAY_USER}@${INFRAOPS_GATEWAY_HOST}"

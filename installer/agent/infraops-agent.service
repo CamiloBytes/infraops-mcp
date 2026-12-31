@@ -1,0 +1,18 @@
+[Unit]
+Description=InfraOps outbound reverse SSH tunnel agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=infraops-agent
+Group=infraops-agent
+EnvironmentFile=/etc/infraops-agent.conf
+ExecStart=/usr/local/bin/infraops-agent
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

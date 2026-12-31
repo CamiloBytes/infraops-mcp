@@ -1,5 +1,25 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: agente de salida sin SSH entrante
+
+### Objetivo
+
+Cumplir el criterio de conector/agente sin SSH entrante mediante un túnel inverso SSH saliente restringido desde el servidor gestionado hacia InfraOps, reutilizando el conector SSH existente.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/agent/infraops-agent` (nuevo): proceso `ssh -N -T` con `ExitOnForwardFailure`, keepalive y túnel `127.0.0.1:<puerto>:127.0.0.1:22`.
+- `installer/agent/infraops-agent.service` (nuevo): unidad systemd con usuario `infraops-agent`, reinicio automático y `EnvironmentFile=/etc/infraops-agent.conf`.
+- `installer/agent/install-agent.sh` (nuevo): crea usuario/clave/configuración, instala script y servicio, inicia el agente y muestra la clave pública.
+- `docs/guias/GUIA_AGENTE_SIN_SSH.md` (nuevo): guía de autorización restringida con `authorized_keys` (`restrict,port-forwarding,permitlisten`), registro del servidor en `127.0.0.1:<puerto>` y prueba con SSH entrante bloqueado por `firewalld`.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n installer/agent/infraops-agent installer/agent/install-agent.sh`: correcto.
+- Pendiente: instalar agente en Rocky, autorizar clave en `.130`, registrar servidor `127.0.0.1:22022`, validar inventarios/operaciones y probar con `firewalld` bloqueando SSH entrante desde `.130`.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: AppArmor en subperfiles para Debian 13
 
 ### Objetivo
