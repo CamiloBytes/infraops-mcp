@@ -25,8 +25,9 @@ Cerrar la integración TLS: crear un vhost habilitado para nginx/Apache (`apache
 - Hallazgo Rocky: `linux.web.service.prepare nginx` falló con `configuracion de nginx no disponible` porque Rocky no tiene `sites-available`/`sites-enabled`. Corregido en `infraops-web-engine`: si faltan, crea ambos directorios y `/etc/nginx/conf.d/00-infraops-sites.conf` con `include /etc/nginx/sites-enabled/*;`, manteniendo el layout estándar para `web.site.*`.
 - Helper `infraops-web-engine` actualizado en Rocky (`6665567`): `linux.web.service.prepare nginx:80` (`df3e4d5d...`, 2/2) → **succeeded**, `not_ready→ready`.
 - `linux.tls.vhost.set` `rocky_tls_demo` nginx:443 con `rocky_demo_cert` (`31bf1f20...`, 1/1) → **succeeded**, `absent→present`, `configTestOk=true`; `servers.linux_tls_inventory` muestra listener 443 en `0.0.0.0` y `[::]`; `servers.listening_ports` confirma 443. TCP 443 no era accesible desde `.130` por `firewalld` (22 sí); se solicitó abrir 443 temporalmente (`45789333...`) para validar HTTPS externo.
-- `backend/src/connectors/ssh-connector.ts`: `listCertificates` ahora incluye `/etc/ssl/infraops` para que el inventario TLS muestre certificados gestionados (pendiente desplegar y validar).
-- Pendiente: aprobar 443, verificar HTTPS desde `.130`, desplegar fix de inventario TLS y limpiar vhost/certificado/nginx/firewall.
+- `backend/src/connectors/ssh-connector.ts`: `listCertificates` incluye `/etc/ssl/infraops`; `807b75f` desplegado y validado: `servers.linux_tls_inventory` muestra el certificado gestionado (`CN=rocky.infraops.local`, 29 días restantes, fuente `/etc/ssl/infraops/rocky_demo_cert.crt`) y listeners 443 en `0.0.0.0` y `[::]`.
+- Tras aprobar `linux.firewall.port.allow` 443 (`45789333...`, 1/1) → **succeeded**, `servers.network_probe` desde `.130` confirmó `192.168.243.134:443` accesible.
+- Limpieza final: usuario detuvo/desinstaló `nginx` y eliminó `/etc/nginx` y `/etc/ssl/infraops/rocky_demo_cert.*`; las solicitudes pendientes de borrado de vhost (`a7229b44...`) y retiro de 443 (`e00f03de...`) se cancelaron al desaparecer los recursos; 0 operaciones activas, puertos solo 22 y 9090, TLS inventory sin listeners ni certificados gestionados.
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: soporte web para Apache `httpd` de Rocky/RHEL
 
