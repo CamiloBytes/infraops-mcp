@@ -25,7 +25,9 @@ Cubrir repositorios Linux: inventario normalizado con estado de firma (`gpgcheck
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 43 aprobadas, 0 fallidas (parser apt/dnf, capabilities, operations).
-- Pendiente: desplegar en `.130`, instalar helper y regla sudoers `/usr/local/sbin/infraops-repo-helper *` en Rocky, validar `servers.linux_repositories_inventory` en Rocky/Ubuntu y `linux.package.repository.set` (deshabilitar/habilitar un repo no crítico y limpiar).
+- `2a0b5b1` desplegado en `.130`; `infraops-repo-helper` y sudoers instalados en Rocky.
+- Validado en vivo: `servers.linux_repositories_inventory` en Rocky (manager `dnf`, 36 repositorios `.repo`, todos con `signatureStatus=ok` y claves presentes) y en Ubuntu (manager `apt`, 2 repositorios deb822 `.sources` con `signed-by` y `ok`).
+- `linux.package.repository.set` `rocky-extras.repo:extras` deshabilitar (`2482b7a4...`, 2/2) → **succeeded**, inventario `enabled=false`; rehabilitar (`b15205fd...`, 2/2) → **succeeded**, inventario `enabled=true`; 0 operaciones activas y archivo `/etc/yum.repos.d/rocky-extras.repo` restaurado a su estado original. Queda pendiente validar en vivo la gestión sobre apt `.sources`/`.list` y zypper.
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: restauración real de backups locales Linux
 
