@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: informe de automatización segura de sudoers/helpers
+
+### Objetivo
+
+Documentar riesgos del bootstrap automático de `sudoers`/helpers en servidores existentes y proponer un diseño seguro con alternativas y fases de implementación.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `docs/guias/INFORME_AUTOMATIZACION_SEGURA_SUDOERS.md` (nuevo): análisis detallado de riesgos (sobrescritura de helpers/sudoers, validación parcial `visudo`, ampliación de privilegios por comodines directos, falta de rollback/drift/lock, SELinux), opciones A/B/C/D, diseño seguro de instalación atómica, reglas sudoers, preflight con diff, pruebas y fases recomendadas.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- Informe generado y revisado contra el comportamiento actual de `installer/helpers/infraops-bootstrap-helper`, `scripts/generate-bootstrap-helper.mjs` y la operación `linux.bootstrap.profile.apply`.
+- Recomendación: no aplicar el bootstrap automático en servidores con configuración propia hasta implementar la fase 1 segura (conflictos, backup, rollback, `visudo -c` completo, lock, hashes y diff en preflight) y migrar después comandos directos a helpers/agente sin `sudoers`.
+- Pendiente: implementar fase 1 y validar en laboratorio.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: perfiles de bootstrap configurables con aprobación
 
 ### Objetivo
