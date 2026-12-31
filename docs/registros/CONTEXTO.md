@@ -1,5 +1,23 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: AppArmor en subperfiles para Debian 13
+
+### Objetivo
+
+Resolver el fallo de `linux.apparmor.profile.set_mode` sobre subperfiles en Debian 13: `aa-complain`/`aa-enforce` 4.1.0 buscan programas en `PATH` y no resuelven `man_filter` aunque devuelvan rc=0.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `installer/helpers/infraops-security-helper`: si `aa-complain`/`aa-enforce` no cambia el modo verificado, localiza el archivo de perfil en `/etc/apparmor.d` que define el perfil/subperfil, añade o quita `complain` en `flags=(...)` de esa cabecera, recarga con `apparmor_parser -r` y restaura el archivo si falla.
+- `docs/registros/CONTEXTO.md`.
+
+### Resultado y validación
+
+- `bash -n installer/helpers/infraops-security-helper`: correcto.
+- Diagnóstico Debian: `apparmor-utils 4.1.0-1` con `/usr/sbin/aa-complain` devuelve `rc=0` y “Can't find man_filter in the system path list”; en Ubuntu `.130` (apparmor-utils 5.x) `aa-complain man_filter` sí cambia el perfil y la operación `linux.apparmor.profile.set_mode` (`17f4dc82...` complain, `a6ebd02e...` revert) funcionó.
+- Pendiente: actualizar `infraops-security-helper` en Debian y repetir `linux.apparmor.profile.set_mode` sobre `man_filter` (complain y revert a enforce).
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: topología de red NetworkManager, ifcfg e ifupdown
 
 ### Objetivo
