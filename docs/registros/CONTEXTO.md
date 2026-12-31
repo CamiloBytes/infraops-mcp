@@ -25,7 +25,9 @@ Adaptar las operaciones y helpers web al nombre/packaging de Apache en Rocky/RHE
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 34 aprobadas, 0 fallidas.
-- Pendiente: desplegar en `.130`, actualizar helpers/sudoers en Rocky (`/usr/local/sbin/infraops-httpd-site *`) y validar `linux.web.*` con `httpd`.
+- `791bcff` desplegado en `.130`; helpers y sudoers actualizados en Rocky (`/usr/local/sbin/infraops-httpd-site *`).
+- Validado en vivo en Rocky 10.3: `linux.package.install` `httpd` (`4353bea5...`, versión `2.4.63-20.el10_3.1`) → **succeeded**; `linux.web.service.prepare` `httpd` en 8080 (`29047f7b...`) → **succeeded**, `not_ready→ready`, activo y escuchando en 8080; `linux.web.site.create` `rocky_web_demo` (`96192e8d...`) → **succeeded**, `configTestOk=true`, `/etc/httpd/conf.d-available/rocky_web_demo.conf`; inventario web lo lista `httpd` `available=true`/`enabled=true`; `linux.web.site.set_enabled` disable (`872b0431...`) y enable (`6339600d...`) → **succeeded**; `linux.web.service.reload` `httpd` (`ca726398...`) → **succeeded**, `configTestOk=true`; `linux.web.site.delete` (`4151e258...`) → **succeeded**.
+- Limpieza Rocky: 0 operaciones activas; `httpd` desinstalado con `dnf remove` + `/etc/httpd` eliminado; inventario web sin `httpd` instalado ni sitios; solo escucha SSH (22) y Cockpit (9090).
 
 ## Avance — 2026-12-30 — Fase 3 / Subplan 03: inicio de validación en vivo Rocky Linux 10.3
 
