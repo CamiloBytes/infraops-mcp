@@ -20,6 +20,17 @@ restart_service() {
 prepare_nginx() {
   (( port == 80 )) || fail "nginx solo se prepara en el puerto 80"
   command -v nginx >/dev/null 2>&1 || fail "nginx no esta instalado"
+  [[ -d /etc/nginx ]] || fail "configuracion de nginx no disponible"
+  if [[ ! -d /etc/nginx/sites-available || ! -d /etc/nginx/sites-enabled ]]; then
+    install -d -m 0755 -o root -g root /etc/nginx/sites-available /etc/nginx/sites-enabled
+    install -d -m 0755 -o root -g root /etc/nginx/conf.d
+    cat > /etc/nginx/conf.d/00-infraops-sites.conf <<'EOF'
+# INFRAOPS MANAGED INCLUDE
+include /etc/nginx/sites-enabled/*;
+EOF
+    chmod 0644 /etc/nginx/conf.d/00-infraops-sites.conf
+    chown root:root /etc/nginx/conf.d/00-infraops-sites.conf
+  fi
   [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]] || fail "configuracion de nginx no disponible"
   if [[ ! -f /etc/nginx/sites-available/default ]]; then
     cat > /etc/nginx/sites-available/default <<'EOF'

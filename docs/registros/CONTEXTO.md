@@ -21,7 +21,9 @@ Cerrar la integración TLS: crear un vhost habilitado para nginx/Apache (`apache
 - `pnpm --filter @infraops/backend build`: correcto.
 - `pnpm lint`: correcto.
 - Pruebas dirigidas: 42 aprobadas, 0 fallidas.
-- Pendiente: desplegar en `.130`, actualizar `infraops-web-site` en Rocky y validar en vivo `linux.tls.certificate.set` positivo + `linux.tls.vhost.set` con nginx/self-signed + inventory TLS/HTTPS y limpieza.
+- `d60eabf` desplegado en `.130`; `infraops-web-site` actualizado en Rocky. `linux.tls.certificate.set` positivo con certificado autofirmado `rocky_demo_cert` (`642a429a...`, 2/2) → **succeeded**.
+- Hallazgo Rocky: `linux.web.service.prepare nginx` falló con `configuracion de nginx no disponible` porque Rocky no tiene `sites-available`/`sites-enabled`. Corregido en `infraops-web-engine`: si faltan, crea ambos directorios y `/etc/nginx/conf.d/00-infraops-sites.conf` con `include /etc/nginx/sites-enabled/*;`, manteniendo el layout estándar para `web.site.*`.
+- Pendiente: desplegar helper actualizado en Rocky, reintentar preparar nginx y validar `linux.tls.vhost.set` TLS 443 + inventario TLS/HTTPS y limpieza.
 
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: soporte web para Apache `httpd` de Rocky/RHEL
 
