@@ -4889,13 +4889,13 @@ test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan p
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
     if (command.startsWith("sysctl -n ")) return "60\n";
-    if (command.startsWith("sudo -n sysctl -w ")) return "";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-sysctl-helper set ")) return "";
     if (command.startsWith("systemctl is-enabled ")) return `${unitEnabled ? "enabled" : "disabled"}\n`;
-    if (command.startsWith("sudo -n systemctl disable ")) { unitEnabled = false; return ""; }
-    if (command.startsWith("sudo -n systemctl enable ")) { unitEnabled = true; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-service-helper disable ")) { unitEnabled = false; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-service-helper enable ")) { unitEnabled = true; return ""; }
     if (command.startsWith("systemctl is-active ")) return `${unitActive ? "active" : "inactive"}\n`;
-    if (command.startsWith("sudo -n systemctl stop ")) { unitActive = false; return ""; }
-    if (command.startsWith("sudo -n systemctl start ") || command.startsWith("sudo -n systemctl restart ") || command.startsWith("sudo -n systemctl reload ")) { unitActive = true; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-service-helper stop ")) { unitActive = false; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-service-helper start ") || command.startsWith("sudo -n /usr/local/sbin/infraops-service-helper restart ") || command.startsWith("sudo -n /usr/local/sbin/infraops-service-helper reload ")) { unitActive = true; return ""; }
     throw new Error(`comando no esperado: ${command}`);
   });
   const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
@@ -4914,11 +4914,11 @@ test("SSH: operaciones Linux de sysctl y systemd usan comandos fijos y validan p
   assert.equal(stopped.active, false);
   const restarted = await connector.setSystemdUnitActive(serverRecord, credentials, "nginx.service", "restart");
   assert.equal(restarted.active, true);
-  assert.ok(commands.some((command) => command.includes("sysctl -w") && command.includes("vm.swappiness=10")));
-  assert.ok(commands.some((command) => command.includes("systemctl disable") && command.includes("nginx.service")));
-  assert.ok(commands.some((command) => command.includes("systemctl enable") && command.includes("nginx.service")));
-  assert.ok(commands.some((command) => command.includes("systemctl stop") && command.includes("nginx.service")));
-  assert.ok(commands.some((command) => command.includes("systemctl restart") && command.includes("nginx.service")));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-sysctl-helper set vm.swappiness 10"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-service-helper disable nginx.service"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-service-helper enable nginx.service"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-service-helper stop nginx.service"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-service-helper restart nginx.service"));
   await assert.rejects(() => connector.getSysctlValue(serverRecord, credentials, "vm.swappiness; rm -rf /"), /no válida/);
   await assert.rejects(() => connector.setSysctlValue(serverRecord, credentials, "vm.swappiness", "10; reboot"), /no válido/);
   await assert.rejects(() => connector.setSystemdUnitEnabled(serverRecord, credentials, "../nginx.service", true), /no válida/);
@@ -4934,19 +4934,25 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   let firewalldRule = false;
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
-    if (command.includes("ufw status numbered")) return "Status: active\n\nTo Action From\n-- ------ ----\n[ 1] 22/tcp ALLOW IN Anywhere\n";
-    if (command.startsWith("if command -v ufw")) return `${backend}\n`;
-    if (command.startsWith("LC_ALL=C sudo -n ufw status")) {
-      if (!ufwActive) return "Status: inactive\n";
-      return `Status: active\n\nTo Action From\n-- ------ ----\n22/tcp ALLOW IN Anywhere\n${ufwRule ? "8080/tcp ALLOW IN Anywhere\n" : ""}`;
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-firewall-helper rules")) {
+      return "Status: active\n\nTo Action From\n-- ------ ----\n[ 1] 22/tcp ALLOW IN Anywhere\n";
     }
-    if (command === "sudo -n ufw allow 8080/tcp") { ufwRule = true; return "Rule added\n"; }
-    if (command === "sudo -n ufw delete allow 8080/tcp") { ufwRule = false; return "Rule deleted\n"; }
-    if (command.startsWith("printf 'STATE=%s\\nPERMANENT=%s\\n'")) {
+    if (command === "sudo -n /usr/local/sbin/infraops-firewall-helper backend 2>/dev/null || true") return `${backend}\n`;
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-firewall-helper port-read 8080 tcp")) {
+      if (backend === "ufw") {
+        if (!ufwActive) return "Status: inactive\n";
+        return `Status: active\n\nTo Action From\n-- ------ ----\n22/tcp ALLOW IN Anywhere\n${ufwRule ? "8080/tcp ALLOW IN Anywhere\n" : ""}`;
+      }
       return `STATE=${firewalldActive ? "running" : "not running"}\nPERMANENT=${firewalldRule ? "yes" : "no"}\n`;
     }
-    if (command === "sudo -n firewall-cmd --permanent --add-port=8080/tcp && sudo -n firewall-cmd --reload") { firewalldRule = true; return "success\n"; }
-    if (command === "sudo -n firewall-cmd --permanent --remove-port=8080/tcp && sudo -n firewall-cmd --reload") { firewalldRule = false; return "success\n"; }
+    if (command === "sudo -n /usr/local/sbin/infraops-firewall-helper port-set 8080 tcp 1") {
+      if (backend === "ufw") ufwRule = true; else firewalldRule = true;
+      return "";
+    }
+    if (command === "sudo -n /usr/local/sbin/infraops-firewall-helper port-set 8080 tcp 0") {
+      if (backend === "ufw") ufwRule = false; else firewalldRule = false;
+      return "";
+    }
     throw new Error(`comando no esperado: ${command}`);
   });
   const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
@@ -4977,11 +4983,10 @@ test("SSH: firewall Linux usa ufw y firewalld con comandos fijos y valida puerto
   const firewalldInactive = await connector.getLinuxFirewallPortState(serverRecord, credentials, rule);
   assert.equal(firewalldInactive.active, false);
 
-  assert.ok(commands.some((command) => command.includes("sudo -n ufw status numbered")));
-  assert.ok(commands.some((command) => command === "sudo -n ufw allow 8080/tcp"));
-  assert.ok(commands.some((command) => command === "sudo -n ufw delete allow 8080/tcp"));
-  assert.ok(commands.some((command) => command.includes("--permanent --query-port=8080/tcp")));
-  assert.ok(commands.some((command) => command.includes("--permanent --add-port=8080/tcp")));
+  assert.ok(commands.some((command) => command.startsWith("sudo -n /usr/local/sbin/infraops-firewall-helper rules")));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-firewall-helper port-set 8080 tcp 1"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-firewall-helper port-set 8080 tcp 0"));
+  assert.ok(commands.some((command) => command === "sudo -n /usr/local/sbin/infraops-firewall-helper port-read 8080 tcp 2>/dev/null || true"));
   await assert.rejects(() => connector.getLinuxFirewallPortState(serverRecord, credentials, { port: 70000, protocol: "tcp" }), /puerto/);
   await assert.rejects(() => connector.getLinuxFirewallPortState(serverRecord, credentials, { port: 8080, protocol: "icmp" }), /protocolo/);
   await assert.rejects(() => connector.setLinuxFirewallPortState(serverRecord, credentials, { port: 0, protocol: "tcp" }, true), /puerto/);
@@ -4998,16 +5003,16 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
     commands.push(command);
     if (command.startsWith("if command -v apt-get")) return `${manager}\n`;
     if (command.startsWith("dpkg-query -W")) return installed ? "install ok installed|1.2.3-1\n" : "";
-    if (command === "sudo -n apt-get -y install 'tree'") { installed = true; return ""; }
-    if (command === "sudo -n apt-get -y remove 'tree'") { installed = false; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-package-helper install tree") { installed = true; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-package-helper remove tree") { installed = false; return ""; }
     if (command.includes("apt-get -s upgrade")) {
       return securityUpdates
         ? "Inst openssl [3.0.0-1] (3.0.1-1 Ubuntu:24.04/noble-security [amd64])\nInst curl [8.0-1] (8.1-1 Ubuntu:24.04/noble-updates [amd64])\n"
         : "";
     }
-    if (command.startsWith("sudo -n apt-get -y --only-upgrade install")) { securityUpdates = false; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-package-helper security-update")) { securityUpdates = false; return ""; }
     if (command.startsWith("find '/var/cache/apt/archives'")) return cachePopulated ? "populated\n" : "empty\n";
-    if (command === "sudo -n apt-get -y clean") { cachePopulated = false; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-package-helper clean-cache") { cachePopulated = false; return ""; }
     if (command.includes("apt list --upgradable")) return "tree|1.0|1.1|noble-updates\n";
     throw new Error(`comando no esperado: ${command}`);
   });
@@ -5021,8 +5026,8 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
   assert.equal(installedState.version, "1.2.3-1");
   const removedState = await connector.setLinuxPackageState(serverRecord, credentials, "tree", false);
   assert.equal(removedState.installed, false);
-  assert.ok(commands.includes("sudo -n apt-get -y install 'tree'"));
-  assert.ok(commands.includes("sudo -n apt-get -y remove 'tree'"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-package-helper install tree"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-package-helper remove tree"));
 
   const securityState = await connector.getLinuxSecurityUpdates(serverRecord, credentials);
   assert.deepEqual(securityState, {
@@ -5031,13 +5036,13 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
   });
   const securityApplied = await connector.applyLinuxSecurityUpdates(serverRecord, credentials);
   assert.deepEqual(securityApplied, { manager: "apt", updates: [] });
-  assert.ok(commands.some((command) => command.includes("--only-upgrade install 'openssl'")));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-package-helper security-update openssl"));
 
   const cacheState = await connector.getLinuxPackageCacheState(serverRecord, credentials);
   assert.deepEqual(cacheState, { manager: "apt", populated: true });
   const cleaned = await connector.cleanLinuxPackageCache(serverRecord, credentials);
   assert.deepEqual(cleaned, { manager: "apt", populated: false });
-  assert.ok(commands.includes("sudo -n apt-get -y clean"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-package-helper clean-cache"));
   assert.ok(commands.some((command) => command.includes("-name '*.deb'") && command.includes("/var/cache/apt/archives")));
 
   const pending = await connector.pendingUpdates(serverRecord, credentials);
@@ -5050,7 +5055,7 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
     if (command.startsWith("if command -v apt-get")) return "zypper\n";
     if (command.startsWith("rpm -q --quiet")) return "1.0-1\n";
     if (command.includes("zypper -q list-patches")) return "repo | SUSE-SLE-15-SP5-2024-1 | 1 | security | Needed | fix\n";
-    if (command === "sudo -n zypper --non-interactive patch --category security") return "";
+    if (command === "sudo -n /usr/local/sbin/infraops-package-helper security-update") return "";
     throw new Error(`comando no esperado: ${command}`);
   });
   const zypperState = await zypper.getLinuxPackageState(serverRecord, credentials, "tree");
@@ -5058,7 +5063,7 @@ test("SSH: paquetes Linux usan apt, dnf o zypper con comandos fijos y validan no
   const zypperSecurity = await zypper.getLinuxSecurityUpdates(serverRecord, credentials);
   assert.equal(zypperSecurity.updates[0].name, "SUSE-SLE-15-SP5-2024-1");
   await zypper.applyLinuxSecurityUpdates(serverRecord, credentials);
-  assert.ok(zypperCommands.includes("sudo -n zypper --non-interactive patch --category security"));
+  assert.ok(zypperCommands.includes("sudo -n /usr/local/sbin/infraops-package-helper security-update"));
 
   const unsupported = new SshConnector(async () => "");
   await assert.rejects(() => unsupported.getLinuxPackageState(serverRecord, credentials, "tree"), /gestor de paquetes/);
@@ -5076,7 +5081,7 @@ test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con coman
   let sshValue = "6";
   let dropIn = null;
   const decodeWritten = (command) => {
-    const match = /printf '%s' '([^']+)' \| base64 -d/.exec(command);
+    const match = /dropin-write maxauthtries '([^']+)'$/.exec(command);
     return match ? Buffer.from(match[1], "base64").toString("utf8") : null;
   };
   const connector = new SshConnector(async (_server, _credentials, command) => {
@@ -5084,30 +5089,29 @@ test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con coman
     if (command.startsWith("getent passwd ")) {
       return userExists ? `operador_demo:x:1001:1001::/home/operador_demo:${userShell}\n` : "";
     }
-    if (command.includes("sudo -n passwd -S ")) return userExists ? `operador_demo ${userLocked ? "L" : "P"} 2026-01-01\n` : "";
-    if (command.startsWith("sudo -n useradd ")) { userExists = true; userShell = "/bin/bash"; userLocked = true; return ""; }
-    if (command.startsWith("sudo -n userdel ")) { userExists = false; return ""; }
-    if (command.startsWith("sudo -n passwd -l ")) { userLocked = true; return ""; }
-    if (command.startsWith("sudo -n passwd -u ")) { userLocked = false; return ""; }
-    if (command.startsWith("sudo -n usermod -s ")) { userShell = "/usr/sbin/nologin"; return ""; }
+    if (command.includes("sudo -n /usr/local/sbin/infraops-access-helper user-status ")) return userExists ? `operador_demo ${userLocked ? "L" : "P"} 2026-01-01\n` : "";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper user-create ")) { userExists = true; userShell = "/bin/bash"; userLocked = true; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper user-delete ")) { userExists = false; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper user-lock ")) { userLocked = command.endsWith(" 1"); return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper user-shell ")) { userShell = "/usr/sbin/nologin"; return ""; }
     if (command.startsWith("getent group ")) {
       return groupExists ? `operadores_demo:x:1002:${groupMembers.join(",")}\n` : "";
     }
-    if (command.startsWith("sudo -n groupadd ")) { groupExists = true; groupMembers = []; return ""; }
-    if (command.startsWith("sudo -n groupdel ")) { groupExists = false; return ""; }
-    if (command.includes("sudo -n gpasswd -a ")) { groupMembers = ["operador_demo"]; return ""; }
-    if (command.includes("sudo -n gpasswd -d ")) { groupMembers = []; return ""; }
-    if (command.includes("sudo -n sshd -T 2>/dev/null | grep -i '^maxauthtries '")) return `maxauthtries ${sshValue}\n`;
-    if (command.startsWith("sudo -n cat /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf")) return dropIn ?? "";
-    if (command.startsWith("printf '%s' ") && command.includes("sudo -n tee /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf")) {
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper group-create ")) { groupExists = true; groupMembers = []; return ""; }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper group-delete ")) { groupExists = false; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-access-helper group-member add operador_demo operadores_demo") { groupMembers = ["operador_demo"]; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-access-helper group-member remove operador_demo operadores_demo") { groupMembers = []; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-ssh-helper directives 2>/dev/null | grep -i '^maxauthtries ' || true") return `maxauthtries ${sshValue}\n`;
+    if (command === "sudo -n /usr/local/sbin/infraops-ssh-helper directives 2>/dev/null || true") return "permitrootlogin prohibit-password\npasswordauthentication yes\nport 22\n";
+    if (command === "sudo -n /usr/local/sbin/infraops-ssh-helper dropin-read maxauthtries 2>/dev/null || true") return dropIn ?? "";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-ssh-helper dropin-write maxauthtries ")) {
       dropIn = decodeWritten(command);
       sshValue = (dropIn ?? "").trim().split(/\s+/)[1] ?? "6";
       return "";
     }
-    if (command === "sudo -n rm -f /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf") { dropIn = null; sshValue = "6"; return ""; }
-    if (command === "sudo -n sshd -t") return "";
-    if (command === "sudo -n systemctl reload ssh 2>/dev/null || sudo -n systemctl reload sshd") return "";
-    if (command.includes("grep -Ei '^(permitrootlogin|")) return "permitrootlogin prohibit-password\npasswordauthentication yes\nport 22\n";
+    if (command === "sudo -n /usr/local/sbin/infraops-ssh-helper dropin-remove maxauthtries") { dropIn = null; sshValue = "6"; return ""; }
+    if (command === "sudo -n /usr/local/sbin/infraops-ssh-helper test") return "";
+    if (command === "sudo -n /usr/local/sbin/infraops-service-helper reload ssh.service 2>/dev/null || sudo -n /usr/local/sbin/infraops-service-helper reload sshd.service") return "";
     if (command.startsWith("for f in /etc/ssh/ssh_host_")) return "256 SHA256:fixture root@infraops (ED25519)\n";
     throw new Error(`comando no esperado: ${command}`);
   });
@@ -5120,15 +5124,15 @@ test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con coman
   assert.equal(created.exists, true);
   assert.equal(created.uid, 1001);
   assert.equal(created.locked, true);
-  assert.ok(commands.includes("sudo -n useradd -m -s '/bin/bash' 'operador_demo'"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-access-helper user-create operador_demo m '/bin/bash'"));
   const unlocked = await connector.setLinuxUserLocked(serverRecord, credentials, "operador_demo", false);
   assert.equal(unlocked.locked, false);
-  assert.ok(commands.includes("sudo -n passwd -u 'operador_demo'"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-access-helper user-lock operador_demo 0"));
   const shellChanged = await connector.setLinuxUserShell(serverRecord, credentials, "operador_demo", "/usr/sbin/nologin");
   assert.equal(shellChanged.shell, "/usr/sbin/nologin");
   const deleted = await connector.deleteLinuxUser(serverRecord, credentials, "operador_demo", true);
   assert.equal(deleted.exists, false);
-  assert.ok(commands.includes("sudo -n userdel -r 'operador_demo'"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-access-helper user-delete operador_demo 1"));
 
   const createdGroup = await connector.createLinuxGroup(serverRecord, credentials, "operadores_demo");
   assert.equal(createdGroup.exists, true);
@@ -5139,7 +5143,7 @@ test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con coman
   assert.deepEqual(withoutMember.members, []);
   const deletedGroup = await connector.deleteLinuxGroup(serverRecord, credentials, "operadores_demo");
   assert.equal(deletedGroup.exists, false);
-  assert.ok(commands.includes("sudo -n groupdel 'operadores_demo'"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-access-helper group-delete operadores_demo"));
 
   const sshInitial = await connector.getLinuxSshDirectiveState(serverRecord, credentials, "maxauthtries");
   assert.equal(sshInitial.value, "6");
@@ -5147,11 +5151,11 @@ test("SSH: acceso Linux gestiona usuarios, grupos y directivas OpenSSH con coman
   const sshChanged = await connector.setLinuxSshDropIn(serverRecord, credentials, "maxauthtries", "maxauthtries 3\n");
   assert.equal(sshChanged.value, "3");
   assert.equal(sshChanged.dropInContent, "maxauthtries 3\n");
-  assert.ok(commands.includes("sudo -n sshd -t"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-ssh-helper test"));
   const sshRestored = await connector.setLinuxSshDropIn(serverRecord, credentials, "maxauthtries", null);
   assert.equal(sshRestored.value, "6");
   assert.equal(sshRestored.dropInContent, null);
-  assert.ok(commands.includes("sudo -n rm -f /etc/ssh/sshd_config.d/99-infraops-maxauthtries.conf"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-ssh-helper dropin-remove maxauthtries"));
   const sshConfig = await connector.getLinuxSshConfig(serverRecord, credentials);
   assert.equal(sshConfig.supported, true);
   assert.equal(sshConfig.effective.port, "22");
@@ -5173,12 +5177,12 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
     if (command.startsWith("command -v ")) return command.includes("--value nginx") ? "loaded\n" : "";
     if (command.startsWith("systemctl is-active nginx ")) return "active\n";
     if (command.startsWith("nginx -v ")) return "nginx version: nginx/1.24.0\n";
-    if (command.startsWith("if sudo -n nginx -t ")) {
+    if (command.startsWith("if sudo -n /usr/local/sbin/infraops-web-config-helper test nginx ")) {
       return configOk
         ? "nginx: configuration file /etc/nginx/nginx.conf test is successful\n\n__INFRAOPS_TEST__=ok\n"
         : "nginx: [emerg] invalid directive\n\n__INFRAOPS_TEST__=failed\n";
     }
-    if (command === "sudo -n systemctl reload nginx" || command === "sudo -n systemctl restart nginx") return "";
+    if (command === "sudo -n /usr/local/sbin/infraops-service-helper reload nginx.service" || command === "sudo -n /usr/local/sbin/infraops-service-helper restart nginx.service") return "";
     if (command.startsWith("test -e /etc/nginx/sites-available/default ")) {
       return siteEnabled ? "available\nenabled\n" : "available\n";
     }
@@ -5217,7 +5221,7 @@ test("SSH: servicios web validan configuración, recargan y gestionan sitios ngi
   assert.equal(inventory.supported, true);
   assert.equal(inventory.services.find((item) => item.service === "nginx")?.installed, true);
   assert.deepEqual(inventory.sites, [{ webServer: "nginx", siteName: "default", available: true, enabled: true }]);
-  assert.ok(commands.includes("sudo -n systemctl reload nginx"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-service-helper reload nginx.service"));
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-nginx-site disable default"));
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-nginx-site enable default"));
   await assert.rejects(() => connector.getLinuxWebServiceState(serverRecord, credentials, "lighttpd"), /allowlist/);
@@ -5232,13 +5236,13 @@ test("SSH: creación y eliminación de vhosts nginx usa helper root-owned con va
     if (command.startsWith("command -v ")) return command.includes("--value nginx") ? "loaded\n" : "";
     if (command.startsWith("systemctl is-active nginx")) return "active\n";
     if (command.startsWith("nginx -v ")) return "nginx version: nginx/1.28.3\n";
-    if (command.startsWith("if sudo -n nginx -t ")) return "nginx: test is successful\n\n__INFRAOPS_TEST__=ok\n";
+    if (command.startsWith("if sudo -n /usr/local/sbin/infraops-web-config-helper test nginx ")) return "nginx: test is successful\n\n__INFRAOPS_TEST__=ok\n";
     if (command.startsWith("test -e /etc/nginx/sites-available/demo ")) {
       return exists ? "available\nenabled\n" : "";
     }
     if (command === "sudo -n /usr/local/sbin/infraops-web-site create nginx demo 8081 _ /var/www/demo") { exists = true; return ""; }
     if (command === "sudo -n /usr/local/sbin/infraops-web-site remove nginx demo") { exists = false; return ""; }
-    if (command === "sudo -n systemctl reload nginx") return "";
+    if (command === "sudo -n /usr/local/sbin/infraops-service-helper reload nginx.service") return "";
     throw new Error(`comando no esperado: ${command}`);
   });
   const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
@@ -5253,7 +5257,7 @@ test("SSH: creación y eliminación de vhosts nginx usa helper root-owned con va
   assert.equal(removed.enabled, false);
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-web-site create nginx demo 8081 _ /var/www/demo"));
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-web-site remove nginx demo"));
-  assert.ok(commands.includes("sudo -n systemctl reload nginx"));
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-service-helper reload nginx.service"));
   await assert.rejects(() => connector.createLinuxWebSite(serverRecord, credentials, {
     webServer: "nginx", siteName: "demo", port: 70000, serverName: "_", documentRoot: "/var/www/demo",
   }), /puerto/);
@@ -5271,7 +5275,7 @@ test("SSH: authorized_keys y plantillas sudoers usan el helper root con llave en
   const connector = new SshConnector(async (_server, _credentials, command) => {
     commands.push(command);
     if (command.startsWith("getent passwd 'operador_demo'")) return "operador_demo:x:1001:1001::/home/operador_demo:/bin/bash\n";
-    if (command.startsWith("sudo -n passwd -S 'operador_demo'")) return "operador_demo P 2026-01-01\n";
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper user-status operador_demo")) return "operador_demo P 2026-01-01\n";
     if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper ssh-key state operador_demo ")) return keyPresent ? "present\n" : "absent\n";
     if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper ssh-key add operador_demo ")) { keyPresent = true; return ""; }
     if (command.startsWith("sudo -n /usr/local/sbin/infraops-access-helper ssh-key remove operador_demo ")) { keyPresent = false; return ""; }
@@ -5324,4 +5328,48 @@ test("SSH: energía Linux usa helper root con acción, aviso y cancelación", as
   assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-power-helper cancel"));
   await assert.rejects(() => connector.scheduleLinuxPower(serverRecord, credentials, "restart", 5), /30 y 3600/);
   await assert.rejects(() => connector.scheduleLinuxPower(serverRecord, credentials, "reboot", 60), /no es válida/);
+});
+
+test("SSH: bootstrap versionado expone deriva, conflictos y rollback", async () => {
+  const commands = [];
+  const hash = "a".repeat(64);
+  let applied = false;
+  const connector = new SshConnector(async (_server, _credentials, command) => {
+    commands.push(command);
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-bootstrap-helper state helpers fixture")) {
+      if (applied) {
+        return `1|1|none|${hash}|${hash}|/etc/sudoers.d/90-infraops-localhost_fixture|${hash}|bootstrap-fixture-20261231T000000Z-1|-\n`;
+      }
+      return `1|0|not_applied|${hash}|-|/etc/sudoers.d/90-infraops-localhost_fixture|-|-|/usr/local/sbin/infraops-service-helper\n`;
+    }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-bootstrap-helper apply helpers fixture")) {
+      applied = true;
+      return `applied|helpers|${hash}|bootstrap-fixture-20261231T000000Z-1\n`;
+    }
+    if (command.startsWith("sudo -n /usr/local/sbin/infraops-bootstrap-helper rollback helpers fixture")) {
+      return "noop\n";
+    }
+    throw new Error(`comando no esperado: ${command}`);
+  });
+  const serverRecord = { ...linuxServer, credentialCiphertext: undefined };
+  const credentials = { username: "fixture", password: "fixture-secret" };
+
+  const pending = await connector.getLinuxBootstrapState(serverRecord, credentials, "helpers", "fixture");
+  assert.equal(pending.available, true);
+  assert.equal(pending.applied, false);
+  assert.equal(pending.drift, "not_applied");
+  assert.equal(pending.bundleHash, hash);
+  assert.deepEqual(pending.conflicts, ["/usr/local/sbin/infraops-service-helper"]);
+  const appliedState = await connector.applyLinuxBootstrapProfile(serverRecord, credentials, "helpers", "fixture");
+  assert.equal(appliedState.applied, true);
+  assert.equal(appliedState.drift, "none");
+  assert.equal(appliedState.backupId, "bootstrap-fixture-20261231T000000Z-1");
+  await connector.rollbackLinuxBootstrapProfile(serverRecord, credentials, "helpers", "fixture", pending.backupId);
+  assert.ok(commands.includes("sudo -n /usr/local/sbin/infraops-bootstrap-helper rollback helpers fixture -"));
+
+  const legacyConnector = new SshConnector(async () => "1|1|" + hash + "\n");
+  const legacy = await legacyConnector.getLinuxBootstrapState(serverRecord, credentials, "helpers", "fixture");
+  assert.equal(legacy.applied, true);
+  assert.equal(legacy.bundleHash, hash);
+  assert.equal(legacy.drift, "none");
 });

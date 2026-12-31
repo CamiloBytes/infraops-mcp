@@ -68,6 +68,10 @@ default via 10.0.0.1 dev eth0
 nameserver 8.8.8.8
 nameserver 1.1.1.1`;
 
+function normalizeRemoteCommand(command) {
+  return command.replace(/^export PATH=\/usr\/local\/sbin:\/usr\/local\/bin:\/usr\/sbin:\/usr\/bin:\/sbin:\/bin\$\{PATH:\+\:\$PATH\}; /, "");
+}
+
 function fixtureOutput(command) {
   if (command.includes("--INFRAOPS-HOST--")) return systemInfoFixture;
   if (command.startsWith('ss -tlnpH "sport = :3000"')) return portListingFixture;
@@ -105,8 +109,9 @@ test("SSH: operaciones de diagnóstico usan comandos fijos y devuelven datos nor
     client.on("ready", () => {
       client.on("session", (accept) => {
         accept().on("exec", (acceptExec, rejectExec, { command }) => {
-          commands.push(command);
-          const output = fixtureOutput(command);
+          const normalized = normalizeRemoteCommand(command);
+          commands.push(normalized);
+          const output = fixtureOutput(normalized);
           if (output === undefined) { rejectExec(); return; }
           const stream = acceptExec();
           if (output) stream.write(output);

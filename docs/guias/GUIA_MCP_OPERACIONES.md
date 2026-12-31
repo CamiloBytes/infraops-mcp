@@ -307,3 +307,8 @@ Con el backend compilado y la migración aplicada (`pnpm db:deploy`), el flujo m
 7. Consultar `audit.search` filtrando por `file.change.approved` o `file.change.succeeded`.
 
 Para pruebas de autorización y alcance, consulta `backend/test/mcp-diagnostics.test.mjs`, `backend/test/mcp-files-inventory.test.mjs`, `backend/test/operations.test.mjs` y `backend/test/diagnostics.test.mjs`.
+
+
+### Bootstrap seguro y sudoers solo para helpers (Opción A)
+
+`linux.bootstrap.profile.apply` (perfiles `helpers`/`base`, crítica, 2 aprobaciones, `supportsRollback: true`) usa el helper versionado `/usr/local/sbin/infraops-bootstrap-helper` con acciones `state|apply|rollback`. El bootstrap rechaza conflictos con archivos no gestionados, crea backup atómico, instala helpers versionados por hash en `/usr/local/lib/infraops/helpers/<hash>/` con symlinks en `/usr/local/sbin/`, publica `/etc/sudoers.d/90-infraops-<host>-<usuario>` solo con reglas de helpers (sin comandos directos del sistema), valida con `visudo -cf`, `visudo -c` y `sudo -l -U`, ejecuta `restorecon`, guarda estado con hashes y revierte automáticamente desde el backup. Para el resto de operaciones Linux todas las invocaciones `sudo -n` pasan por helpers con acciones allowlist: `infraops-service-helper` (systemd), `infraops-sysctl-helper`, `infraops-package-helper` (apt/dnf/yum/zypper), `infraops-access-helper` (usuarios/grupos/llaves/plantillas), `infraops-ssh-helper` (directivas/drop-ins/prueba sshd), `infraops-firewall-helper` (ufw/firewalld) e `infraops-web-config-helper` (pruebas de configuración web y `a2ensite`/`a2dissite`). Detalle operativo en `docs/guias/GUIA_BOOTSTRAP_SEGURO_SUDOERS.md`.

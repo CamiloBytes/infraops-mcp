@@ -1,5 +1,32 @@
 # Contexto del proyecto
 
+## Avance — 2026-12-31 — Fase 3 / Subplan 03: Opción A implementada (bootstrap seguro y sudoers solo helpers)
+
+### Objetivo
+
+Implementar la Opción A del informe de automatización segura: bootstrap atómico con detección de conflictos, backup/rollback, validación completa de `sudoers`, bloqueo, hashes y deriva, y eliminar del `sudoers` los comandos directos migrando las operaciones Linux a helpers con acciones allowlist.
+
+### Archivos involucrados y rama
+
+- Rama activa: **`feature/cobertura-empresarial`**.
+- `scripts/templates/infraops-bootstrap-helper.sh` (nuevo): plantilla del bootstrap endurecido (`state`, `apply`, `rollback`).
+- `scripts/generate-bootstrap-helper.mjs`: genera el helper con cabecera `# INFRAOPS MANAGED`, hashes por helper, hash del bundle y modo `--check`.
+- `installer/helpers/infraops-bootstrap-helper` (regenerado, 23 helpers embebidos, bundle `23e00983553e40ca3cb295b3b3e908fa8f106ba1bbd3ef72181a7b3ca8ff8ca5`).
+- Helpers nuevos: `infraops-service-helper`, `infraops-sysctl-helper`, `infraops-package-helper`, `infraops-ssh-helper`, `infraops-firewall-helper`, `infraops-web-config-helper`.
+- `installer/helpers/infraops-access-helper`: ampliado con `user-status/create/delete/lock/shell` y `group-create/delete/member`.
+- `backend/src/interfaces/server-connector.ts`, `backend/src/connectors/ssh-connector.ts`, `backend/src/connectors/linux-hardening.ts`, `backend/src/operations/linux/bootstrap.ts`.
+- Tests: `backend/test/operations.test.mjs`, `backend/test/helpers-versioned.test.mjs`, `backend/test/diagnostics.test.mjs`, `backend/test/protocols.test.mjs`.
+- `docs/guias/GUIA_BOOTSTRAP_SEGURO_SUDOERS.md` (nueva), `docs/reglas/REGLAS_DESARROLLO.md`, `docs/guias/GUIA_MCP_OPERACIONES.md`, `docs/guias/INFORME_AUTOMATIZACION_SEGURA_SUDOERS.md`.
+
+### Resultado y validación
+
+- Bootstrap: valida usuario/perfil, `flock` global, detección de conflictos con archivos ajenos, backup atómico `0700`, instalación versionada por hash en `/usr/local/lib/infraops/helpers/<hash>/`, symlinks atómicos, `sudoers` sin extensión en `/etc/sudoers.d/90-infraops-<host>-<usuario>` solo con reglas de helpers, `visudo -cf`, `visudo -c` completo, `sudo -l -U`, migración de `sudoers` legado gestionado, `restorecon`, estado/marcadores con hashes y rollback automático/explícito.
+- Backend: `linux.bootstrap.profile.apply` ahora `supportsRollback: true`, rechaza conflictos en preflight, expone deriva/hash/backup y llama rollback con el backup previo; migradas todas las invocaciones `sudo -n` de operaciones Linux a los helpers anteriores (sin `systemctl`, `sysctl`, gestores de paquetes, cuentas, SSH, firewall ni pruebas web directas en `sudoers`).
+- `node scripts/generate-bootstrap-helper.mjs --check`: correcto (23 helpers, hash `23e00983...`).
+- `bash -n` sobre todos los helpers: correcto.
+- `pnpm lint`: correcto. `pnpm test` completo: 197 aprobadas, 0 fallidas, 5 omitidas (incluye corrección de fixtures SSH de diagnóstico/protocolos para el prefijo `export PATH=...` ya existente y prueba nueva de estado/rollback del bootstrap).
+- Pendiente: desplegar en `.130`, actualizar el helper de bootstrap en Rocky y ejecutar `linux.bootstrap.profile.apply helpers` con aprobaciones manuales; validar en vivo `sudo -l`, estado, operaciones con helpers nuevos y rollback; luego Debian/Ubuntu y prueba de conflicto.
+
 ## Avance — 2026-12-31 — Fase 3 / Subplan 03: informe de automatización segura de sudoers/helpers
 
 ### Objetivo

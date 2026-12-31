@@ -136,6 +136,104 @@ sudoers_template_remove() {
   rm -f "$file"
 }
 
+valid_shell() { [[ "${1:-}" =~ ^/(usr/)?s?bin/[A-Za-z0-9._-]+$ ]]; }
+
+require_new_user_name() {
+  local user="$1"
+  valid_name "$user" || fail "usuario no valido"
+  [[ "$user" != "root" && "$user" != "${SUDO_USER:-root}" ]] || fail "no se permite operar sobre root o la cuenta del conector"
+  ! getent passwd "$user" >/dev/null 2>&1 || fail "el usuario ya existe"
+}
+
+require_modifiable_user() {
+  local user="$1" entry uid
+  valid_name "$user" || fail "usuario no valido"
+  [[ "$user" != "root" && "$user" != "${SUDO_USER:-root}" ]] || fail "no se permite operar sobre root o la cuenta del conector"
+  entry="$(getent passwd "$user" || true)"
+  [[ -n "$entry" ]] || fail "el usuario no existe"
+  uid="$(printf '%s' "$entry" | cut -d: -f3)"
+  [[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 1000 )) || fail "no se permite operar sobre cuentas del sistema"
+}
+
+require_modifiable_group() {
+  local group="$1" entry gid
+  valid_name "$group" || fail "grupo no valido"
+  [[ "$group" != "root" ]] || fail "no se permite operar sobre el grupo root"
+  entry="$(getent group "$group" || true)"
+  [[ -n "$entry" ]] || fail "el grupo no existe"
+  gid="$(printf '%s' "$entry" | cut -d: -f3)"
+  [[ "$gid" =~ ^[0-9]+$ ]] && (( gid >= 1000 )) || fail "no se permite operar sobre grupos del sistema"
+}
+
+user_status_action() {
+  local user="$1"
+  valid_name "$user" || fail "usuario no valido"
+  passwd -S "$user" 2>/dev/null || true
+}
+
+user_create_action() {
+  local user="$1" homeflag="$2" shell="$3"
+  require_new_user_name "$user"
+  [[ "$homeflag" == "m" || "$homeflag" == "M" ]] || fail "indicador de home no valido"
+  valid_shell "$shell" || fail "shell no valido"
+  useradd "-${homeflag}" -s "$shell" "$user" >/dev/null 2>&1 || fail "no se pudo crear el usuario"
+}
+
+user_delete_action() {
+  local user="$1" remove_home="$2"
+  require_modifiable_user "$user"
+  [[ "$remove_home" == "0" || "$remove_home" == "1" ]] || fail "indicador de home no valido"
+  if [[ "$remove_home" == "1" ]]; then
+    userdel -r "$user" >/dev/null 2>&1 || fail "no se pudo eliminar el usuario"
+  else
+    userdel "$user" >/dev/null 2>&1 || fail "no se pudo eliminar el usuario"
+  fi
+}
+
+user_lock_action() {
+  local user="$1" locked="$2"
+  require_modifiable_user "$user"
+  [[ "$locked" == "0" || "$locked" == "1" ]] || fail "estado de bloqueo no valido"
+  if [[ "$locked" == "1" ]]; then
+    passwd -l "$user" >/dev/null 2>&1 || fail "no se pudo bloquear el usuario"
+  else
+    passwd -u "$user" >/dev/null 2>&1 || fail "no se pudo desbloquear el usuario"
+  fi
+}
+
+user_shell_action() {
+  local user="$1" shell="$2"
+  require_modifiable_user "$user"
+  valid_shell "$shell" || fail "shell no valido"
+  usermod -s "$shell" "$user" >/dev/null 2>&1 || fail "no se pudo cambiar el shell"
+}
+
+group_create_action() {
+  local group="$1"
+  valid_name "$group" || fail "grupo no valido"
+  [[ "$group" != "root" ]] || fail "no se permite operar sobre el grupo root"
+  ! getent group "$group" >/dev/null 2>&1 || fail "el grupo ya existe"
+  groupadd "$group" >/dev/null 2>&1 || fail "no se pudo crear el grupo"
+}
+
+group_delete_action() {
+  local group="$1"
+  require_modifiable_group "$group"
+  groupdel "$group" >/dev/null 2>&1 || fail "no se pudo eliminar el grupo"
+}
+
+group_member_action() {
+  local mode="$1" user="$2" group="$3"
+  [[ "$mode" == "add" || "$mode" == "remove" ]] || fail "accion de membresia no valida"
+  require_modifiable_user "$user"
+  require_modifiable_group "$group"
+  if [[ "$mode" == "add" ]]; then
+    gpasswd -a "$user" "$group" >/dev/null 2>&1 || fail "no se pudo agregar el miembro"
+  else
+    gpasswd -d "$user" "$group" >/dev/null 2>&1 || fail "no se pudo quitar el miembro"
+  fi
+}
+
 action="${1:-}"
 case "$action" in
   ssh-key)
@@ -155,6 +253,30 @@ case "$action" in
       remove) sudoers_template_remove "$template" "$group" ;;
       *) fail "subaccion sudoers-template no valida" ;;
     esac
+    ;;
+  user-status)
+    user_status_action "${2:-}"
+    ;;
+  user-create)
+    user_create_action "${2:-}" "${3:-}" "${4:-}"
+    ;;
+  user-delete)
+    user_delete_action "${2:-}" "${3:-}"
+    ;;
+  user-lock)
+    user_lock_action "${2:-}" "${3:-}"
+    ;;
+  user-shell)
+    user_shell_action "${2:-}" "${3:-}"
+    ;;
+  group-create)
+    group_create_action "${2:-}"
+    ;;
+  group-delete)
+    group_delete_action "${2:-}"
+    ;;
+  group-member)
+    group_member_action "${2:-}" "${3:-}" "${4:-}"
     ;;
   *) fail "accion no valida" ;;
 esac

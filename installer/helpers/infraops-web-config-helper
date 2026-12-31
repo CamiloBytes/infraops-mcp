@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+service="${2:-}"
+arg="${3:-}"
+fail() { echo "$1" >&2; exit 1; }
+
+case "$action" in
+  test)
+    case "$service" in
+      nginx) command -v nginx >/dev/null 2>&1 || fail "nginx no disponible"; nginx -t 2>&1 ;;
+      apache2) command -v apache2ctl >/dev/null 2>&1 || fail "apache2ctl no disponible"; apache2ctl configtest 2>&1 ;;
+      httpd) command -v httpd >/dev/null 2>&1 || fail "httpd no disponible"; httpd -t 2>&1 ;;
+      haproxy) command -v haproxy >/dev/null 2>&1 || fail "haproxy no disponible"; haproxy -c -f /etc/haproxy/haproxy.cfg 2>&1 ;;
+      caddy) command -v caddy >/dev/null 2>&1 || fail "caddy no disponible"; caddy validate --config /etc/caddy/Caddyfile 2>&1 ;;
+      *) fail "servicio web no valido" ;;
+    esac
+    ;;
+  a2site)
+    [[ "$service" == "enable" || "$service" == "disable" ]] || fail "accion de sitio apache no valida"
+    [[ "$arg" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ && "$arg" != *..* ]] || fail "nombre de sitio no valido"
+    if [[ "$service" == "enable" ]]; then
+      command -v a2ensite >/dev/null 2>&1 || fail "a2ensite no disponible"
+      a2ensite "$arg" >/dev/null 2>&1 || fail "a2ensite fallo"
+    else
+      command -v a2dissite >/dev/null 2>&1 || fail "a2dissite no disponible"
+      a2dissite "$arg" >/dev/null 2>&1 || fail "a2dissite fallo"
+    fi
+    ;;
+  *) fail "accion de configuracion web no valida" ;;
+esac

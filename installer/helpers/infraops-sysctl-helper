@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+key="${2:-}"
+value="${3:-}"
+fail() { echo "$1" >&2; exit 1; }
+
+[[ "$action" == "set" ]] || fail "accion sysctl no valida"
+min=0
+max=0
+case "$key" in
+  net.ipv4.ip_forward) min=0; max=1 ;;
+  net.ipv4.tcp_syncookies) min=0; max=1 ;;
+  net.ipv4.conf.all.rp_filter) min=0; max=2 ;;
+  vm.swappiness) min=0; max=100 ;;
+  net.core.somaxconn) min=128; max=65535 ;;
+  fs.file-max) min=1000; max=2147483647 ;;
+  *) fail "clave sysctl no permitida" ;;
+esac
+[[ "$value" =~ ^[0-9]{1,10}$ ]] || fail "valor sysctl no valido"
+numeric=$((10#$value))
+(( numeric >= min && numeric <= max )) || fail "valor sysctl fuera de rango"
+command -v sysctl >/dev/null 2>&1 || fail "sysctl no disponible"
+sysctl -w "${key}=${numeric}" >/dev/null

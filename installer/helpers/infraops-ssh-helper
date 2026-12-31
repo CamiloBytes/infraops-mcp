@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+
+SSHD="/usr/sbin/sshd"
+if [[ ! -x "$SSHD" ]]; then SSHD="$(command -v sshd 2>/dev/null || true)"; fi
+[[ -n "$SSHD" && -x "$SSHD" ]] || fail "sshd no disponible"
+
+valid_directive() {
+  [[ "${1:-}" =~ ^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|x11forwarding|maxauthtries|clientaliveinterval|clientalivecountmax)$ ]]
+}
+dropin_path() { echo "/etc/ssh/sshd_config.d/99-infraops-${1}.conf"; }
+
+case "$action" in
+  directives)
+    "$SSHD" -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|x11forwarding|maxauthtries|clientaliveinterval|clientalivecountmax|port) ' | head -n 40 || true
+    ;;
+  test)
+    "$SSHD" -t 2>&1
+    ;;
+  dropin-read)
+    directive="${2:-}"
+    valid_directive "$directive" || fail "directiva SSH no permitida"
+    path="$(dropin_path "$directive")"
+    if [[ -f "$path" ]]; then cat "$path"; fi
+    ;;
+  dropin-write)
+    directive="${2:-}"
+    encoded="${3:-}"
+    valid_directive "$directive" || fail "directiva SSH no permitida"
+    [[ -n "$encoded" && "$encoded" =~ ^[A-Za-z0-9+/=]+$ ]] || fail "contenido SSH no valido"
+    path="$(dropin_path "$directive")"
+    dir="/etc/ssh/sshd_config.d"
+    install -d -m 0755 -o root -g root "$dir"
+    tmp="${dir}/.tmp-infraops-${directive}-$$"
+    printf '%s' "$encoded" | base64 -d > "$tmp" 2>/dev/null || { rm -f "$tmp"; fail "no se pudo decodificar contenido SSH"; }
+    size="$(wc -c < "$tmp" | tr -d ' ')"
+    [[ "$size" =~ ^[0-9]+$ ]] && (( size <= 1000 )) || { rm -f "$tmp"; fail "contenido SSH demasiado grande"; }
+    chown root:root "$tmp"
+    chmod 0644 "$tmp"
+    if command -v restorecon >/dev/null 2>&1; then restorecon "$tmp" >/dev/null 2>&1 || true; fi
+    mv -Tf "$tmp" "$path" || { rm -f "$tmp"; fail "no se pudo publicar configuracion SSH"; }
+    ;;
+  dropin-remove)
+    directive="${2:-}"
+    valid_directive "$directive" || fail "directiva SSH no permitida"
+    rm -f "$(dropin_path "$directive")"
+    ;;
+  *) fail "accion SSH no valida" ;;
+esac

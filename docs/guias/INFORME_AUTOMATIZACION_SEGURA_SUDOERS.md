@@ -249,3 +249,14 @@ La operación debe mostrar antes de aprobar:
 - El agente/operación nunca debe ejecutar shell libre; solo acciones allowlist.
 - Los archivos de clientes fuera de `/var/lib/infraops` y los archivos gestionados por InfraOps no se tocan sin marca/hash y backup.
 - Las aprobaciones deben registrar actor, fecha, ticket, justificación, hashes y diff.
+
+
+## 8. Estado de implementación (2026-12-31)
+
+La Opción A quedó implementada en la rama `feature/cobertura-empresarial`:
+
+- Fase 1: conflictos, backup atómico, rollback automático/explícito, `visudo -c` completo, `sudo -l -U`, `flock`, hashes individuales, estado/marcadores por perfil, deriva y migración controlada de archivos legados.
+- Fase 2: `sudoers` generado únicamente con reglas de helpers; comandos directos migrados a `infraops-service-helper`, `infraops-sysctl-helper`, `infraops-package-helper`, `infraops-ssh-helper`, `infraops-firewall-helper`, `infraops-web-config-helper` e `infraops-access-helper` ampliado.
+- Operación actualizada: `linux.bootstrap.profile.apply` con `supportsRollback: true` y rechazo de conflictos en preflight.
+- Guía de uso y validación: `docs/guias/GUIA_BOOTSTRAP_SEGURO_SUDOERS.md`.
+- Pendiente: validación en vivo en Rocky/Debian/Ubuntu con aprobaciones manuales y prueba de rollback/conflicto en laboratorio.

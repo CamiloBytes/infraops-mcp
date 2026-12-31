@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+fail() { echo "$1" >&2; exit 1; }
+
+detect_backend() {
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi '^Status: active'; then echo "ufw"
+  elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state 2>/dev/null | grep -qi '^running$'; then echo "firewalld"
+  elif command -v ufw >/dev/null 2>&1; then echo "ufw"
+  elif command -v firewall-cmd >/dev/null 2>&1; then echo "firewalld"
+  fi
+}
+
+valid_port() { [[ "${1:-}" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
+valid_proto() { [[ "${1:-}" == "tcp" || "${1:-}" == "udp" ]]; }
+
+case "$action" in
+  backend)
+    detect_backend
+    ;;
+  port-read)
+    port="${2:-}"; proto="${3:-}"
+    valid_port "$port" || fail "puerto no valido"
+    valid_proto "$proto" || fail "protocolo no valido"
+    port="$((10#$port))"
+    backend="$(detect_backend)"
+    if [[ "$backend" == "ufw" ]]; then
+      ufw status 2>/dev/null || true
+    elif [[ "$backend" == "firewalld" ]]; then
+      printf 'STATE=%s\nPERMANENT=%s\n' "$(firewall-cmd --state 2>/dev/null || true)" "$(firewall-cmd --permanent --query-port=${port}/${proto} 2>/dev/null || true)"
+    else
+      fail "el servidor no tiene ufw ni firewalld instalados"
+    fi
+    ;;
+  port-set)
+    port="${2:-}"; proto="${3:-}"; present="${4:-}"
+    valid_port "$port" || fail "puerto no valido"
+    valid_proto "$proto" || fail "protocolo no valido"
+    [[ "$present" == "1" || "$present" == "0" ]] || fail "estado de firewall no valido"
+    port="$((10#$port))"
+    token="${port}/${proto}"
+    backend="$(detect_backend)"
+    if [[ "$backend" == "ufw" ]]; then
+      if [[ "$present" == "1" ]]; then ufw allow "$token" >/dev/null 2>&1 || fail "ufw allow fallo"; else ufw delete allow "$token" >/dev/null 2>&1 || fail "ufw delete fallo"; fi
+    elif [[ "$backend" == "firewalld" ]]; then
+      if [[ "$present" == "1" ]]; then
+        firewall-cmd --permanent --add-port="$token" >/dev/null 2>&1 || fail "firewall-cmd add fallo"
+      else
+        firewall-cmd --permanent --remove-port="$token" >/dev/null 2>&1 || fail "firewall-cmd remove fallo"
+      fi
+      firewall-cmd --reload >/dev/null 2>&1 || fail "firewall-cmd reload fallo"
+    else
+      fail "el servidor no tiene ufw ni firewalld instalados"
+    fi
+    ;;
+  rules)
+    if command -v ufw >/dev/null 2>&1; then
+      ufw status numbered 2>/dev/null | head -n 100 || true
+    elif command -v firewall-cmd >/dev/null 2>&1; then
+      firewall-cmd --list-all 2>/dev/null | head -n 100 || true
+    elif command -v nft >/dev/null 2>&1; then
+      nft list ruleset 2>/dev/null | head -n 100 || true
+    elif command -v iptables >/dev/null 2>&1; then
+      iptables -S 2>/dev/null | head -n 100 || true
+    fi
+    ;;
+  *) fail "accion de firewall no valida" ;;
+esac

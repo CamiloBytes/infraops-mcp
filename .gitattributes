@@ -1,1 +1,3 @@
 *.sh text eol=lf
+installer/helpers/* text eol=lf
+scripts/templates/* text eol=lf

@@ -1831,11 +1831,18 @@ export interface LinuxBootstrapState {
   applied: boolean;
   profile: LinuxBootstrapProfile;
   bundleHash: string | null;
+  appliedHash: string | null;
+  drift: string;
+  sudoersFile: string | null;
+  sudoersHash: string | null;
+  backupId: string | null;
+  conflicts: string[];
 }
 
 export interface LinuxPackageConnector {
   getLinuxBootstrapState(server: ServerRecord, credentials: ServerCredentials, profile: LinuxBootstrapProfile, user: string): Promise<LinuxBootstrapState>;
   applyLinuxBootstrapProfile(server: ServerRecord, credentials: ServerCredentials, profile: LinuxBootstrapProfile, user: string): Promise<LinuxBootstrapState>;
+  rollbackLinuxBootstrapProfile(server: ServerRecord, credentials: ServerCredentials, profile: LinuxBootstrapProfile, user: string, previousBackupId: string | null): Promise<void>;
   getLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string): Promise<LinuxRepositoryState>;
   setLinuxRepositoryState(server: ServerRecord, credentials: ServerCredentials, repositoryId: string, enabled: boolean): Promise<LinuxRepositoryState>;
   getLinuxPackageState(server: ServerRecord, credentials: ServerCredentials, packageName: string): Promise<LinuxPackageState>;

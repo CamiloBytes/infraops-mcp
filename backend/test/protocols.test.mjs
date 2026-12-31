@@ -37,8 +37,9 @@ test("SSH verifica la huella y usa una lectura acotada", { timeout: 15_000 }, as
     client.on("ready", () => {
       client.on("session", (accept) => {
         accept().on("exec", (accept, reject, { command }) => {
-          commands.push(command);
-          if (command !== "hostname") { reject(); return; }
+          const normalized = command.replace(/^export PATH=\/usr\/local\/sbin:\/usr\/local\/bin:\/usr\/sbin:\/usr\/bin:\/sbin:\/bin\$\{PATH:\+\:\$PATH\}; /, "");
+          commands.push(normalized);
+          if (normalized !== "hostname") { reject(); return; }
           const stream = accept();
           if (oversized) stream.write("a".repeat(64 * 1024 + 1));
           else stream.write("infraops-fixture\n");

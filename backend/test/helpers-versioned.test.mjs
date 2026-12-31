@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,4 +27,17 @@ test("helpers: todos los helpers root invocados por el backend están versionado
   for (const name of names) {
     assert.ok(existsSync(resolve(repoRoot, "installer", "helpers", name)), `falta el helper versionado ${name}`);
   }
+});
+
+test("bootstrap: el helper generado está sincronizado con los helpers embebidos", () => {
+  const result = spawnSync(process.execPath, [resolve(repoRoot, "scripts", "generate-bootstrap-helper.mjs"), "--check"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const generated = readFileSync(resolve(repoRoot, "installer", "helpers", "infraops-bootstrap-helper"), "utf8");
+  assert.match(generated, /# INFRAOPS MANAGED BOOTSTRAP/);
+  assert.match(generated, /detect_conflicts/);
+  assert.match(generated, /restore_backup_dir/);
+  assert.match(generated, /rollback\)/);
 });

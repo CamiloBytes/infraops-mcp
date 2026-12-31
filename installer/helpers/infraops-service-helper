@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+action="${1:-}"
+unit="${2:-}"
+fail() { echo "$1" >&2; exit 1; }
+
+case "$action" in
+  start|stop|restart|reload|enable|disable|mask|unmask) ;;
+  *) fail "accion de servicio no valida" ;;
+esac
+[[ "$unit" =~ ^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,119}$ ]] || fail "unidad no valida"
+command -v systemctl >/dev/null 2>&1 || fail "systemctl no disponible"
+systemctl "$action" "$unit" >/dev/null 2>&1 || fail "no se pudo ejecutar systemctl $action $unit"

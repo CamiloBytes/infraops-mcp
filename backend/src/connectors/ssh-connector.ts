@@ -273,9 +273,9 @@ const adminCommands: Record<AdminCommandId, string> = {
   memory_usage: "free -m",
   nginx_status: "systemctl status nginx --no-pager",
   nginx_test: "nginx -t",
-  nginx_start: "sudo -n systemctl start nginx",
-  nginx_reload: "sudo -n systemctl reload nginx",
-  nginx_restart: "sudo -n systemctl restart nginx",
+  nginx_start: "sudo -n /usr/local/sbin/infraops-service-helper start nginx.service",
+  nginx_reload: "sudo -n /usr/local/sbin/infraops-service-helper reload nginx.service",
+  nginx_restart: "sudo -n /usr/local/sbin/infraops-service-helper restart nginx.service",
 };
 
 function connectConfig(
@@ -603,8 +603,9 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async changeService(server: ServerRecord, credentials: ServerCredentials, serviceName: string, action: ServiceAction): Promise<string> {
-    if (!/^[a-zA-Z0-9_.@:-]{1,128}$/.test(serviceName)) throw new Error("Nombre de servicio no válido");
-    await this.execute(server, credentials, `sudo -n systemctl ${action} -- ${serviceName}`);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.@:-]{0,127}$/.test(serviceName)) throw new Error("Nombre de servicio no válido");
+    if (!["start", "stop", "restart", "reload"].includes(action)) throw new Error("Acción de servicio no válida");
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper ${action} ${shellQuote(serviceName)}`);
     return `${action} solicitado para ${serviceName}`;
   }
 
@@ -623,7 +624,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async setSysctlValue(server: ServerRecord, credentials: ServerCredentials, key: string, value: string): Promise<SysctlValueState> {
     this.validateSysctlKey(key);
     if (!/^\d{1,10}$/.test(value)) throw new Error("Valor sysctl no válido");
-    await this.execute(server, credentials, `sudo -n sysctl -w ${shellQuote(`${key}=${value}`)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-sysctl-helper set ${key} ${value}`);
     return this.getSysctlValue(server, credentials, key);
   }
 
@@ -641,7 +642,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async setSystemdUnitEnabled(server: ServerRecord, credentials: ServerCredentials, unitName: string, enabled: boolean): Promise<SystemdUnitEnabledState> {
     this.validateSystemdUnit(unitName);
     const action = enabled ? "enable" : "disable";
-    await this.execute(server, credentials, `sudo -n systemctl ${action} ${shellQuote(unitName)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper ${action} ${unitName}`);
     return this.getSystemdUnitEnabledState(server, credentials, unitName);
   }
 
@@ -655,7 +656,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   async setSystemdUnitActive(server: ServerRecord, credentials: ServerCredentials, unitName: string, action: SystemdUnitAction): Promise<SystemdUnitActiveState> {
     this.validateSystemdUnit(unitName);
     if (!["start", "stop", "restart", "reload"].includes(action)) throw new Error("Acción systemd no válida");
-    await this.execute(server, credentials, `sudo -n systemctl ${action} ${shellQuote(unitName)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper ${action} ${unitName}`);
     return this.getSystemdUnitActiveState(server, credentials, unitName);
   }
 
@@ -668,7 +669,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async setSystemdUnitMasked(server: ServerRecord, credentials: ServerCredentials, unitName: string, masked: boolean): Promise<SystemdUnitMaskedState> {
     this.validateSystemdUnit(unitName);
-    await this.execute(server, credentials, `sudo -n systemctl ${masked ? "mask" : "unmask"} ${shellQuote(unitName)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper ${masked ? "mask" : "unmask"} ${unitName}`);
     return this.getSystemdUnitMaskedState(server, credentials, unitName);
   }
 
@@ -768,12 +769,40 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   private parseLinuxBootstrapState(raw: string, profile: "helpers" | "base"): LinuxBootstrapState {
-    const [available, applied, bundleHash] = (raw.trim().split(/\r?\n/).pop() ?? "").split("|");
+    const line = raw.trim().split(/\r?\n/).pop() ?? "";
+    const parts = line.split("|");
+    const validHash = (value: string | undefined): string | null => value && /^[0-9a-f]{64}$/.test(value) ? value : null;
+    if (parts.length === 3) {
+      const [available, applied, bundleHash] = parts;
+      return {
+        available: available === "1",
+        applied: applied === "1",
+        profile,
+        bundleHash: validHash(bundleHash),
+        appliedHash: null,
+        drift: applied === "1" ? "none" : "not_applied",
+        sudoersFile: null,
+        sudoersHash: null,
+        backupId: null,
+        conflicts: [],
+      };
+    }
+    const [available = "", applied = "", drift = "not_applied", bundleHash = "", appliedHash = "", sudoersFile = "", sudoersHash = "", backupId = "", conflicts = ""] = parts;
+    const safePath = (value: string): string | null => value.startsWith("/etc/sudoers.d/") && !value.includes("..") && value.length <= 300 ? value : null;
+    const conflictList = conflicts === "-" ? [] : conflicts.split(",")
+      .filter((item) => item.startsWith("/") && !item.includes("..") && item.length <= 300)
+      .slice(0, 50);
     return {
       available: available === "1",
       applied: applied === "1",
       profile,
-      bundleHash: bundleHash && /^[0-9a-f]{64}$/.test(bundleHash) ? bundleHash : null,
+      bundleHash: validHash(bundleHash),
+      appliedHash: validHash(appliedHash),
+      drift: /^[a-z_]{1,40}$/.test(drift) ? drift : "unknown",
+      sudoersFile: safePath(sudoersFile),
+      sudoersHash: validHash(sudoersHash),
+      backupId: backupId && /^bootstrap-[A-Za-z0-9-]{1,120}$/.test(backupId) ? backupId : null,
+      conflicts: conflictList,
     };
   }
 
@@ -789,6 +818,12 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const safe = this.validateLinuxBootstrap(profile, user);
     await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-bootstrap-helper apply ${safe.profile} ${safe.user}`, { timeoutMs: 600_000 });
     return this.getLinuxBootstrapState(server, credentials, safe.profile, safe.user);
+  }
+
+  async rollbackLinuxBootstrapProfile(server: ServerRecord, credentials: ServerCredentials, profile: "helpers" | "base", user: string, previousBackupId: string | null): Promise<void> {
+    const safe = this.validateLinuxBootstrap(profile, user);
+    const previous = previousBackupId && /^bootstrap-[A-Za-z0-9-]{1,120}$/.test(previousBackupId) ? previousBackupId : "-";
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-bootstrap-helper rollback ${safe.profile} ${safe.user} ${previous}`, { timeoutMs: 600_000 });
   }
 
   private validateLinuxRepositoryId(repositoryId: string): string {
@@ -946,7 +981,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const raw = await this.execute(
       server,
       credentials,
-      "if command -v ufw >/dev/null 2>&1 && sudo -n ufw status 2>/dev/null | grep -qi '^Status: active'; then printf 'ufw\\n'; elif command -v firewall-cmd >/dev/null 2>&1 && sudo -n firewall-cmd --state 2>/dev/null | grep -qi '^running$'; then printf 'firewalld\\n'; elif command -v ufw >/dev/null 2>&1; then printf 'ufw\\n'; elif command -v firewall-cmd >/dev/null 2>&1; then printf 'firewalld\\n'; fi",
+      "sudo -n /usr/local/sbin/infraops-firewall-helper backend 2>/dev/null || true",
     );
     const backend = raw.trim().split(/\r?\n/).pop()?.trim();
     return backend === "ufw" || backend === "firewalld" ? backend : null;
@@ -954,34 +989,27 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule): Promise<LinuxFirewallPortState> {
     const safeRule = this.validateLinuxFirewallPortRule(rule);
-    const token = `${safeRule.port}/${safeRule.protocol}`;
     const backend = await this.detectLinuxFirewallBackend(server, credentials);
     if (!backend) throw new Error("El servidor Linux no tiene ufw ni firewalld instalados");
-    if (backend === "ufw") {
-      const raw = await this.execute(server, credentials, "LC_ALL=C sudo -n ufw status 2>/dev/null || true");
-      return { ...safeRule, backend, ...parseUfwPortRuleState(raw, safeRule) };
-    }
     const raw = await this.execute(
       server,
       credentials,
-      `printf 'STATE=%s\\nPERMANENT=%s\\n' "$(sudo -n firewall-cmd --state 2>/dev/null || true)" "$(sudo -n firewall-cmd --permanent --query-port=${token} 2>/dev/null || true)"`,
+      `sudo -n /usr/local/sbin/infraops-firewall-helper port-read ${safeRule.port} ${safeRule.protocol} 2>/dev/null || true`,
     );
+    if (backend === "ufw") return { ...safeRule, backend, ...parseUfwPortRuleState(raw, safeRule) };
     return { ...safeRule, backend, ...parseFirewalldPortRuleState(raw) };
   }
 
   async setLinuxFirewallPortState(server: ServerRecord, credentials: ServerCredentials, rule: LinuxFirewallPortRule, present: boolean): Promise<LinuxFirewallPortState> {
     const safeRule = this.validateLinuxFirewallPortRule(rule);
     if (typeof present !== "boolean") throw new Error("El estado solicitado de firewall no es válido");
-    const token = `${safeRule.port}/${safeRule.protocol}`;
     const backend = await this.detectLinuxFirewallBackend(server, credentials);
     if (!backend) throw new Error("El servidor Linux no tiene ufw ni firewalld instalados");
-    if (backend === "ufw") {
-      await this.execute(server, credentials, present ? `sudo -n ufw allow ${token}` : `sudo -n ufw delete allow ${token}`);
-    } else if (present) {
-      await this.execute(server, credentials, `sudo -n firewall-cmd --permanent --add-port=${token} && sudo -n firewall-cmd --reload`);
-    } else {
-      await this.execute(server, credentials, `sudo -n firewall-cmd --permanent --remove-port=${token} && sudo -n firewall-cmd --reload`);
-    }
+    await this.execute(
+      server,
+      credentials,
+      `sudo -n /usr/local/sbin/infraops-firewall-helper port-set ${safeRule.port} ${safeRule.protocol} ${present ? "1" : "0"}`,
+    );
     return this.getLinuxFirewallPortState(server, credentials, safeRule);
   }
 
@@ -1023,28 +1051,12 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (typeof installed !== "boolean") throw new Error("El estado solicitado del paquete no es válido");
     const current = await this.getLinuxPackageState(server, credentials, name);
     if (current.installed === installed) return current;
-    if (current.manager === "apt") {
-      await this.execute(
-        server,
-        credentials,
-        installed
-          ? `sudo -n apt-get -y install ${shellQuote(name)}`
-          : `sudo -n apt-get -y remove ${shellQuote(name)}`,
-        { timeoutMs: 240_000 },
-      );
-    } else if (current.manager === "zypper") {
-      await this.execute(
-        server,
-        credentials,
-        installed
-          ? `sudo -n zypper --non-interactive install ${shellQuote(name)}`
-          : `sudo -n zypper --non-interactive remove ${shellQuote(name)}`,
-        { timeoutMs: 240_000 },
-      );
-    } else {
-      const binary = current.manager === "dnf" ? "dnf" : "yum";
-      await this.execute(server, credentials, `sudo -n ${binary} -y ${installed ? "install" : "remove"} ${shellQuote(name)}`, { timeoutMs: 240_000 });
-    }
+    await this.execute(
+      server,
+      credentials,
+      `sudo -n /usr/local/sbin/infraops-package-helper ${installed ? "install" : "remove"} ${name}`,
+      { timeoutMs: 240_000 },
+    );
     return this.getLinuxPackageState(server, credentials, name);
   }
 
@@ -1107,13 +1119,10 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       const current = await this.readLinuxSecurityUpdates(server, credentials, manager);
       const names = current.updates.map((update) => update.name).filter(isValidLinuxPackageName);
       if (names.length > 0) {
-        await this.execute(server, credentials, `sudo -n apt-get -y --only-upgrade install ${names.map((name) => shellQuote(name)).join(" ")}`, { timeoutMs: 840_000 });
+        await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-package-helper security-update ${names.join(" ")}`, { timeoutMs: 840_000 });
       }
-    } else if (manager === "zypper") {
-      await this.execute(server, credentials, "sudo -n zypper --non-interactive patch --category security", { timeoutMs: 840_000 });
     } else {
-      const binary = manager === "dnf" ? "dnf" : "yum";
-      await this.execute(server, credentials, `sudo -n ${binary} -y ${manager === "dnf" ? "upgrade --security" : "update --security"}`, { timeoutMs: 840_000 });
+      await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-package-helper security-update", { timeoutMs: 840_000 });
     }
     return this.readLinuxSecurityUpdates(server, credentials, manager);
   }
@@ -1132,12 +1141,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async cleanLinuxPackageCache(server: ServerRecord, credentials: ServerCredentials): Promise<LinuxPackageCacheState> {
     const manager = await this.detectLinuxPackageManager(server, credentials);
-    const command = manager === "apt"
-      ? "sudo -n apt-get -y clean"
-      : manager === "zypper"
-        ? "sudo -n zypper --non-interactive clean -a"
-        : `sudo -n ${manager === "dnf" ? "dnf" : "yum"} -y clean all`;
-    await this.execute(server, credentials, command, { timeoutMs: 100_000 });
+    await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-package-helper clean-cache", { timeoutMs: 100_000 });
     return this.readLinuxPackageCacheState(server, credentials, manager);
   }
 
@@ -1165,7 +1169,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const fields = line.trim().split(":");
     const uid = Number(fields[2]);
     const gid = Number(fields[3]);
-    const statusRaw = await this.execute(server, credentials, `sudo -n passwd -S ${shellQuote(name)} 2>/dev/null || true`);
+    const statusRaw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper user-status ${name} 2>/dev/null || true`);
     const status = statusRaw.trim().split(/\s+/)[1];
     const locked = status === "L" ? true : status === "P" || status === "NP" ? false : null;
     return {
@@ -1184,28 +1188,28 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const name = this.validateLinuxUserOrGroupName(input.userName, "usuario");
     const shell = this.validateLinuxShell(input.shell);
     if (typeof input.createHome !== "boolean") throw new Error("El parámetro createHome no es válido");
-    await this.execute(server, credentials, `sudo -n useradd ${input.createHome ? "-m" : "-M"} -s ${shellQuote(shell)} ${shellQuote(name)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper user-create ${name} ${input.createHome ? "m" : "M"} ${shellQuote(shell)}`);
     return this.getLinuxUserState(server, credentials, name);
   }
 
   async deleteLinuxUser(server: ServerRecord, credentials: ServerCredentials, userName: string, removeHome: boolean): Promise<LinuxUserState> {
     const name = this.validateLinuxUserOrGroupName(userName, "usuario");
     if (typeof removeHome !== "boolean") throw new Error("El parámetro removeHome no es válido");
-    await this.execute(server, credentials, `sudo -n userdel ${removeHome ? "-r " : ""}${shellQuote(name)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper user-delete ${name} ${removeHome ? "1" : "0"}`);
     return this.getLinuxUserState(server, credentials, name);
   }
 
   async setLinuxUserLocked(server: ServerRecord, credentials: ServerCredentials, userName: string, locked: boolean): Promise<LinuxUserState> {
     const name = this.validateLinuxUserOrGroupName(userName, "usuario");
     if (typeof locked !== "boolean") throw new Error("El estado de bloqueo no es válido");
-    await this.execute(server, credentials, `sudo -n passwd ${locked ? "-l" : "-u"} ${shellQuote(name)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper user-lock ${name} ${locked ? "1" : "0"}`);
     return this.getLinuxUserState(server, credentials, name);
   }
 
   async setLinuxUserShell(server: ServerRecord, credentials: ServerCredentials, userName: string, shell: string): Promise<LinuxUserState> {
     const name = this.validateLinuxUserOrGroupName(userName, "usuario");
     const safeShell = this.validateLinuxShell(shell);
-    await this.execute(server, credentials, `sudo -n usermod -s ${shellQuote(safeShell)} ${shellQuote(name)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper user-shell ${name} ${shellQuote(safeShell)}`);
     return this.getLinuxUserState(server, credentials, name);
   }
 
@@ -1222,13 +1226,13 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async createLinuxGroup(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState> {
     const name = this.validateLinuxUserOrGroupName(groupName, "grupo");
-    await this.execute(server, credentials, `sudo -n groupadd ${shellQuote(name)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper group-create ${name}`);
     return this.getLinuxGroupState(server, credentials, name);
   }
 
   async deleteLinuxGroup(server: ServerRecord, credentials: ServerCredentials, groupName: string): Promise<LinuxGroupState> {
     const name = this.validateLinuxUserOrGroupName(groupName, "grupo");
-    await this.execute(server, credentials, `sudo -n groupdel ${shellQuote(name)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper group-delete ${name}`);
     return this.getLinuxGroupState(server, credentials, name);
   }
 
@@ -1236,7 +1240,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const group = this.validateLinuxUserOrGroupName(groupName, "grupo");
     const user = this.validateLinuxUserOrGroupName(userName, "usuario");
     if (typeof member !== "boolean") throw new Error("El estado de membresía no es válido");
-    await this.execute(server, credentials, `sudo -n gpasswd ${member ? "-a" : "-d"} ${shellQuote(user)} ${shellQuote(group)}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-access-helper group-member ${member ? "add" : "remove"} ${user} ${group}`);
     return this.getLinuxGroupState(server, credentials, group);
   }
 
@@ -1253,28 +1257,27 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
 
   async getLinuxSshDirectiveState(server: ServerRecord, credentials: ServerCredentials, directive: string): Promise<LinuxSshDirectiveState> {
     const safeDirective = this.validateLinuxSshDirective(directive);
-    const raw = await this.execute(server, credentials, `sudo -n sshd -T 2>/dev/null | grep -i '^${safeDirective} ' || true`);
+    const raw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-ssh-helper directives 2>/dev/null | grep -i '^${safeDirective} ' || true`);
     const line = raw.split(/\r?\n/).find((item) => item.trim()) ?? "";
     const value = line.trim().split(/\s+/).slice(1).join(" ");
     const path = this.linuxSshDropInPath(safeDirective);
-    const contentRaw = await this.execute(server, credentials, `sudo -n cat ${path} 2>/dev/null || true`);
+    const contentRaw = await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-ssh-helper dropin-read ${safeDirective} 2>/dev/null || true`);
     return { directive: safeDirective, value, dropInFile: path, dropInContent: contentRaw.length > 0 ? contentRaw : null };
   }
 
   async setLinuxSshDropIn(server: ServerRecord, credentials: ServerCredentials, directive: string, content: string | null): Promise<LinuxSshDirectiveState> {
     const safeDirective = this.validateLinuxSshDirective(directive);
-    const path = this.linuxSshDropInPath(safeDirective);
     if (content === null) {
-      await this.execute(server, credentials, `sudo -n rm -f ${path}`);
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-ssh-helper dropin-remove ${safeDirective}`);
     } else {
       if (typeof content !== "string" || content.length > 1000 || content.includes("\u0000")) {
         throw new Error("El contenido de configuración SSH no es válido");
       }
       const encoded = Buffer.from(content, "utf8").toString("base64");
-      await this.execute(server, credentials, `printf '%s' ${shellQuote(encoded)} | base64 -d | sudo -n tee ${path} >/dev/null`);
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-ssh-helper dropin-write ${safeDirective} ${shellQuote(encoded)}`);
     }
-    await this.execute(server, credentials, "sudo -n sshd -t");
-    await this.execute(server, credentials, "sudo -n systemctl reload ssh 2>/dev/null || sudo -n systemctl reload sshd");
+    await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-ssh-helper test");
+    await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-service-helper reload ssh.service 2>/dev/null || sudo -n /usr/local/sbin/infraops-service-helper reload sshd.service");
     return this.getLinuxSshDirectiveState(server, credentials, safeDirective);
   }
 
@@ -1282,7 +1285,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     const raw = await this.execute(
       server,
       credentials,
-      "sudo -n sshd -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|x11forwarding|maxauthtries|clientaliveinterval|clientalivecountmax|port) ' || true",
+      "sudo -n /usr/local/sbin/infraops-ssh-helper directives 2>/dev/null || true",
     );
     const effective: Record<string, string> = {};
     for (const line of raw.split(/\r?\n/)) {
@@ -1307,11 +1310,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   private linuxWebTestCommand(service: LinuxWebServiceName): string {
-    if (service === "nginx") return "sudo -n nginx -t 2>&1";
-    if (service === "apache2") return "sudo -n apache2ctl configtest 2>&1";
-    if (service === "httpd") return "sudo -n httpd -t 2>&1";
-    if (service === "haproxy") return "sudo -n haproxy -c -f /etc/haproxy/haproxy.cfg 2>&1";
-    return "sudo -n caddy validate --config /etc/caddy/Caddyfile 2>&1";
+    return `sudo -n /usr/local/sbin/infraops-web-config-helper test ${service} 2>&1`;
   }
 
   private linuxWebVersionCommand(service: LinuxWebServiceName): string {
@@ -1366,10 +1365,10 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (!state.installed) throw new Error(`El servicio web ${safeService} no está instalado`);
     if (state.configTestOk !== true) throw new Error(`La configuración de ${safeService} no es válida: ${state.configTestMessage ?? "sin detalle"}`);
     try {
-      await this.execute(server, credentials, `sudo -n systemctl ${action} ${safeService}`);
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper ${action} ${safeService}.service`);
     } catch (error) {
       if (safeService !== "caddy" || action !== "reload") throw error;
-      await this.execute(server, credentials, "sudo -n systemctl restart caddy");
+      await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-service-helper restart caddy.service");
     }
     return this.getLinuxWebServiceState(server, credentials, safeService);
   }
@@ -1419,13 +1418,13 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     } else if (safeServer === "httpd") {
       await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-httpd-site ${enabled ? "enable" : "disable"} ${safeName}`);
     } else {
-      await this.execute(server, credentials, `sudo -n ${enabled ? "a2ensite" : "a2dissite"} ${safeName}`);
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-web-config-helper a2site ${enabled ? "enable" : "disable"} ${safeName}`);
     }
     const changed = await this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
     if (changed.service.configTestOk !== true) {
       throw new Error(`La configuración de ${safeServer} no es válida: ${changed.service.configTestMessage ?? "sin detalle"}`);
     }
-    await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper reload ${safeServer}.service`);
     return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
   }
 
@@ -1461,7 +1460,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
     if (created.service.configTestOk !== true) {
       throw new Error(`La configuración de ${safeServer} no es válida: ${created.service.configTestMessage ?? "sin detalle"}`);
     }
-    await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+    await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper reload ${safeServer}.service`);
     return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
   }
 
@@ -1476,7 +1475,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
       if (service.configTestOk !== true) {
         throw new Error(`La configuración de ${safeServer} no es válida tras eliminar el sitio: ${service.configTestMessage ?? "sin detalle"}`);
       }
-      await this.execute(server, credentials, `sudo -n systemctl reload ${safeServer}`);
+      await this.execute(server, credentials, `sudo -n /usr/local/sbin/infraops-service-helper reload ${safeServer}.service`);
     }
     return this.getLinuxWebSiteState(server, credentials, safeServer, safeName);
   }
@@ -2486,7 +2485,7 @@ export class SshConnector implements ServerConnector, ServerAdminConnector, Serv
   }
 
   async listFirewallRules(server: ServerRecord, credentials: ServerCredentials, limit: number): Promise<FirewallRuleInfo[]> {
-    const raw = await this.execute(server, credentials, "if command -v ufw >/dev/null 2>&1; then sudo -n ufw status numbered 2>/dev/null | head -n 100; elif command -v firewall-cmd >/dev/null 2>&1; then sudo -n firewall-cmd --list-all 2>/dev/null | head -n 100; elif command -v nft >/dev/null 2>&1; then sudo -n nft list ruleset 2>/dev/null | head -n 100; elif command -v iptables >/dev/null 2>&1; then sudo -n iptables -S 2>/dev/null | head -n 100; fi");
+    const raw = await this.execute(server, credentials, "sudo -n /usr/local/sbin/infraops-firewall-helper rules 2>/dev/null | head -n 100 || true");
     return parseFirewallRules(raw, Math.min(Math.max(1, limit), 200));
   }
 
